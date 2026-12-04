@@ -8,6 +8,7 @@ import {
     resolvePostgresConfigFromEnv,
     resolveRedisConfigFromEnv,
 } from '@sammo-ts/infra';
+import { asRecord } from '@sammo-ts/common';
 
 import { resolveGameApiConfigFromEnv } from '../config.js';
 import { createBestEffortResourceCloser } from '../services/bestEffortResourceCloser.js';
@@ -258,7 +259,7 @@ export const processDueAuctionId = async (options: {
         }
         const current = await transaction.auction.findUnique({
             where: { id: auctionId },
-            select: { status: true, closeAt: true, closeTick: true },
+            select: { type: true, status: true, closeAt: true, closeTick: true },
         });
         if (!current) {
             return { status: 'IGNORED' as const };
@@ -278,7 +279,8 @@ export const processDueAuctionId = async (options: {
 
         if (current.closeTick === null) throw new Error(`Auction ${auctionId} has no GAME_TIME close authority.`);
         const deadline = { closeAt: current.closeAt, closeTick: current.closeTick };
-        for (let retry = 0; retry <= AUCTION_FINALIZE_RECOVERY_LIMIT; retry += 1) {
+        let retryLimit = AUCTION_FINALIZE_RECOVERY_LIMIT;
+        for (let retry = 0; retry <= retryLimit; retry += 1) {
             const requestId = buildAuctionFinalizeRequestId(auctionId, deadline, retry);
             const existing = await transaction.inputEvent.findUnique({
                 where: { requestId },
@@ -304,9 +306,21 @@ export const processDueAuctionId = async (options: {
                 return { status: 'PENDING' as const };
             }
             if (existing.status === 'SUCCEEDED' && isSuccessfulAuctionFinalizeResult(existing.result, auctionId)) {
-                throw new Error(
-                    `Auction remained ${current.status} after successful durable event: ${requestId}`
-                );
+                throw new Error(`Auction remained ${current.status} after successful durable event: ${requestId}`);
+            }
+            const result = asRecord(existing.result);
+            if (
+                retry === AUCTION_FINALIZE_RECOVERY_LIMIT &&
+                current.type === 'UNIQUE_ITEM' &&
+                current.status === 'FINALIZING' &&
+                existing.status === 'SUCCEEDED' &&
+                result.type === 'auctionFinalize' &&
+                result.auctionId === auctionId &&
+                result.ok === false &&
+                result.reason === '입찰자를 찾을 수 없습니다.'
+            ) {
+                // Re-enqueue once for rows left behind by the previous finalizer.
+                retryLimit += 1;
             }
         }
         throw new Error(`Auction finalization recovery exhausted: ${auctionId}`);

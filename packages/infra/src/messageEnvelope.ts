@@ -1,6 +1,13 @@
-import type { MessageRecordDraft } from '@sammo-ts/logic';
+import {
+    MESSAGE_MAILBOX_PUBLIC,
+    resolveMessageTargetIcon,
+    sendMessage,
+    type MessageRecordDraft,
+} from '@sammo-ts/logic';
 
 import { GamePrisma } from './gamePrisma.js';
+import { acquireGameSchemaAdvisoryXactLock } from './gameSchemaAdvisoryLock.js';
+import { writeReadModelChangeJournal } from './readModelChangeJournal.js';
 
 export interface MessageGameContext {
     occurredGameTick: bigint;
@@ -95,4 +102,44 @@ export const persistMessageEnvelope = async (
     const id = rows[0]?.id;
     if (!id) throw new Error('Failed to persist message envelope.');
     return id;
+};
+
+export const publishPublicSystemMessage = async (
+    transaction: Pick<GamePrisma.TransactionClient, '$executeRaw' | '$queryRaw' | 'message'>,
+    notice: { noticeId: string; text: string }
+): Promise<number> => {
+    await acquireGameSchemaAdvisoryXactLock(transaction, `public-system-message:${notice.noticeId}`);
+    const existing = await transaction.message.findFirst({
+        where: {
+            mailbox: MESSAGE_MAILBOX_PUBLIC,
+            type: 'public',
+            src: 0,
+            message: { path: ['option', 'noticeId'], equals: notice.noticeId },
+        },
+        select: { id: true },
+    });
+    if (existing) return existing.id;
+
+    const system = {
+        generalId: 0,
+        generalName: '시스템',
+        nationId: 0,
+        nationName: '',
+        color: '#000000',
+        icon: resolveMessageTargetIcon(),
+    };
+    const { receiverId } = await sendMessage(
+        { insertMessage: (draft) => persistMessageEnvelope(transaction, draft) },
+        {
+            msgType: 'public',
+            src: system,
+            dest: system,
+            text: notice.text,
+            time: new Date(),
+            validUntil: new Date('9999-12-31T00:00:00Z'),
+            option: { noticeId: notice.noticeId },
+        }
+    );
+    await writeReadModelChangeJournal(transaction, [{ domain: 'messages.mailbox', entityId: MESSAGE_MAILBOX_PUBLIC }]);
+    return receiverId;
 };

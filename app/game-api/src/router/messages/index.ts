@@ -1,7 +1,7 @@
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import { asRecord, ChangeJournal } from '@sammo-ts/common';
-import { writeReadModelChangeJournal } from '@sammo-ts/infra';
+import { publishPublicSystemMessage, writeReadModelChangeJournal } from '@sammo-ts/infra';
 import type { UserSanctions } from '@sammo-ts/common/auth/gameToken';
 import { isMessageAccessBlocked } from '@sammo-ts/common/auth/sanctions';
 
@@ -491,6 +491,18 @@ export const messagesRouter = router({
                 permission,
                 ...messageBuckets,
             };
+        }),
+    sendSystem: wallAuthedProcedure
+        .input(
+            z.object({ noticeId: z.string().regex(/^[a-zA-Z0-9._-]{1,100}$/), text: z.string().trim().min(1).max(500) })
+        )
+        .mutation(async ({ ctx, input }) => {
+            const roles = ctx.auth?.user.roles ?? [];
+            if (!roles.includes('superuser') && !roles.includes('admin.superuser')) {
+                throw new TRPCError({ code: 'FORBIDDEN', message: '시스템 메시지를 보낼 권한이 없습니다.' });
+            }
+            const msgId = await publishPublicSystemMessage(ctx.db, input);
+            return { msgId };
         }),
     send: accessWallAuthedInputProcedure(
         z.object({

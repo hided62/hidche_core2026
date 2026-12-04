@@ -233,6 +233,40 @@ const refundInheritancePoint = async (options: {
     }
 };
 
+const findUniqueAuctionEscrowOwner = async (
+    db: AuctionDb,
+    auctionId: number,
+    bid: AuctionBidRow
+): Promise<string | null> => {
+    const owners = await db.$queryRaw<{ userId: string }[]>(
+        GamePrisma.sql`
+            SELECT e.actor_user_id AS "userId"
+            FROM auction_bid b
+            JOIN input_event e
+              ON e.created_at = b.requested_at_wall
+             AND e.processing_game_tick = b.occurred_game_tick
+            WHERE b.id = ${bid.id}
+              AND b.auction_id = ${auctionId}
+              AND e.target = 'ENGINE'
+              AND e.status = 'SUCCEEDED'
+              AND e.event_type IN ('auctionOpen', 'auctionBid')
+              AND e.result->>'type' = e.event_type
+              AND e.result->'ok' = 'true'::jsonb
+              AND e.result->'auctionId' = to_jsonb(b.auction_id)
+              AND e.payload->'generalId' = to_jsonb(b.general_id)
+              AND e.payload->'amount' = to_jsonb(b.amount)
+              AND (
+                (e.event_type = 'auctionOpen' AND e.payload->>'auctionType' = 'UNIQUE_ITEM')
+                OR (e.event_type = 'auctionBid' AND e.payload->'auctionId' = to_jsonb(b.auction_id))
+              )
+              AND e.actor_user_id IS NOT NULL
+              AND e.actor_user_id = e.payload->>'userId'
+            LIMIT 2
+        `
+    );
+    return owners.length === 1 ? (owners[0]?.userId ?? null) : null;
+};
+
 export const createAuctionFinalizer = async (options: {
     databaseUrl: string;
     world: InMemoryTurnWorld;
@@ -494,7 +528,54 @@ export const createAuctionFinalizer = async (options: {
                 return { type: 'auctionFinalize', ok: true, auctionId };
             }
 
+            const bidder = world.getGeneralById(highestBid.generalId);
             if (auction.type === 'UNIQUE_ITEM') {
+                const escrowOwner = await findUniqueAuctionEscrowOwner(db, auctionId, highestBid);
+                if (!bidder || (escrowOwner !== null && bidder.userId !== escrowOwner)) {
+                    // Only the current escrow is outstanding. Earlier bids were refunded when outbid.
+                    const refunded =
+                        escrowOwner !== null && highestBid.amount > 0
+                            ? await db.inheritancePoint.updateManyAndReturn({
+                                  where: { userId: escrowOwner, key: 'previous' },
+                                  data: { value: { increment: highestBid.amount } },
+                                  select: { value: true },
+                              })
+                            : [];
+                    if (escrowOwner !== null && refunded[0]) {
+                        const liveGeneral = world.listGenerals().find((general) => general.userId === escrowOwner);
+                        if (liveGeneral) {
+                            world.updateGeneral(liveGeneral.id, {
+                                inheritancePoints: { ...liveGeneral.inheritancePoints, previous: refunded[0].value },
+                            });
+                        }
+                        const state = world.getState();
+                        await db.inheritanceLog.create({
+                            data: {
+                                userId: escrowOwner,
+                                year: state.currentYear,
+                                month: state.currentMonth,
+                                text: `경매 ${auctionId}번 취소로 유산 ${highestBid.amount}포인트 환불`,
+                            },
+                        });
+                    } else {
+                        await db.errorLog.create({
+                            data: {
+                                category: 'AUCTION',
+                                source: 'auction-finalizer',
+                                message:
+                                    '최고 입찰 장수가 없는 유니크 경매를 취소했으나 유산 환불을 확인할 수 없습니다.',
+                                context: { auctionId, bidId: highestBid.id, amount: highestBid.amount },
+                            },
+                        });
+                    }
+                    globalLogger.pushGlobalActionLog(
+                        `경매 ${auctionId}번이 최고 입찰 장수 부재로 취소되었습니다.`,
+                        LogFormat.PLAIN
+                    );
+                    pushLogs(world, globalLogger.flush());
+                    await finalizeStatus('CANCELED');
+                    return { type: 'auctionFinalize', ok: true, auctionId };
+                }
                 const bidMeta = parseDetail(highestBid.meta);
                 const remainExtension = detail.remainCloseDateExtensionCnt ?? 0;
                 if (bidMeta.tryExtendCloseDate === true && remainExtension > 0) {
@@ -531,7 +612,6 @@ export const createAuctionFinalizer = async (options: {
                 }
             }
 
-            const bidder = world.getGeneralById(highestBid.generalId);
             if (!bidder) {
                 return {
                     type: 'auctionFinalize',
