@@ -49,7 +49,8 @@ Battle simulator fixture도 실행 ID가 포함된 queue/result/notify namespace
 Runner는 test process group에 종료 신호를 전달하고 기본 10초 안에 종료되지
 않으면 `SIGKILL`로 전환한 뒤 schema와 Redis cleanup을 계속합니다. 이 유예
 시간은 중단 경계 검증에서만 `CONDITIONAL_INTEGRATION_TERM_GRACE_SECONDS`
-(1~60초)로 줄일 수 있습니다.
+(1~60초)로 줄일 수 있습니다. 별도 process group은 `setsid`로 만들고, `setsid`가
+없는 macOS에서는 기본 설치된 `perl`로 같은 session 분리를 수행합니다.
 `SIGKILL`은 cleanup trap을 실행할 수 없으므로 자동 정리를 보장하지 않습니다.
 
 ## 준비
