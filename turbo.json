@@ -52,6 +52,18 @@
             ],
             "env": ["!VITE_*"]
         },
+        "//#typecheck:e2e:frontend-legacy": {
+            "dependsOn": ["@sammo-ts/common#build", "@sammo-ts/logic#build", "@sammo-ts/infra#prisma:generate"],
+            "inputs": [
+                "package.json",
+                "tools/frontend-legacy-parity/**/*.ts",
+                "tools/frontend-legacy-parity/**/*.mjs",
+                "tools/frontend-legacy-parity/tsconfig.json",
+                "packages/infra/package.json",
+                "packages/infra/src/**"
+            ],
+            "cache": true
+        },
         "prisma:generate": {
             "inputs": ["$TURBO_DEFAULT$"],
             "outputs": ["node_modules/.prisma/client/**", "prisma/generated/**"],
