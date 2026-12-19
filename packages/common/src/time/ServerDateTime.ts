@@ -27,7 +27,7 @@ type DateTimeParts = {
     millisecond: number;
 };
 
-const SERVER_WALL_TIME_PATTERN = /^(\d{4,6})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?)?$/u;
+const SERVER_WALL_TIME_PATTERN = /^(\d{4,6})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3})\d*)?)?)?$/u;
 
 const pad = (value: number, length = 2): string => String(value).padStart(length, '0');
 
@@ -62,6 +62,13 @@ const parseServerWallTime = (value: string): DateTimeParts | null => {
         millisecond: Number(millisecondText.padEnd(3, '0')),
     };
     return isValidParts(parts) ? parts : null;
+};
+
+const instantFromParts = (parts: DateTimeParts): Date => {
+    const wallTime = new Date(0);
+    wallTime.setUTCFullYear(parts.year, parts.month - 1, parts.day);
+    wallTime.setUTCHours(parts.hour, parts.minute, parts.second, parts.millisecond);
+    return new Date(wallTime.getTime() - SERVER_UTC_OFFSET_MS);
 };
 
 const partsFromInstant = (value: string | Date): DateTimeParts | null => {
@@ -146,14 +153,26 @@ export const toServerDateTimeInputValue = (value: string | Date | null | undefin
     return formatted ? formatted.replace(' ', 'T') : '';
 };
 
+/**
+ * 저장·전송된 시각 문자열을 instant로 읽는다. 새 값은 UTC ISO로 저장한다. 이전 시즌과
+ * 화면용 응답의 시간대 없는 값은 호스트나 브라우저의 시간대가 아니라 서버 벽시계(UTC+9)로
+ * 해석한다.
+ */
+export const parseServerDateTime = (value: unknown): Date | null => {
+    if (typeof value === 'string') {
+        const parts = parseServerWallTime(value);
+        if (parts) {
+            return instantFromParts(parts);
+        }
+    } else if (!(value instanceof Date)) {
+        return null;
+    }
+    const parsed = new Date(value);
+    return Number.isNaN(parsed.getTime()) ? null : parsed;
+};
+
 /** Converts an HTML datetime-local value, interpreted as UTC+9 server wall time, to ISO UTC. */
 export const serverDateTimeInputToIso = (value: string): string | undefined => {
     const parts = parseServerWallTime(value);
-    if (!parts) {
-        return undefined;
-    }
-    const wallTime = new Date(0);
-    wallTime.setUTCFullYear(parts.year, parts.month - 1, parts.day);
-    wallTime.setUTCHours(parts.hour, parts.minute, parts.second, parts.millisecond);
-    return new Date(wallTime.getTime() - SERVER_UTC_OFFSET_MS).toISOString();
+    return parts ? instantFromParts(parts).toISOString() : undefined;
 };

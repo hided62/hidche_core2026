@@ -305,7 +305,7 @@ describe('messages router missing-flow compatibility', () => {
                 id: scoutRow.id,
                 text: '등용 권유 서신',
                 option: { action: 'scout' },
-                time: '2026-09-03 15:00:00',
+                time: '2026-09-04 00:00:00',
             });
             expect(result.private[0]?.option).not.toMatchObject({ invalid: true });
         }

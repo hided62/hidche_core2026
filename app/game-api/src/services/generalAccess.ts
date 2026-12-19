@@ -1,5 +1,11 @@
 import { existingRowIdOrNext } from '@sammo-ts/infra';
-import { asRecord, resolveAccessLimitLevel, resolveAccessRefreshLimit, type AccessLimitLevel } from '@sammo-ts/common';
+import {
+    asRecord,
+    parseServerDateTime,
+    resolveAccessLimitLevel,
+    resolveAccessRefreshLimit,
+    type AccessLimitLevel,
+} from '@sammo-ts/common';
 import { acquireGameSchemaAdvisoryXactLock, GENERAL_ACCESS_PERSISTENCE_LOCK, GamePrisma } from '@sammo-ts/infra';
 
 import type { GameApiContext } from '../context.js';
@@ -134,21 +140,13 @@ const adminRoles = new Set(['superuser', 'admin', 'admin.superuser']);
 const readFiniteNumber = (value: unknown): number | null =>
     typeof value === 'number' && Number.isFinite(value) ? value : null;
 
-const readDate = (value: unknown): Date | null => {
-    if (typeof value !== 'string' && !(value instanceof Date)) {
-        return null;
-    }
-    const parsed = new Date(value);
-    return Number.isNaN(parsed.getTime()) ? null : parsed;
-};
-
 export const resolveAccessWindows = (
     now: Date,
     tickSeconds: number,
     worldMeta: unknown
 ): { periodStartedAt: Date; scoreStartedAt: Date } => {
     const meta = asRecord(worldMeta);
-    const tickStartedAt = readDate(meta.lastTurnTime) ?? readDate(meta.turntime);
+    const tickStartedAt = parseServerDateTime(meta.lastTurnTime) ?? parseServerDateTime(meta.turntime);
     const fallbackTickMs = Math.max(1, Math.floor(tickSeconds)) * 1_000;
     const scoreStartedAt =
         tickStartedAt && tickStartedAt.getTime() <= now.getTime()
@@ -442,7 +440,7 @@ export const recordGeneralAccessWeight = async (
 
     const meta = asRecord(worldState.meta);
     const isUnited = readFiniteNumber(meta.isUnited) ?? readFiniteNumber(meta.isunited) ?? 0;
-    const openTime = readDate(meta.opentime);
+    const openTime = parseServerDateTime(meta.opentime);
     if (isUnited === 2 || (openTime && openTime.getTime() > now.getTime())) {
         return false;
     }

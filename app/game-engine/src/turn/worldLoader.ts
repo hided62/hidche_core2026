@@ -33,6 +33,7 @@ import {
     inferClockPhase,
     isRecord,
     parseGameClockPhase,
+    parseServerDateTime,
     type GameClockMode,
 } from '@sammo-ts/common';
 
@@ -160,14 +161,7 @@ const parseScenarioMeta = (meta: JsonRecord, worldConfig: JsonRecord): ScenarioM
     return fiction === 0 || fiction === 1 ? { ...parsed.data, fiction } : parsed.data;
 };
 
-const parseLegacyLastTurnTime = (meta: JsonRecord): Date | null => {
-    const raw = meta.lastTurnTime;
-    if (typeof raw !== 'string') {
-        return null;
-    }
-    const parsed = new Date(raw);
-    return Number.isNaN(parsed.getTime()) ? null : parsed;
-};
+const parseLegacyLastTurnTime = (meta: JsonRecord): Date | null => parseServerDateTime(meta.lastTurnTime);
 
 const resolveLegacyTurnTime = (
     generalRows: readonly TurnEngineGeneralRow[],

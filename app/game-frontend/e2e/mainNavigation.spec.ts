@@ -2723,6 +2723,45 @@ test('main header clock follows minute boundaries only while the turn engine is 
     expect(state.trpcRequests?.length ?? 0).toBe(initialRequestCount);
 });
 
+test('own messages stay deletable for five minutes of UTC+9 server time', async ({ page }) => {
+    await page.clock.install({ time: new Date('2026-08-13T00:10:00.000Z') });
+    const self = {
+        generalId: 7,
+        generalName: '메뉴검증장수',
+        nationId: 1,
+        nationName: '위',
+        color: '#008000',
+        icon: '',
+    };
+    const state: NavigationFixture = {
+        officerLevel: 1,
+        permission: 0,
+        nationLevel: 1,
+        stage: 0,
+        npcMode: 1,
+        generalMeCalls: 0,
+        operations: [],
+        messages: {
+            ...emptyMessages(0),
+            public: [
+                { id: 902, text: '방금 보낸 메시지', time: '2026-08-13 09:08:00' },
+                { id: 901, text: '오래된 메시지', time: '2026-08-13 09:00:00' },
+            ].map((message) => ({ ...message, msgType: 'public', src: self, dest: null, option: {} })),
+        },
+    };
+    await installFixture(page, state);
+    await page.setViewportSize({ width: 1200, height: 900 });
+    await waitForMain(page);
+
+    const recent = page.locator('.msg-plate[data-id="902"]:visible').first();
+    const old = page.locator('.msg-plate[data-id="901"]:visible').first();
+    await expect(recent.locator('.delete-message')).toBeVisible();
+    await expect(old).toBeVisible();
+    await expect(old.locator('.delete-message')).toHaveCount(0);
+    await page.clock.runFor(4 * 60_000);
+    await expect(recent.locator('.delete-message')).toHaveCount(0);
+});
+
 test('message targets keep reply behavior and use nation-color contrast in labels and select options', async ({
     page,
 }) => {

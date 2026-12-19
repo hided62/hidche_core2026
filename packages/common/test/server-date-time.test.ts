@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
     formatServerDateTime,
+    parseServerDateTime,
     serverDateTimeInputToIso,
     toServerDateTimeInputValue,
 } from '../src/time/ServerDateTime.js';
@@ -27,6 +28,25 @@ describe('formatServerDateTime', () => {
         expect(formatServerDateTime(value, { format: 'monthDayTimeSeconds' })).toBe('08-13 09:05:06');
         expect(formatServerDateTime(undefined, { fallback: '-' })).toBe('-');
         expect(formatServerDateTime('not-a-date')).toBe('not-a-date');
+    });
+});
+
+describe('parseServerDateTime', () => {
+    afterEach(() => {
+        vi.unstubAllEnvs();
+    });
+
+    it.each(['Asia/Seoul', 'UTC', 'America/New_York'])('reads timezone-less values as UTC+9 on a %s host', (zone) => {
+        vi.stubEnv('TZ', zone);
+        expect(parseServerDateTime('2026-12-19 12:30:15')?.toISOString()).toBe('2026-12-19T03:30:15.000Z');
+        expect(parseServerDateTime('2026-12-19 12:30:15.123456')?.toISOString()).toBe('2026-12-19T03:30:15.123Z');
+        expect(parseServerDateTime('2026-12-19T03:30:15.000Z')?.toISOString()).toBe('2026-12-19T03:30:15.000Z');
+        const instant = new Date('2026-12-19T03:30:15.000Z');
+        expect(parseServerDateTime(formatServerDateTime(instant))).toEqual(instant);
+    });
+
+    it.each([undefined, null, '', 'invalid', 0, new Date(Number.NaN)])('rejects %s', (value) => {
+        expect(parseServerDateTime(value)).toBeNull();
     });
 });
 

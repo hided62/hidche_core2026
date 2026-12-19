@@ -1114,7 +1114,7 @@ describe('battle-center general and user permissions', () => {
 
         await expect(member.nation.getGeneralLog({ generalId: me.id, type: 'generalAction' })).resolves.toMatchObject({
             generalId: me.id,
-            logs: [{ id: 1, year: 185, month: 1, createdAt: '2026-01-01 00:00:00' }],
+            logs: [{ id: 1, year: 185, month: 1, createdAt: '2026-01-01 09:00:00' }],
         });
         await expect(
             member.nation.getGeneralLog({ generalId: otherUser.id, type: 'generalAction' })

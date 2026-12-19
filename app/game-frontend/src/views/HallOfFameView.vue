@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatServerDateTime } from '@sammo-ts/common/time/ServerDateTime';
 import { vFitText } from '../directives/fitText';
 import { usePageExit } from '../composables/usePageExit';
 
@@ -166,7 +167,7 @@ onMounted(loadOptions);
                         <div
                             v-if="entry.serverName"
                             class="hall-server"
-                            :title="`${entry.scenarioName ?? ''} ${entry.startTime ?? ''} ~ ${entry.unitedTime ?? ''}`"
+                            :title="`${entry.scenarioName ?? ''} ${formatServerDateTime(entry.startTime)} ~ ${formatServerDateTime(entry.unitedTime)}`"
                         >
                             {{ entry.serverName }}{{ entry.serverIdx }}기
                         </div>

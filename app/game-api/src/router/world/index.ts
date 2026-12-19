@@ -3,7 +3,7 @@ import { z } from 'zod';
 
 import { type WorldStateRow, zWorldStateConfig, zWorldStateMeta } from '../../context.js';
 import { accessAuthedProcedure, authedProcedure, procedure, router } from '../../trpc.js';
-import { asRecord, isRecord } from '@sammo-ts/common';
+import { asRecord, formatServerDateTime, isRecord } from '@sammo-ts/common';
 import { loadWorldMap } from '../../maps/worldMap.js';
 import { loadMapLayout } from '../../maps/mapLayout.js';
 import { loadUnitSetDefinitionByName } from '@sammo-ts/game-engine/scenario/unitSetLoader.js';
@@ -304,7 +304,9 @@ export const worldRouter = router({
                 forceSummary,
                 lastExecute:
                     typeof asRecord(world?.meta).turntime === 'string'
-                        ? String(asRecord(world?.meta).turntime).slice(5, 19)
+                        ? formatServerDateTime(String(asRecord(world?.meta).turntime), {
+                              format: 'monthDayTimeSeconds',
+                          })
                         : '',
             };
         }),

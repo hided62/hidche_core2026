@@ -460,8 +460,15 @@ describeDb('scenario database seed', () => {
                         initYear: (scenario.startYear ?? 0) + yearOffset,
                         initMonth: month,
                         scenarioMeta: { startYear: scenario.startYear },
+                        // 저장은 UTC instant이고 UTC+9는 화면에서만 적용한다.
+                        opentime: openAt.toISOString(),
+                        turntime: openAt.toISOString(),
+                        lastTurnTime: openAt.toISOString(),
+                        preopenAt: preopenAt.toISOString(),
                     },
                 });
+                const meta = asRecord(world.meta);
+                expect(meta.starttime).toBe(meta.calendarStart);
                 const clock = new GameClock({
                     baseTime: world.clockBaseTime!,
                     wallAnchor: world.clockWallAnchor!,

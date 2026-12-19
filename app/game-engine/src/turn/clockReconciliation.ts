@@ -8,6 +8,7 @@ import {
     buildClockAlignmentPlan,
     parseClockAlignmentPolicy,
     parseGameClockPhase,
+    parseServerDateTime,
     readTurnRecovery,
     readSerializedTurnRecovery,
     serializeTurnRecovery,
@@ -523,10 +524,10 @@ export const persistClockSuspensionLedgerUnderHeldLocks = async (options: {
     await persistInitialParticipants(options.db, options.suspensionId, participants);
 };
 
-const shiftMetaDate = (value: unknown, deltaMilliseconds: number): unknown => {
+export const shiftMetaDate = (value: unknown, deltaMilliseconds: number): unknown => {
     if (typeof value !== 'string' || !value.trim()) return value;
-    const parsed = new Date(value);
-    if (Number.isNaN(parsed.getTime())) return value;
+    const parsed = parseServerDateTime(value);
+    if (!parsed) return value;
     return new Date(parsed.getTime() + deltaMilliseconds).toISOString();
 };
 

@@ -992,11 +992,22 @@ for (const season of [
         label: '§이벤트 종료§',
         period: '2026-07-30 00:00:00\n~ 2026-07-30 00:05:00',
     },
-] as const) {
+    {
+        name: 'united with stored UTC instants',
+        isUnited: 2,
+        opentime: '2026-07-29T15:00:00.000Z',
+        starttime: '2026-07-29T15:00:00.000Z',
+        turntime: '2026-07-29T15:05:00.000Z',
+        label: '§천하통일§',
+        period: '2026-07-30 00:00:00\n~ 2026-07-30 00:05:00',
+    },
+]) {
     test(`renders the Ref ${season.name} season status without changing entry actions`, async ({ page }) => {
         await installFixture(page, {
             isUnited: season.isUnited,
             opentime: season.opentime,
+            starttime: season.starttime,
+            turntime: season.turntime,
             nationCnt: 4,
         });
 

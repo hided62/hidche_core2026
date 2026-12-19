@@ -6,6 +6,7 @@ import {
     asRecord,
     inferClockPhase,
     parseGameClockPhase,
+    parseServerDateTime,
     scheduleNotBefore,
     type GameClockMode,
 } from '@sammo-ts/common';
@@ -113,8 +114,7 @@ const ensureAdminGeneral = async (prisma: GamePrisma.TransactionClient, adminUse
     const stats = resolveAdminStats(asRecord(worldState.config));
     const name = await resolveAdminName(prisma, adminUser);
     const meta = asRecord(worldState.meta);
-    const rawTurnTime = typeof meta.turntime === 'string' ? new Date(meta.turntime) : null;
-    const fallbackTurnTime = rawTurnTime && !Number.isNaN(rawTurnTime.getTime()) ? rawTurnTime : new Date();
+    const fallbackTurnTime = parseServerDateTime(meta.turntime) ?? new Date();
     const mode = worldState.clockMode === 'manual' ? 'manual' : 'realtime';
     const phase = worldState.clockPhase ? parseGameClockPhase(worldState.clockPhase) : inferClockPhase(mode);
     const gameClock = new GameClock({

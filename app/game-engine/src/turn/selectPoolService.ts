@@ -1,7 +1,15 @@
 import { upsertWithoutSequence } from '@sammo-ts/infra';
 import { z } from 'zod';
 
-import { asNumber, asRecord, GAME_TICKS_PER_TURN, JosaUtil, LiteHashDRBG, RandUtil } from '@sammo-ts/common';
+import {
+    asNumber,
+    asRecord,
+    GAME_TICKS_PER_TURN,
+    JosaUtil,
+    LiteHashDRBG,
+    parseServerDateTime,
+    RandUtil,
+} from '@sammo-ts/common';
 import { acquireGameSchemaAdvisoryXactLock, GamePrisma } from '@sammo-ts/infra';
 import {
     EventDomesticTraitLoader,
@@ -633,16 +641,8 @@ const resolvePoolRng = (worldState: WorldStateRow, ownerIdentity: string | numbe
         )
     );
 
-const resolveTurnTimeBase = (worldState: WorldStateRow, now: Date): Date => {
-    const raw = asRecord(worldState.meta).turntime;
-    if (typeof raw === 'string') {
-        const parsed = new Date(raw);
-        if (!Number.isNaN(parsed.getTime())) {
-            return parsed;
-        }
-    }
-    return now;
-};
+const resolveTurnTimeBase = (worldState: WorldStateRow, now: Date): Date =>
+    parseServerDateTime(asRecord(worldState.meta).turntime) ?? now;
 
 export const buildInitialTurnTime = (
     rng: Pick<RandUtil, 'nextRangeInt'>,

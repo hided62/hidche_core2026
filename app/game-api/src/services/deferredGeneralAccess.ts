@@ -1,7 +1,7 @@
 import { existingRowIdOrNext } from '@sammo-ts/infra';
 import { createHash, randomUUID } from 'node:crypto';
 
-import { asRecord, resolveAccessLimitLevel, resolveAccessRefreshLimit } from '@sammo-ts/common';
+import { asRecord, parseServerDateTime, resolveAccessLimitLevel, resolveAccessRefreshLimit } from '@sammo-ts/common';
 import { acquireGameSchemaAdvisoryXactLock, GENERAL_ACCESS_PERSISTENCE_LOCK, GamePrisma } from '@sammo-ts/infra';
 import type { GameSessionTokenPayload } from '@sammo-ts/common/auth/gameToken';
 
@@ -197,12 +197,12 @@ export const flushDeferredGeneralAccessBatch = async (
 
     const meta = asRecord(worldState.meta);
     const isUnited = Number(meta.isUnited ?? meta.isunited ?? 0);
-    const openTime = typeof meta.opentime === 'string' ? new Date(meta.opentime) : null;
+    const openTime = parseServerDateTime(meta.opentime);
     const newestRefresh = entries.reduce(
         (latest, entry) => (entry.lastRefresh.getTime() > latest.getTime() ? entry.lastRefresh : latest),
         entries[0]!.lastRefresh
     );
-    if (isUnited === 2 || (openTime && !Number.isNaN(openTime.getTime()) && openTime > newestRefresh)) {
+    if (isUnited === 2 || (openTime && openTime > newestRefresh)) {
         await markBatchProcessed(db, batchId);
         return {
             states: [],
