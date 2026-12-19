@@ -10,6 +10,7 @@ const allLintTargets = [
     'packages/common',
     'packages/infra',
     'packages/logic',
+    'tools/integration-tests',
     'tools/legacy-db-migration',
 ];
 const targetArgumentIndex = process.argv.indexOf('--target');
