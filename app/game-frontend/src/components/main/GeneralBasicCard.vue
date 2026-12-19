@@ -3,6 +3,7 @@ import { useClockDisplay } from '../../composables/useClockDisplay';
 const { projectTime } = useClockDisplay();
 import { computed } from 'vue';
 
+import GeneralBar, { type GeneralBarData } from './GeneralBar.vue';
 import SkeletonLines from '../ui/SkeletonLines.vue';
 import LegacyProgressBar from '../ui/LegacyProgressBar.vue';
 import RichTooltip from '../ui/RichTooltip.vue';
@@ -18,6 +19,14 @@ interface GeneralStats {
     strength: number;
     intelligence: number;
 }
+
+export type GeneralBasicCardPreview = GeneralBarData & { stats: GeneralStats };
+
+const previewStats = [
+    { key: 'leadership', label: '통솔' },
+    { key: 'strength', label: '무력' },
+    { key: 'intelligence', label: '지력' },
+] as const;
 
 interface GeneralProgression {
     experienceLevel: number;
@@ -113,6 +122,7 @@ export interface GeneralBasicCardData {
 const props = withDefaults(
     defineProps<{
         general: GeneralBasicCardData | null;
+        preview?: GeneralBasicCardPreview;
         loading: boolean;
         nationColor?: string | null;
         defenceText?: string | null;
@@ -122,6 +132,7 @@ const props = withDefaults(
         penaltyText?: string | number | null;
     }>(),
     {
+        preview: undefined,
         nationColor: '#173d27',
         defenceText: null,
         killTurn: null,
@@ -244,6 +255,25 @@ const specialText = computed(() => {
         <div v-if="props.loading" class="general-loading">
             <SkeletonLines :lines="5" />
         </div>
+        <template v-else-if="!props.general && props.preview">
+            <div class="general-basic-grid preview-grid">
+                <GeneralBar :general="props.preview" card />
+                <template v-for="stat in previewStats" :key="stat.key">
+                    <span class="cell-label">{{ stat.label }}</span>
+                    <strong>
+                        <slot
+                            name="stat"
+                            :stat-key="stat.key"
+                            :label="stat.label"
+                            :value="props.preview.stats[stat.key]"
+                        >
+                            {{ props.preview.stats[stat.key] }}
+                        </slot>
+                    </strong>
+                </template>
+            </div>
+            <slot name="extra" />
+        </template>
         <div v-else-if="!props.general" class="empty">장수 정보를 불러오지 못했습니다.</div>
         <template v-else>
             <div class="general-basic-grid general-body">
@@ -478,6 +508,16 @@ const specialText = computed(() => {
     border-right: 1px solid #777;
     border-bottom: 1px solid #777;
     text-align: center;
+}
+
+.preview-grid {
+    grid-template-columns: 66px repeat(3, minmax(28px, 2fr) minmax(42px, 5fr));
+    grid-template-rows: repeat(2, minmax(32px, auto));
+}
+
+.preview-grid > .general-bar {
+    border: 0;
+    padding: 0;
 }
 
 .general-basic-grid > * {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import GeneralBasicCard, { type GeneralBasicCardData } from './GeneralBasicCard.vue';
+import GeneralBasicCard, { type GeneralBasicCardData, type GeneralBasicCardPreview } from './GeneralBasicCard.vue';
 import GeneralBattleSummary, { type GeneralBattleSummaryData } from './GeneralBattleSummary.vue';
 import LegacyGeneralProgress from '../ui/LegacyGeneralProgress.vue';
 
@@ -16,9 +16,11 @@ export type GeneralInformationPanelData = GeneralBasicCardData & {
 const props = withDefaults(
     defineProps<{
         general: GeneralInformationPanelData | null;
+        preview?: GeneralBasicCardPreview;
         summary: GeneralBattleSummaryData | null;
         loading: boolean;
         showDetails?: boolean;
+        showProficiency?: boolean;
         nationColor?: string | null;
         defenceText?: string | null;
         killTurn?: number | null;
@@ -28,6 +30,8 @@ const props = withDefaults(
     }>(),
     {
         showDetails: true,
+        showProficiency: true,
+        preview: undefined,
         nationColor: '#173d27',
         defenceText: null,
         killTurn: null,
@@ -40,6 +44,7 @@ const props = withDefaults(
 
 <template>
     <GeneralBasicCard
+        :preview="props.preview"
         data-general-information-panel
         :general="props.general"
         :loading="props.loading"
@@ -50,9 +55,11 @@ const props = withDefaults(
         :troop-text="props.troopText"
         :penalty-text="props.penaltyText"
     >
+        <template v-if="$slots.stat" #stat="stat"><slot name="stat" v-bind="stat" /></template>
+        <template v-if="$slots.extra" #extra><slot name="extra" /></template>
         <template v-if="props.general && props.showDetails" #details>
             <GeneralBattleSummary v-if="props.summary" :summary="props.summary" show-win-rate />
-            <LegacyGeneralProgress :general="props.general" :show-primary="false" />
+            <LegacyGeneralProgress v-if="props.showProficiency" :general="props.general" :show-primary="false" />
         </template>
     </GeneralBasicCard>
 </template>
