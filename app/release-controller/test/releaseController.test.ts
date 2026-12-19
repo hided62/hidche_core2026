@@ -323,6 +323,51 @@ describe('GatewayReleaseController', () => {
         });
     });
 
+    it('protects a running worktree when PM2 reports its path through another symlink', async () => {
+        const root = await fs.mkdtemp(path.join(os.tmpdir(), 'sammo-release-symlink-'));
+        try {
+            const target = path.join(root, 'target');
+            const link = path.join(root, 'releases');
+            for (const name of ['controller', 'stale']) await fs.mkdir(path.join(target, name), { recursive: true });
+            await fs.symlink(target, link, 'dir');
+            const managedPaths = [path.join(link, 'controller'), path.join(link, 'stale')];
+            const cleanupCalls: ManagedWorkspaceCleanupOptions[] = [];
+            const harness = createRepository();
+            const controller = new GatewayReleaseController(
+                harness.repository,
+                {
+                    listManagedWorkspaces: async () =>
+                        managedPaths.map((managed) => ({ root: managed, commitSha: SHA, lastUsedAt: new Date(0) })),
+                    cleanup: async (options: ManagedWorkspaceCleanupOptions) => {
+                        cleanupCalls.push(options);
+                        return { removed: [], skipped: [] };
+                    },
+                } as unknown as GitWorkspaceManager,
+                { run: async () => ({ ok: true, exitCode: 0, output: '' }) },
+                {
+                    list: async () => [
+                        {
+                            name: 'sammo:release-controller',
+                            status: 'online',
+                            cwd: path.join(await fs.realpath(target), 'controller/app/release-controller'),
+                        },
+                    ],
+                    start: async () => {},
+                    stop: async () => {},
+                    delete: async () => {},
+                },
+                config
+            );
+
+            await controller.cleanupStaleWorkspaces();
+
+            expect(cleanupCalls[0]?.protectedPaths).toContain(managedPaths[0]);
+            expect(cleanupCalls[0]?.protectedPaths).not.toContain(managedPaths[1]);
+        } finally {
+            await fs.rm(root, { recursive: true, force: true });
+        }
+    });
+
     it('cleans expired unreferenced Gateway frontend releases with the managed daily policy', async () => {
         const workspace = await createReleaseWorkspace();
         const artifactRoot = path.join(workspace, 'artifact-cleanup-volume');

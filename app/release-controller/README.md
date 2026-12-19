@@ -75,7 +75,8 @@ Gateway release와 활성 PM2 process가 사용하는 경로는 항상 보호하
 마지막 사용 후 24시간과 최신 2개 cache를 보장한 뒤 제거합니다. 변경이 있거나 Git
 제거가 실패한 worktree는 raw directory 삭제로 우회하지 않고 다음 주기까지
 보존합니다. Profile worktree는 Gateway orchestrator가 같은 정책으로 별도
-관리합니다.
+관리합니다. Worktree 상위 경로에 심볼릭 링크가 있어도 되며, 보호 여부는 링크를 푼
+실제 경로까지 비교해 판단합니다.
 
 ## Controller self-upgrade
 
