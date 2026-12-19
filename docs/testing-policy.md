@@ -152,7 +152,7 @@ Fastify transport, Prisma transaction, lease와 worker 경계를 검증합니다
 
 ```sh
 pnpm test:integration
-pnpm test:integration:conditional
+OPEN_REQUEST_BROWSER=1 pnpm test:integration:conditional
 pnpm test:integration:reference
 INTEGRATION_LIFECYCLE_DISPOSABLE=1 pnpm test:integration:lifecycle
 ```

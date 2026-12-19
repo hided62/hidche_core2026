@@ -13,8 +13,8 @@ pnpm test:integration
 실제 경계는 목적별 lane으로 분리합니다.
 
 ```sh
-# 고유 PostgreSQL schema와 Redis namespace
-pnpm test:integration:conditional
+# 고유 PostgreSQL schema와 Redis namespace. Chromium과 Gateway build는 아래 준비를 따릅니다.
+OPEN_REQUEST_BROWSER=1 pnpm test:integration:conditional
 
 # 필요할 때 실행하는 Ref 호환성 감사
 pnpm test:integration:reference
@@ -55,7 +55,56 @@ Runner는 test process group에 종료 신호를 전달하고 기본 10초 안�
 
 ## 준비
 
-상위 작업공간의 개발 stack을 사용할 수 있습니다.
+### 이 저장소만 사용하는 경우
+
+Docker와 함께 `rg`(ripgrep)가 필요합니다. 조건부 runner가 실행할 테스트 파일을 찾을 때 씁니다.
+
+`.env.ci`가 이미 있으면 덮어쓰지 말고 `.env.ci.example`과 비교해 빠진 값만 채웁니다.
+lifecycle lane에는 `PROFILE=che`와 숫자로 된 `SCENARIO`가 필요합니다.
+아래 명령은 예시의 절대 경로를 현재 checkout으로 바꾸고, 테스트 전용 image upload
+secret을 만든 뒤, 같은 `.env.ci` 값으로 PostgreSQL과 Redis를 띄웁니다.
+
+```sh
+mkdir -p .ci-secrets
+(
+    umask 077
+    sed "s#/absolute/path/to/core2026#$PWD#" .env.ci.example > .env.ci
+    openssl rand -hex 32 > .ci-secrets/image_upload_secret
+)
+docker compose --env-file .env.ci -f tools/test-dbms/docker-compose.yml up -d
+pnpm install --frozen-lockfile
+pnpm test:prepare
+```
+
+PostgreSQL은 volume을 처음 만들 때만 DB 이름과 비밀번호를 적용합니다. 다른 값으로 만든
+`test-dbms` volume이 이미 있으면 `.env.ci`를 그 값에 맞춥니다. `tools/test-dbms/reset.sh`는
+volume을 삭제하므로 데이터 폐기를 결정한 경우에만 사용합니다.
+
+조건부 runner는 skip을 실패로 처리하므로, 전체를 통과시키려면 기본으로 꺼져 있는 오픈
+요청 browser 검증도 켜야 합니다. 고정된 Playwright 버전의 Chromium을 설치하고 Gateway
+frontend를 `/gateway` prefix로 build합니다. 다른 build가 `app/gateway-frontend/dist`를
+덮어썼다면 다시 실행합니다.
+
+```sh
+pnpm exec playwright install chromium
+VITE_APP_BASE_PATH=/gateway \
+VITE_GATEWAY_API_URL=/gateway/api/trpc \
+VITE_GAME_API_URL_TEMPLATE='/{profile}/api/trpc' \
+VITE_GAME_WEB_URL_TEMPLATE='/{profile}/' \
+    pnpm --filter @sammo-ts/gateway-frontend build
+```
+
+Linux에서 공유 라이브러리가 없어 Chromium이 뜨지 않으면
+`pnpm exec playwright install --with-deps chromium`으로 설치합니다.
+
+두 lane은 같은 DB와 Redis를 쓰고 lifecycle이 이를 초기화하므로 차례로 실행합니다.
+
+```sh
+OPEN_REQUEST_BROWSER=1 pnpm test:integration:conditional
+INTEGRATION_LIFECYCLE_DISPOSABLE=1 pnpm test:integration:lifecycle
+```
+
+### 상위 작업공간의 개발 stack을 사용하는 경우
 
 ```sh
 cd ../docker_compose_files/development
@@ -64,14 +113,14 @@ cd ../docker_compose_files/development
 
 cd ../../core2026
 pnpm install --frozen-lockfile
-pnpm --filter @sammo-ts/infra prisma:generate
-pnpm --filter @sammo-ts/common build
-pnpm --filter @sammo-ts/logic build
-pnpm test:integration:conditional
+pnpm test:prepare
 ```
 
+생성된 `.env.ci`에 빠진 값은 `.env.ci.example`을 참고해 채웁니다. Chromium 설치, Gateway
+frontend build와 실행 명령은 위와 같습니다.
+
 Instance 이름과 port는 다른 worktree와 겹치지 않게 정합니다. 생성된 `.env`,
-`.env.ci`, log와 DB volume은 Git에 추가하지 않습니다.
+`.env.ci`, `.ci-secrets/`, log와 DB volume은 Git에 추가하지 않습니다.
 
 HTTP lifecycle fixture는 disposable profile에
 `localAccountGeneralCreationGraceDays`를 명시하고 실제 profile 정책을

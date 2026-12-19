@@ -201,10 +201,10 @@ Promise 검사, ESLint의 type-aware Vue Promise 검사를 메모리 경계에 �
 관리자 operation 화면에 진행 상황을 제공하기 위해 별도의 streaming 상세 출력
 정책을 계속 사용합니다.
 
-PostgreSQL·Redis 조건부 suite는 격리된 서비스를 준비한 뒤 실행합니다.
+PostgreSQL·Redis 조건부 suite는 [준비 절차](docs/integration-tests.md#준비)를 마친 뒤 실행합니다.
 
 ```sh
-pnpm test:integration:conditional
+OPEN_REQUEST_BROWSER=1 pnpm test:integration:conditional
 ```
 
 ref 명령 계약과 실제 화면은 다음 명령으로 비교합니다.
