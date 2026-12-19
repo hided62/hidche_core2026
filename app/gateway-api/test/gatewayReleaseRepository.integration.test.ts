@@ -156,10 +156,11 @@ describeDatabase('gateway release operation persistence', () => {
         expect(operation).toBeDefined();
         const createdAt = Date.parse(operation?.createdAt ?? '');
         const updatedAt = Date.parse(operation?.updatedAt ?? '');
-        expect(createdAt).toBeGreaterThanOrEqual(beforeInsert);
-        expect(createdAt).toBeLessThanOrEqual(afterInsert);
-        expect(updatedAt).toBeGreaterThanOrEqual(beforeInsert);
-        expect(updatedAt).toBeLessThanOrEqual(afterInsert);
+        // DB가 별도 VM이면 host 시계와 조금 어긋난다. 시간대 오류(시간 단위)만 구분하면 된다.
+        expect(createdAt).toBeGreaterThanOrEqual(beforeInsert - 60_000);
+        expect(createdAt).toBeLessThanOrEqual(afterInsert + 60_000);
+        expect(updatedAt).toBeGreaterThanOrEqual(beforeInsert - 60_000);
+        expect(updatedAt).toBeLessThanOrEqual(afterInsert + 60_000);
         expect(log?.createdAt).toBe(operation?.createdAt);
     });
 });

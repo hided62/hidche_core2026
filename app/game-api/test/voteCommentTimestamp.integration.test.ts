@@ -50,6 +50,21 @@ integration('vote comment operational timestamp', () => {
         await db.nation.deleteMany({ where: { id: fixtureId } });
     };
 
+    // 검증 대상 시각은 모두 PostgreSQL이 기록한다. DB가 별도 VM이면 host 시계와 1ms 안팎으로
+    // 어긋나므로 비교 구간도 DB 시계로 잰다. 저장 정밀도(ms)의 반올림은 바깥쪽으로 흡수한다.
+    const databaseWindowStart = async (): Promise<number> => {
+        const [row] = await db.$queryRaw<Array<{ ms: number }>>`
+            SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::float8 AS "ms"
+        `;
+        return row!.ms;
+    };
+    const databaseWindowEnd = async (): Promise<number> => {
+        const [row] = await db.$queryRaw<Array<{ ms: number }>>`
+            SELECT ceil(extract(epoch FROM clock_timestamp()) * 1000)::float8 AS "ms"
+        `;
+        return row!.ms;
+    };
+
     beforeAll(async () => {
         const connector = createGamePostgresConnector({ url: databaseUrl! });
         await connector.connect();
@@ -148,7 +163,7 @@ integration('vote comment operational timestamp', () => {
         `;
         expect(session?.timeZone).toBe('Asia/Seoul');
 
-        const routeWindowStart = Date.now();
+        const routeWindowStart = await databaseWindowStart();
         const caller = appRouter.createCaller({
             requestId: 'integration:vote-comment-timestamp',
             db,
@@ -157,9 +172,9 @@ integration('vote comment operational timestamp', () => {
             turnDaemon: {},
         } as unknown as GameApiContext);
         await expect(caller.vote.addComment({ voteId: fixtureId, text: routeText })).resolves.toEqual({ ok: true });
-        const routeWindowEnd = Date.now();
+        const routeWindowEnd = await databaseWindowEnd();
 
-        const fallbackWindowStart = Date.now();
+        const fallbackWindowStart = await databaseWindowStart();
         await db.$executeRaw`
             INSERT INTO "vote_comment" (
                 "vote_id",
@@ -178,9 +193,9 @@ integration('vote comment operational timestamp', () => {
                 ${fallbackText}
             )
         `;
-        const fallbackWindowEnd = Date.now();
+        const fallbackWindowEnd = await databaseWindowEnd();
 
-        const pollFallbackWindowStart = Date.now();
+        const pollFallbackWindowStart = await databaseWindowStart();
         await db.$executeRaw`
             INSERT INTO "vote_poll" (
                 "id",
@@ -205,14 +220,14 @@ integration('vote comment operational timestamp', () => {
                 ${new Date('0200-01-01T00:00:00.000Z')}
             )
         `;
-        const pollFallbackWindowEnd = Date.now();
+        const pollFallbackWindowEnd = await databaseWindowEnd();
 
-        const voteFallbackWindowStart = Date.now();
+        const voteFallbackWindowStart = await databaseWindowStart();
         await db.$executeRaw`
             INSERT INTO "vote" ("vote_id", "general_id", "nation_id", "selection")
             VALUES (${fixtureId}, ${fixtureId}, ${fixtureId}, '[0]'::jsonb)
         `;
-        const voteFallbackWindowEnd = Date.now();
+        const voteFallbackWindowEnd = await databaseWindowEnd();
 
         const rows = await db.voteComment.findMany({
             where: { voteId: fixtureId },

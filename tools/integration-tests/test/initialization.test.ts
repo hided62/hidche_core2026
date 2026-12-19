@@ -259,6 +259,7 @@ describe('integration initialization flow', () => {
             databaseUrl: resolvePostgresConfigFromEnv({ schema: 'che' }).url,
             adminUser: bootstrap.user,
             installOptions: {
+                serverId: 'initialization-integration-2',
                 turnTermMinutes: 1,
                 sync: false,
                 fiction: 0,
