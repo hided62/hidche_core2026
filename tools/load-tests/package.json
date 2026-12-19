@@ -4,6 +4,8 @@
     "version": "0.0.0",
     "type": "module",
     "scripts": {
+        "lint": "pnpm -w lint:target tools/load-tests",
+        "lint:fix": "pnpm -w lint:target:fix tools/load-tests",
         "run": "cd ../.. && tsx tools/load-tests/src/cli.ts run",
         "dry-run": "cd ../.. && tsx tools/load-tests/src/cli.ts dry-run",
         "validate": "cd ../.. && tsx tools/load-tests/src/cli.ts validate",

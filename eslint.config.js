@@ -22,6 +22,7 @@ export default tseslint.config(
     {
         ignores: [
             '**/dist/**',
+            'docs/.vitepress/cache/**',
             '**/node_modules/**',
             '**/*.d.ts',
             'legacy/**',
