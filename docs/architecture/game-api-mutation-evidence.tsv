@@ -42,6 +42,7 @@ messages.delete	durable-journal	direct-endpoint	session-user-db-general	endpoint
 messages.readLatest	explicit-no-realtime-consumer	direct-endpoint	session-user-db-general	endpoint-unit	app/game-api/test/messagesRouter.test.ts	no-route-actual-db
 messages.respond	durable-journal	direct-endpoint	session-user-db-general	dynamic-ref	tools/integration-tests/test/instantDiplomacyCoreReference.integration.test.ts	no-route-actual-db
 messages.send	durable-journal	direct-endpoint	session-user-db-general	endpoint-unit	app/game-api/test/messagesRouter.test.ts	no-route-actual-db
+messages.sendSystem	durable-journal	core-only	session-admin-role	actual-db	tools/integration-tests/test/auctionFlow.test.ts	no-ref-counterpart
 nation.appoint	engine-owned	domain-command	session-user-engine-general	endpoint-unit	app/game-api/test/nationPersonnelRouter.test.ts	no-route-actual-db
 nation.changePermission	engine-owned	domain-command	session-user-engine-general	endpoint-unit	app/game-api/test/nationPersonnelRouter.test.ts	no-route-actual-db
 nation.cityOfficeRequest	engine-owned	core-only	session-user-engine-general	actual-db	app/game-engine/test/cityOfficeRequestPersistence.integration.test.ts	no-route-actual-db

@@ -16,6 +16,7 @@ const classifications = {
         'messages.delete',
         'messages.respond',
         'messages.send',
+        'messages.sendSystem',
         'turns.reserved.repeatGeneral',
         'turns.reserved.setGeneral',
         'turns.reserved.setGeneralBulk',
