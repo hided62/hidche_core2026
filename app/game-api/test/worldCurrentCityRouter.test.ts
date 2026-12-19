@@ -166,6 +166,16 @@ describe('world current-city command projection', () => {
         );
     });
 
+    it.each([
+        ['UTC instant', '2026-01-01T01:02:00.000Z'],
+        ['timezone-less value from an earlier season', '2026-01-01 10:02:00'],
+    ])('shows the last execution of a %s on the UTC+9 server clock', async (_name, turntime) => {
+        const { caller, db } = fixture();
+        db.worldState.findFirst.mockResolvedValue({ config: {}, meta: { turntime } });
+
+        expect((await caller.world.getCurrentCity()).lastExecute).toBe('01-01 10:02:00');
+    });
+
     it('keeps authentication and input validation in front of the city read model', async () => {
         await expect(fixture(false).caller.world.getCurrentCity()).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
         await expect(fixture().caller.world.getCurrentCity({ cityId: 0 })).rejects.toMatchObject({

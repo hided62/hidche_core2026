@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { usePageExit } from '../composables/usePageExit';
 
+import { parseServerDateTime } from '@sammo-ts/common/time/ServerDateTime';
 import { JosaUtil } from '@sammo-ts/common/util/JosaUtil';
 import { computed, onMounted, reactive, ref } from 'vue';
 import { trpc } from '../utils/trpc';
@@ -184,9 +185,8 @@ const actionAvailability = computed(() => {
     const availableInstantAction = asRecord(constConfig.availableInstantAction ?? config.availableInstantAction);
     // 엔진은 현재 턴을 lastTurnTime으로 진행하고 호환용 turntime 투영값은 유지할 수 있다.
     // 장수 삭제와 같은 현재 시계를 사용해야 게임 시작 뒤 가오픈 행동이 다시 노출되지 않는다.
-    const rawTurnTime = meta.lastTurnTime ?? meta.turntime;
-    const turnTime = rawTurnTime ? new Date(String(rawTurnTime)) : null;
-    const openTime = meta.opentime ? new Date(String(meta.opentime)) : null;
+    const turnTime = parseServerDateTime(meta.lastTurnTime ?? meta.turntime);
+    const openTime = parseServerDateTime(meta.opentime);
     const preopen = Boolean(turnTime && openTime && turnTime.getTime() <= openTime.getTime());
     const npcMode = numberValue(config.npcMode ?? config.npcmode, 0);
     return {

@@ -1,3 +1,4 @@
+import { formatServerDateTime } from '@sammo-ts/common';
 import {
     enqueuePrivateMessageWebPush,
     GamePrisma,
@@ -47,13 +48,6 @@ const parsePayload = (value: unknown): MessagePayload => {
     return value as MessagePayload;
 };
 
-const formatMessageTime = (value: Date): string => {
-    const pad = (input: number) => input.toString().padStart(2, '0');
-    return `${value.getFullYear()}-${pad(value.getMonth() + 1)}-${pad(
-        value.getDate()
-    )} ${pad(value.getHours())}:${pad(value.getMinutes())}:${pad(value.getSeconds())}`;
-};
-
 const toMessageView = (row: MessageRow, currentGameTick: bigint | null): MessageView => {
     const payload = parsePayload(row.message);
     const actionStatus = typeof row.action_status === 'string' ? row.action_status : null;
@@ -78,7 +72,7 @@ const toMessageView = (row: MessageRow, currentGameTick: bigint | null): Message
             actionState !== null && payload.option && typeof payload.option === 'object'
                 ? { ...payload.option, actionState, used: actionState !== 'pending' }
                 : (payload.option ?? null),
-        time: formatMessageTime(new Date(row.created_at_wall ?? row.time)),
+        time: formatServerDateTime(new Date(row.created_at_wall ?? row.time)),
     };
 };
 

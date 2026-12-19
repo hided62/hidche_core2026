@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { parseServerDateTime } from '@sammo-ts/common/time/ServerDateTime';
 import type { MessageType } from '@sammo-ts/logic';
 import { DEFAULT_GENERAL_ICON_URL, resolveMessageGeneralIconUrl, useDefaultGeneralIcon } from '../../utils/generalIcon';
 import { isLegacyNationColorBright } from '../../utils/legacyNationColor';
@@ -84,12 +85,7 @@ const nationDirection = computed(() => {
     return props.message.src.nationId === props.nationId ? 'src' : 'dest';
 });
 
-const parseMessageTime = (): number => {
-    const normalized = props.message.time.includes('T')
-        ? props.message.time
-        : `${props.message.time.replace(' ', 'T')}Z`;
-    return Date.parse(normalized);
-};
+const parseMessageTime = (): number => parseServerDateTime(props.message.time)?.getTime() ?? Number.NaN;
 
 const deletable = computed(() => {
     if (invalid.value || hasAction.value || props.message.src.generalId !== props.generalId) {

@@ -21,6 +21,7 @@ import {
 import type { WarTraitKey } from '@sammo-ts/logic';
 
 import type { DatabaseClient, GamePrisma as GamePrismaTypes } from '@sammo-ts/infra';
+import { getCutTurnBase } from '../lifecycle/getNextTickTime.js';
 import type { InMemoryTurnWorld } from './inMemoryWorld.js';
 import { buildPrestartDeleteAfter } from './prestartDeletion.js';
 import type { TurnGeneral } from './types.js';
@@ -82,7 +83,6 @@ const DEFAULT_CREW_TYPE_ID = 1100;
 const MAX_GENERAL_TURNS = 30;
 const DEFAULT_TURN_ACTION = '휴식';
 export const JOIN_WELCOME_MESSAGE = '삼국지 모의전투 HiDCHe의 세계에 오신 것을 환영합니다 ^o^';
-const LEGACY_TIMEZONE_OFFSET_MS = 9 * 60 * 60 * 1000;
 const LEGACY_JOIN_REMOVED_CHARACTERS = /[ⓝⓜⓖⓞⓧ㉥\\/`#|-]/gu;
 
 const fail = (code: JoinCreateGeneralErrorCode, message: string): never => {
@@ -347,10 +347,7 @@ const resolveSpecialityAge = (retirementYear: number, age: number, relativeYear:
     Math.max(Math.round((retirementYear - age) / divisor - relativeYear / 2), 3) + age;
 
 export const cutJoinTurnTime = (value: Date, tickSeconds: number): Date => {
-    const koreaTime = new Date(value.getTime() + LEGACY_TIMEZONE_OFFSET_MS);
-    const baseTime =
-        Date.UTC(koreaTime.getUTCFullYear(), koreaTime.getUTCMonth(), koreaTime.getUTCDate() - 1, 1) -
-        LEGACY_TIMEZONE_OFFSET_MS;
+    const baseTime = getCutTurnBase(value).getTime();
     const elapsedSeconds = Math.floor((value.getTime() - baseTime) / 1000);
     const alignedSeconds = elapsedSeconds - (elapsedSeconds % tickSeconds);
     return new Date(baseTime + alignedSeconds * 1000);

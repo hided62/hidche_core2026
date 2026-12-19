@@ -1,4 +1,4 @@
-import { asNumber, asRecord } from '@sammo-ts/common';
+import { asNumber, asRecord, parseServerDateTime } from '@sammo-ts/common';
 import type { TurnWorldState } from './types.js';
 
 const DEFAULT_MIN_TURNS = 2;
@@ -13,7 +13,7 @@ export const hasStartedForPrestartActions = (
     }
     // Ref의 turntime == opentime 경계는 아직 허용하고 최초 월 진행 이후 닫는다.
     if (state.lastTurnTick !== undefined) return state.lastTurnTick > 0;
-    const opentime = typeof state.meta.opentime === 'string' ? new Date(state.meta.opentime) : null;
+    const opentime = parseServerDateTime(state.meta.opentime);
     return opentime !== null && state.lastTurnTime.getTime() > opentime.getTime();
 };
 

@@ -48,6 +48,15 @@ Redis 투영은 DB commit 뒤 action ID로 멱등 적용됩니다.
   최대 속도로 진행할 수 있습니다. 재시작 때 남은 overdue 장수는 현재 game
   time보다 이른 범위만 먼저 처리합니다.
 
+월 경계, 시즌 시작의 연·월과 장수 가입 정렬은 서버 벽시계(UTC+9) 전날 01:00을
+기준으로 계산합니다. daemon 호스트의 시간대나 일광 절약 시간은 영향을 주지 않습니다.
+
+시각은 UTC instant로 저장하고 UTC+9는 화면·메시지에 보여 줄 때 `formatServerDateTime()`으로
+적용합니다. `world_state.meta`의 `starttime`·`opentime`·`turntime`·`lastTurnTime`·`preopenAt`도
+UTC ISO 문자열입니다. 이전 시즌이 남긴 시간대 없는 문자열은 UTC+9 시각으로 보고
+`parseServerDateTime()`으로 읽으며, `new Date(문자열)`로 해석하지 않습니다. 없는 날짜나
+시간대를 알 수 없는 다른 형식은 추측하지 않고 `null`로 처리합니다.
+
 프로필 설치 시 선택한 모드는 DB에 저장됩니다. daemon의 환경변수는 로드한
 모드를 명시적으로 덮어쓸 때만 사용해 주세요.
 

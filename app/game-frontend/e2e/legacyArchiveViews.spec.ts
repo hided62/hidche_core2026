@@ -58,6 +58,12 @@ const installArchiveViews = async (page: Page) => {
                                     imageServer: 0,
                                     value: 100,
                                     printValue: '100',
+                                    serverName: '체섭',
+                                    serverIdx: 1,
+                                    scenarioName: '현재 시나리오',
+                                    // 이전 시즌의 시간대 없는 값과 UTC instant를 함께 표시한다.
+                                    startTime: legacy ? '2026-07-30 00:00:00' : '2026-07-29T15:00:00.000Z',
+                                    unitedTime: '2026-08-29T15:00:00.000Z',
                                 },
                             ],
                         },
@@ -226,10 +232,18 @@ test('명예의 전당은 현재 profile의 현재·이전 서버 기록만 조�
     await page.goto('hall-of-fame');
 
     await expect(page.getByText('현재장수')).toHaveCount(2);
+    await expect(page.locator('.hall-server')).toHaveAttribute(
+        'title',
+        '현재 시나리오 2026-07-30 00:00:00 ~ 2026-08-30 00:00:00'
+    );
     await expect(page.getByRole('heading', { name: '유 산 획 득 량' })).toBeVisible();
     await expect(page.getByText('4,321')).toBeVisible();
     await page.getByLabel('기록 구분').selectOption('legacy');
     await expect(page.getByText('이전장수')).toHaveCount(2);
+    await expect(page.locator('.hall-server')).toHaveAttribute(
+        'title',
+        '현재 시나리오 2026-07-30 00:00:00 ~ 2026-08-30 00:00:00'
+    );
     await expect(page.getByRole('heading', { name: '유 산 획 득 량' })).toBeVisible();
     await expect(page.getByText('4,321')).toBeVisible();
     await expect(page.getByLabel('시나리오 검색')).toContainText('이전 시나리오');

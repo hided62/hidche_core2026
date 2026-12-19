@@ -1,4 +1,7 @@
+import { SERVER_UTC_OFFSET_MS } from '@sammo-ts/common';
+
 export interface TurnScheduleEntry {
+    /** 서버 벽시계(UTC+9) 자정부터의 분 */
     startMinute: number;
     tickMinutes: number;
 }
@@ -11,7 +14,10 @@ export interface TurnSchedule {
 
 const MINUTES_PER_DAY = 24 * 60;
 
-const toMinuteOfDay = (date: Date): number => date.getHours() * 60 + date.getMinutes();
+const toMinuteOfDay = (date: Date): number => {
+    const serverTime = new Date(date.getTime() + SERVER_UTC_OFFSET_MS);
+    return serverTime.getUTCHours() * 60 + serverTime.getUTCMinutes();
+};
 
 const normalizeEntries = (entries: TurnScheduleEntries): TurnScheduleEntries => {
     const normalized = entries

@@ -19,6 +19,7 @@ import {
     type WorldSeedPayload,
 } from '@sammo-ts/logic';
 
+import { getCutTurnBase } from '../lifecycle/getNextTickTime.js';
 import type { MapLoaderOptions } from './mapLoader.js';
 import { loadMapDefinitionByName } from './mapLoader.js';
 import type { ScenarioLoaderOptions } from './scenarioLoader.js';
@@ -112,25 +113,15 @@ export const resolveInitialClockPhase = (
     return scheduledOpenAtWall.getTime() > seededAtWall.getTime() ? 'PREOPEN' : 'RUNNING';
 };
 
-const formatDateTime = (date: Date): string => {
-    const pad = (value: number): string => String(value).padStart(2, '0');
-    return [
-        `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`,
-        `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`,
-    ].join(' ');
-};
-
 const cutTurn = (date: Date, turnTermMinutes: number): Date => {
-    const base = new Date(date.getFullYear(), date.getMonth(), date.getDate(), 1, 0, 0, 0);
-    base.setDate(base.getDate() - 1);
+    const base = getCutTurnBase(date);
     const diffMinutes = Math.floor((date.getTime() - base.getTime()) / MINUTES_TO_MS);
     const alignedMinutes = diffMinutes - (diffMinutes % turnTermMinutes);
     return new Date(base.getTime() + alignedMinutes * MINUTES_TO_MS);
 };
 
 const cutDay = (date: Date, turnTermMinutes: number): { startTime: Date; month: number; yearPulled: boolean } => {
-    const base = new Date(date.getFullYear(), date.getMonth(), date.getDate(), 1, 0, 0, 0);
-    base.setDate(base.getDate() - 1);
+    const base = getCutTurnBase(date);
     const baseGap = 12 * turnTermMinutes;
     const diffMinutes = Math.floor((date.getTime() - base.getTime()) / MINUTES_TO_MS);
     const timeAdjust = diffMinutes % baseGap;
@@ -144,7 +135,7 @@ const cutDay = (date: Date, turnTermMinutes: number): { startTime: Date; month: 
     };
 };
 
-const resolveStartState = (
+export const resolveStartState = (
     scenarioStartYear: number | null,
     now: Date,
     turnTermMinutes: number,
@@ -337,10 +328,11 @@ export const seedScenarioToDatabase = async (options: ScenarioSeedOptions): Prom
         // Ref seeds game_env.develcost before the first general turn. The
         // monthly pre-handler recalculates the same value at each boundary.
         develcost: (startState.currentYear - resolveScenarioStartYear(scenario.startYear) + 10) * 2,
-        starttime: formatDateTime(startState.startTime),
-        turntime: formatDateTime(gameClockMode === 'manual' ? now : initialClock.baseTime),
-        opentime: formatDateTime(initialClockWallAnchor),
-        lastTurnTime: formatDateTime(gameClockMode === 'manual' ? now : initialClock.baseTime),
+        // 저장하는 시각은 UTC instant이다. UTC+9 서버 시각은 화면에 보여 줄 때만 적용한다.
+        starttime: startState.startTime.toISOString(),
+        turntime: (gameClockMode === 'manual' ? now : initialClock.baseTime).toISOString(),
+        opentime: initialClockWallAnchor.toISOString(),
+        lastTurnTime: (gameClockMode === 'manual' ? now : initialClock.baseTime).toISOString(),
     };
 
     const firstGameIdx =
@@ -372,7 +364,7 @@ export const seedScenarioToDatabase = async (options: ScenarioSeedOptions): Prom
     worldMeta.calendarStart = startState.startTime.toISOString();
 
     if (install?.preopenAt) {
-        worldMeta.preopenAt = formatDateTime(install.preopenAt);
+        worldMeta.preopenAt = install.preopenAt.toISOString();
     }
 
     if (install?.autorunUser) {

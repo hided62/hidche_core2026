@@ -2,7 +2,14 @@ import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 
 import { getBillByLevel, LogCategory, LogScope } from '@sammo-ts/logic';
-import { asRecord, readOfficeRequest, toSafeInteger, withSafeIntegerId, type RankDataType } from '@sammo-ts/common';
+import {
+    asRecord,
+    parseServerDateTime,
+    readOfficeRequest,
+    toSafeInteger,
+    withSafeIntegerId,
+    type RankDataType,
+} from '@sammo-ts/common';
 
 import type { GameApiContext } from '../../context.js';
 import {
@@ -527,12 +534,7 @@ export const getGeneralContext = async (ctx: GameApiContext) => {
     };
     const worldMeta = asRecord(worldState?.meta);
     const rawLastExecuted = worldMeta.lastTurnTime ?? worldMeta.turntime;
-    const parsedLastExecuted =
-        rawLastExecuted instanceof Date
-            ? rawLastExecuted
-            : typeof rawLastExecuted === 'string'
-              ? new Date(rawLastExecuted)
-              : null;
+    const parsedLastExecuted = parseServerDateTime(rawLastExecuted);
     const stats = {
         leadership: general.leadership,
         strength: general.strength,
@@ -1089,8 +1091,7 @@ export const generalRouter = router({
                 ? worldMeta.serverId.trim()
                 : ctx.profile?.name || 'game';
         const rawLastExecuted = worldMeta.lastTurnTime ?? worldMeta.turntime;
-        const parsedLastExecuted =
-            typeof rawLastExecuted === 'string' || rawLastExecuted instanceof Date ? new Date(rawLastExecuted) : null;
+        const parsedLastExecuted = parseServerDateTime(rawLastExecuted);
 
         return {
             serverId,
