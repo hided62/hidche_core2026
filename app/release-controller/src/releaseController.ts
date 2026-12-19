@@ -22,6 +22,7 @@ import {
     type ProcessManager,
     createReleaseBuildRunner,
     FrontendArtifactManager,
+    isPathUsingWorkspace,
     readReleaseManifest,
     sanitizeManagedProcessEnv,
     sanitizeReleaseBuildEnv,
@@ -44,12 +45,6 @@ export interface ReleaseManagedCleanupResult {
 
 const isRuntimeProcessActive = (status: string): boolean =>
     ['online', 'launching', 'stopping'].includes(status.toLowerCase());
-
-const isPathInside = (candidate: string | undefined, root: string): boolean => {
-    if (!candidate) return false;
-    const relative = path.relative(path.resolve(root), path.resolve(candidate));
-    return relative === '' || (!relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
-};
 
 const managedPostgresPoolMax = (env: Record<string, string>, roleVariable: string, fallback: number): string =>
     String(resolvePostgresPoolMax(env[roleVariable] ?? env.POSTGRES_POOL_MAX, fallback));
@@ -183,13 +178,15 @@ export class GatewayReleaseController {
             if (
                 activeProcesses.some(
                     (process) =>
-                        isPathInside(process.cwd, workspace.root) || isPathInside(process.script, workspace.root)
+                        isPathUsingWorkspace(process.cwd, workspace.root) ||
+                        isPathUsingWorkspace(process.script, workspace.root)
                 )
             ) {
                 protectedWorkspaces.add(workspace.root);
             }
         }
         return this.workspaceManager.cleanup({
+            workspaces,
             protectedPaths: [...protectedWorkspaces],
             retentionMs: DEFAULT_MANAGED_WORKSPACE_RETENTION_MS,
             keepNewest: DEFAULT_MANAGED_WORKSPACE_KEEP_NEWEST,

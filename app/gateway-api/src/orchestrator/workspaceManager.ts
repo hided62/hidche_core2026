@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 
+import { isSymbolicLink, resolveRealPath } from './realPath.js';
+
 export interface WorkspaceManagerOptions {
     repoRoot: string;
     worktreeRoot: string;
@@ -17,11 +19,15 @@ export interface WorkspaceInfo {
 
 export interface ManagedWorkspaceInfo {
     root: string;
+    /** 목록을 만든 시점에 링크를 푼 경로. 그 뒤 링크가 바뀌었는지 삭제 직전에 확인하는 데 쓴다. */
+    realPath: string;
     commitSha: string;
     lastUsedAt: Date;
 }
 
 export interface ManagedWorkspaceCleanupOptions {
+    /** 보호 여부를 판단할 때 쓴 목록. 생략하면 새로 조회한다. */
+    workspaces?: readonly ManagedWorkspaceInfo[];
     protectedPaths?: readonly string[];
     retentionMs: number;
     keepNewest: number;
@@ -75,6 +81,13 @@ const assertGitRef = (value: string): string => {
         throw new Error('Invalid git ref.');
     }
     return ref;
+};
+
+// git은 worktree를 실제 경로로 보고하므로 비교할 때만 상위 폴더의 링크를 푼다. 마지막 항목은
+// 풀지 않아, commit 이름을 가진 링크가 바깥 폴더를 가리켜도 관리 대상이 되지 않는다.
+const resolveWorkspaceEntry = (workspacePath: string): string => {
+    const resolved = path.resolve(workspacePath);
+    return path.join(resolveRealPath(path.dirname(resolved)), path.basename(resolved));
 };
 
 export class GitWorkspaceManager {
@@ -232,6 +245,8 @@ export class GitWorkspaceManager {
         if (!listed.ok) {
             throw new Error(listed.output || 'Failed to inspect git worktrees.');
         }
+        // root를 확인할 수 없으면 빈 목록으로 오인하지 않도록 먼저 예외를 낸다.
+        resolveRealPath(this.worktreeRoot);
         const workspaces: ManagedWorkspaceInfo[] = [];
         for (const block of listed.output.split(/\n\n+/)) {
             const lines = block.split('\n');
@@ -240,14 +255,17 @@ export class GitWorkspaceManager {
             if (!worktreeLine || !headLine) continue;
             const workspacePath = path.resolve(worktreeLine.slice('worktree '.length));
             const commitSha = headLine.slice('HEAD '.length);
+            let managedPath: string;
             try {
-                this.assertManagedWorkspacePath(workspacePath);
+                managedPath = this.assertManagedWorkspacePath(workspacePath);
             } catch {
                 continue;
             }
             if (!COMMIT_SHA_PATTERN.test(commitSha) || !fs.existsSync(workspacePath)) continue;
             workspaces.push({
-                root: workspacePath,
+                // 저장된 profile 경로와 비교되도록 설정한 root 아래의 경로로 돌려준다.
+                root: path.join(path.resolve(this.worktreeRoot), path.basename(managedPath)),
+                realPath: managedPath,
                 commitSha,
                 lastUsedAt: fs.statSync(workspacePath).mtime,
             });
@@ -262,10 +280,16 @@ export class GitWorkspaceManager {
         if (!Number.isInteger(options.keepNewest) || options.keepNewest < 0) {
             throw new Error('Workspace keepNewest must be a non-negative integer.');
         }
-        const protectedPaths = new Set((options.protectedPaths ?? []).map((item) => path.resolve(item)));
-        const workspaces = await this.listManagedWorkspaces();
+        // 관리 대상은 모두 `<root>/<commit>`이므로 commit 이름으로 보호한다. 저장된 경로가 다른 링크를
+        // 거치거나 더는 확인할 수 없어도 보호가 유지되고, 그 때문에 정리 전체가 멈추지도 않는다.
+        const protectedCommits = new Set(
+            (options.protectedPaths ?? []).map((item) => path.basename(path.resolve(item)).toLowerCase())
+        );
+        const isProtected = (workspace: ManagedWorkspaceInfo): boolean =>
+            protectedCommits.has(path.basename(workspace.realPath).toLowerCase());
+        const workspaces = options.workspaces ?? (await this.listManagedWorkspaces());
         const unprotectedNewest = [...workspaces]
-            .filter((workspace) => !protectedPaths.has(workspace.root))
+            .filter((workspace) => !isProtected(workspace))
             .sort((left, right) => right.lastUsedAt.getTime() - left.lastUsedAt.getTime())
             .slice(0, options.keepNewest);
         const retainedNewestPaths = new Set(unprotectedNewest.map((workspace) => workspace.root));
@@ -275,7 +299,7 @@ export class GitWorkspaceManager {
 
         for (const workspace of workspaces) {
             if (
-                protectedPaths.has(workspace.root) ||
+                isProtected(workspace) ||
                 retainedNewestPaths.has(workspace.root) ||
                 workspace.lastUsedAt.getTime() > cutoff
             ) {
@@ -283,7 +307,8 @@ export class GitWorkspaceManager {
                 continue;
             }
             try {
-                if (await this.remove(workspace.root)) {
+                // 목록을 만든 뒤 root 링크가 바뀌었으면 실제 경로가 root 밖이 되어 거부된다.
+                if (await this.remove(workspace.realPath)) {
                     removed.push(workspace.root);
                 } else {
                     skipped.push(workspace.root);
@@ -293,6 +318,11 @@ export class GitWorkspaceManager {
             }
         }
 
+        // prune은 폴더가 안 보이는 worktree의 등록을 지운다. root를 확인할 수 없으면 중단하고,
+        // 아직 만들지 않았거나 상위 볼륨이 빠져 root가 없으면 등록을 그대로 둔다.
+        if (!fs.existsSync(resolveRealPath(this.worktreeRoot))) {
+            return { removed, skipped };
+        }
         const pruned = await runGit(['worktree', 'prune', '--expire', 'now'], this.repoRoot, this.baseEnv);
         if (!pruned.ok) {
             throw new Error(pruned.output || 'Failed to prune git worktree metadata.');
@@ -301,14 +331,17 @@ export class GitWorkspaceManager {
     }
 
     private assertManagedWorkspacePath(workspacePath: string): string {
-        const resolved = path.resolve(workspacePath);
-        const root = path.resolve(this.worktreeRoot);
+        const resolved = resolveWorkspaceEntry(workspacePath);
+        const root = resolveRealPath(this.worktreeRoot);
         const relative = path.relative(root, resolved);
         if (!relative || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
             throw new Error('Workspace path must be a child of the configured worktree root.');
         }
         if (relative.includes(path.sep) || !COMMIT_SHA_PATTERN.test(relative)) {
             throw new Error('Workspace path is not a managed commit workspace.');
+        }
+        if (isSymbolicLink(resolved)) {
+            throw new Error('Workspace path must not be a symbolic link.');
         }
         return resolved;
     }
@@ -321,7 +354,13 @@ export class GitWorkspaceManager {
         const blocks = listed.output.split(/\n\n+/);
         const matchingBlock = blocks.find((block) => {
             const worktreeLine = block.split('\n').find((line) => line.startsWith('worktree '));
-            return worktreeLine && path.resolve(worktreeLine.slice('worktree '.length)) === workspacePath;
+            if (!worktreeLine) return false;
+            try {
+                return resolveWorkspaceEntry(worktreeLine.slice('worktree '.length)) === workspacePath;
+            } catch {
+                // 같은 저장소의 무관한 worktree를 확인할 수 없어도 대상 worktree의 판단은 계속한다.
+                return false;
+            }
         });
         if (!matchingBlock) {
             throw new Error('Workspace is not registered as a git worktree.');

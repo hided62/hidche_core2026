@@ -235,4 +235,218 @@ describe('GitWorkspaceManager source resolution', () => {
         expect(fs.existsSync(workspaces[3]!.root)).toBe(false);
         expect(fs.existsSync(workspaces[4]!.root)).toBe(true);
     });
+
+    it('manages worktrees through a symlinked root without losing deletion protection', async () => {
+        const fixture = createRepositoryFixture();
+        const target = `${fixture.worktrees}-target`;
+        fs.mkdirSync(target);
+        fs.symlinkSync(target, fixture.worktrees, 'dir');
+        const manager = new GitWorkspaceManager({
+            repoRoot: fixture.checkout,
+            worktreeRoot: fixture.worktrees,
+        });
+
+        const created = await manager.prepare(fixture.firstCommit);
+        expect(created.root).toBe(path.join(fixture.worktrees, fixture.firstCommit));
+        await expect(manager.prepare(fixture.firstCommit)).resolves.toMatchObject({
+            root: created.root,
+            created: false,
+        });
+        // git은 실제 경로를 돌려주지만 호출자는 설정한 경로로 저장하고 비교한다.
+        await expect(manager.listManagedWorkspaces()).resolves.toMatchObject([{ root: created.root }]);
+
+        const expired = new Date('2026-08-01T00:00:00.000Z');
+        fs.utimesSync(created.root, expired, expired);
+        for (const protectedPath of [created.root, path.join(fs.realpathSync(target), fixture.firstCommit)]) {
+            await expect(
+                manager.cleanup({ protectedPaths: [protectedPath], retentionMs: 0, keepNewest: 0 })
+            ).resolves.toEqual({ removed: [], skipped: [created.root] });
+        }
+        await expect(manager.remove(fixture.worktrees)).rejects.toThrow();
+        await expect(manager.cleanup({ retentionMs: 0, keepNewest: 0 })).resolves.toEqual({
+            removed: [created.root],
+            skipped: [],
+        });
+        expect(fs.existsSync(created.root)).toBe(false);
+        expect(fs.existsSync(target)).toBe(true);
+    });
+
+    it('never follows a commit entry that is itself a symlink', async () => {
+        const fixture = createRepositoryFixture();
+        const outside = `${fixture.worktrees}-outside`;
+        fs.mkdirSync(outside);
+        fs.mkdirSync(fixture.worktrees);
+        const entry = path.join(fixture.worktrees, fixture.firstCommit);
+        fs.symlinkSync(outside, entry, 'dir');
+        const manager = new GitWorkspaceManager({
+            repoRoot: fixture.checkout,
+            worktreeRoot: fixture.worktrees,
+        });
+
+        await expect(manager.remove(entry)).rejects.toThrow('symbolic link');
+        expect(fs.existsSync(outside)).toBe(true);
+    });
+
+    it('never uses a registered worktree that was replaced by a symlink', async () => {
+        const fixture = createRepositoryFixture();
+        const manager = new GitWorkspaceManager({
+            repoRoot: fixture.checkout,
+            worktreeRoot: fixture.worktrees,
+        });
+        const created = await manager.prepare(fixture.firstCommit);
+        fs.rmSync(created.root, { recursive: true });
+        fs.symlinkSync(fixture.source, created.root, 'dir');
+
+        await expect(manager.prepare(fixture.firstCommit)).rejects.toThrow('symbolic link');
+        await expect(manager.remove(created.root)).rejects.toThrow('symbolic link');
+        await expect(manager.listManagedWorkspaces()).resolves.toEqual([]);
+        expect(fs.existsSync(path.join(fixture.source, 'version.txt'))).toBe(true);
+    });
+
+    it('deletes nothing when the root symlink moves after the cleanup targets were listed', async () => {
+        const fixture = createRepositoryFixture();
+        const targets = ['a', 'b'].map((name) => `${fixture.worktrees}-${name}`);
+        for (const target of targets) fs.mkdirSync(target);
+        fs.symlinkSync(targets[0]!, fixture.worktrees, 'dir');
+        const manager = new GitWorkspaceManager({
+            repoRoot: fixture.checkout,
+            worktreeRoot: fixture.worktrees,
+        });
+        const { root } = await manager.prepare(fixture.firstCommit);
+        const listed = await manager.listManagedWorkspaces();
+        fs.unlinkSync(fixture.worktrees);
+        fs.symlinkSync(targets[1]!, fixture.worktrees, 'dir');
+        await manager.prepare(fixture.firstCommit);
+        const expired = new Date('2026-08-01T00:00:00.000Z');
+        for (const target of targets) fs.utimesSync(path.join(target, fixture.firstCommit), expired, expired);
+
+        await expect(manager.cleanup({ workspaces: listed, retentionMs: 0, keepNewest: 0 })).resolves.toEqual({
+            removed: [],
+            skipped: [root],
+        });
+        for (const target of targets) expect(fs.existsSync(path.join(target, fixture.firstCommit))).toBe(true);
+    });
+
+    it('keeps git worktree registrations while the root symlink target is unavailable', async () => {
+        const fixture = createRepositoryFixture();
+        const target = `${fixture.worktrees}-volume`;
+        fs.mkdirSync(target);
+        fs.symlinkSync(target, fixture.worktrees, 'dir');
+        const manager = new GitWorkspaceManager({
+            repoRoot: fixture.checkout,
+            worktreeRoot: fixture.worktrees,
+        });
+        await manager.prepare(fixture.firstCommit);
+        const listed = await manager.listManagedWorkspaces();
+        // 링크가 가리키는 볼륨이 잠시 빠진 상황이다.
+        fs.renameSync(target, `${target}-offline`);
+
+        await expect(manager.cleanup({ retentionMs: 0, keepNewest: 0 })).rejects.toThrow('ENOENT');
+        await expect(manager.cleanup({ workspaces: listed, retentionMs: 0, keepNewest: 0 })).rejects.toThrow('ENOENT');
+        fs.renameSync(`${target}-offline`, target);
+        await expect(manager.prepare(fixture.firstCommit)).resolves.toMatchObject({ created: false });
+    });
+
+    it('keeps git worktree registrations while the volume above the root is unmounted', async () => {
+        const fixture = createRepositoryFixture();
+        const volume = `${fixture.worktrees}-volume`;
+        const link = `${fixture.worktrees}-data`;
+        fs.mkdirSync(volume);
+        fs.symlinkSync(volume, link, 'dir');
+        const manager = new GitWorkspaceManager({
+            repoRoot: fixture.checkout,
+            worktreeRoot: path.join(link, 'worktrees'),
+        });
+        await manager.prepare(fixture.firstCommit);
+        // 볼륨이 빠져도 빈 마운트 폴더는 남아, root가 아직 만들지 않은 폴더처럼 보인다.
+        fs.renameSync(volume, `${volume}-offline`);
+        fs.mkdirSync(volume);
+
+        await expect(manager.cleanup({ retentionMs: 0, keepNewest: 0 })).resolves.toEqual({ removed: [], skipped: [] });
+        fs.rmdirSync(volume);
+        fs.renameSync(`${volume}-offline`, volume);
+        await expect(manager.prepare(fixture.firstCommit)).resolves.toMatchObject({ created: false });
+    });
+
+    it('keeps protecting by commit and cleans the rest when a protected path is a broken link', async () => {
+        const fixture = createRepositoryFixture();
+        const manager = new GitWorkspaceManager({
+            repoRoot: fixture.checkout,
+            worktreeRoot: fixture.worktrees,
+        });
+        const first = await manager.prepare(fixture.firstCommit);
+        fs.writeFileSync(path.join(fixture.source, 'version.txt'), 'second\n');
+        git(fixture.source, 'commit', '-am', 'second');
+        git(fixture.source, 'push', 'origin', 'main');
+        const second = await manager.prepare(await manager.resolveCommit('BRANCH', 'main'));
+        // 예전 볼륨을 가리키던 링크로 저장된 경로가 남아 있는 상황이다.
+        const oldRoot = `${fixture.worktrees}-old`;
+        fs.symlinkSync(`${oldRoot}-missing`, oldRoot, 'dir');
+
+        await expect(
+            manager.cleanup({
+                protectedPaths: [path.join(oldRoot, fixture.firstCommit), oldRoot],
+                retentionMs: 0,
+                keepNewest: 0,
+            })
+        ).resolves.toEqual({ removed: [second.root], skipped: [first.root] });
+    });
+
+    it('protects the workspace even when the root symlink moves while cleanup is listing', async () => {
+        const fixture = createRepositoryFixture();
+        const targets = ['a', 'b'].map((name) => `${fixture.worktrees}-${name}`);
+        for (const target of targets) fs.mkdirSync(target);
+        const pointRootTo = (target: string): void => {
+            fs.rmSync(fixture.worktrees, { force: true });
+            fs.symlinkSync(target, fixture.worktrees, 'dir');
+        };
+        const manager = new GitWorkspaceManager({
+            repoRoot: fixture.checkout,
+            worktreeRoot: fixture.worktrees,
+        });
+        for (const target of targets) {
+            pointRootTo(target);
+            await manager.prepare(fixture.firstCommit);
+        }
+        pointRootTo(targets[0]!);
+        const list = manager.listManagedWorkspaces.bind(manager);
+        manager.listManagedWorkspaces = async () => {
+            pointRootTo(targets[1]!);
+            return list();
+        };
+        const root = path.join(fixture.worktrees, fixture.firstCommit);
+
+        await expect(manager.cleanup({ protectedPaths: [root], retentionMs: 0, keepNewest: 0 })).resolves.toEqual({
+            removed: [],
+            skipped: [root],
+        });
+        expect(fs.existsSync(root)).toBe(true);
+    });
+
+    it('ignores an unrelated worktree whose path cannot be resolved', async () => {
+        const fixture = createRepositoryFixture();
+        const unrelated = `${fixture.worktrees}-unrelated`;
+        git(fixture.checkout, 'worktree', 'add', '--detach', path.join(unrelated, 'debug'), fixture.firstCommit);
+        fs.rmSync(unrelated, { recursive: true });
+        fs.symlinkSync(unrelated, unrelated, 'dir');
+        const manager = new GitWorkspaceManager({
+            repoRoot: fixture.checkout,
+            worktreeRoot: fixture.worktrees,
+        });
+
+        const { root } = await manager.prepare(fixture.firstCommit);
+        await expect(manager.prepare(fixture.firstCommit)).resolves.toMatchObject({ created: false });
+        await expect(manager.remove(root)).resolves.toBe(true);
+    });
+
+    it('stops cleanup when the worktree root cannot be resolved', async () => {
+        const fixture = createRepositoryFixture();
+        fs.symlinkSync(fixture.worktrees, fixture.worktrees, 'dir');
+        const manager = new GitWorkspaceManager({
+            repoRoot: fixture.checkout,
+            worktreeRoot: fixture.worktrees,
+        });
+
+        await expect(manager.cleanup({ retentionMs: 0, keepNewest: 0 })).rejects.toThrow('ELOOP');
+    });
 });
