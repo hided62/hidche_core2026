@@ -461,8 +461,8 @@ test('renders the legacy desktop grid with matching computed geometry and states
     await expect(popup).toContainText('봉급1,000');
     await expect(popup).toContainText('승률64.71%');
     await expect(popup).toContainText('살상률285.65%');
-    await expect(popup.locator('[role="progressbar"]')).toHaveCount(14);
-    await expect(popup.locator('[aria-label*="1,275,975 (EX+)"]')).toHaveCount(5);
+    await expect(popup.locator('[role="progressbar"]')).toHaveCount(4);
+    await expect(popup.locator('[aria-label*="1,275,975 (EX+)"]')).toHaveCount(0);
     expect(
         await page
             .getByRole('tooltip')
@@ -528,10 +528,33 @@ test('matches the legacy 500px responsive placement', async ({ page }) => {
     await page.locator('.troopMember').nth(1).hover();
     const mobilePopup = page.getByRole('tooltip');
     await expect(mobilePopup.locator('[data-general-information-panel]')).toHaveCount(1);
-    await expect(mobilePopup.locator('[role="progressbar"]')).toHaveCount(14);
+    await expect(mobilePopup.locator('[role="progressbar"]')).toHaveCount(4);
+    await expect(mobilePopup.locator('[aria-label*="1,275,975 (EX+)"]')).toHaveCount(0);
     expect(await mobilePopup.evaluate((tooltip) => tooltip.getBoundingClientRect().width)).toBeCloseTo(500, 0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(500);
     await page.screenshot({ path: 'test-results/troop/mobile-leader.png', fullPage: true });
+});
+
+test('부대원 상세 카드는 숙련도를 제외하고 전투 요약과 성장 정보를 유지한다', async ({ page }) => {
+    await installApiFixture(page, {
+        me: { id: 1, troopId: 1 },
+        permission: 4,
+        troops: baseTroops(),
+    });
+
+    for (const width of [1000, 500]) {
+        await page.setViewportSize({ width, height: 800 });
+        await gotoTroop(page);
+        await page.locator('.troopMember').filter({ hasText: '조운' }).hover();
+        const card = page.getByRole('tooltip').locator('[data-general-information-panel]');
+        await expect(card).toBeVisible();
+        await expect(card.locator('[data-general-battle-summary]')).toContainText('승률64.71%');
+        await expect(card.locator('[data-stat-progress] [role="progressbar"]')).toHaveCount(3);
+        await expect(card.locator('[data-experience-progress] [role="progressbar"]')).toHaveCount(1);
+        await expect(card.locator('[role="progressbar"]')).toHaveCount(4);
+        await expect(card.locator('[aria-label*="숙련"]')).toHaveCount(0);
+        await expect(card).not.toContainText('숙련');
+    }
 });
 
 test('제한된 부대원은 공개 능력치와 도시만 기본 카드에 표시한다', async ({ page }) => {

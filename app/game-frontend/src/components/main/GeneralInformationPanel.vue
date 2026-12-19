@@ -20,6 +20,7 @@ const props = withDefaults(
         summary: GeneralBattleSummaryData | null;
         loading: boolean;
         showDetails?: boolean;
+        showProficiency?: boolean;
         nationColor?: string | null;
         defenceText?: string | null;
         killTurn?: number | null;
@@ -29,6 +30,7 @@ const props = withDefaults(
     }>(),
     {
         showDetails: true,
+        showProficiency: true,
         preview: undefined,
         nationColor: '#173d27',
         defenceText: null,
@@ -57,7 +59,7 @@ const props = withDefaults(
         <template v-if="$slots.extra" #extra><slot name="extra" /></template>
         <template v-if="props.general && props.showDetails" #details>
             <GeneralBattleSummary v-if="props.summary" :summary="props.summary" show-win-rate />
-            <LegacyGeneralProgress :general="props.general" :show-primary="false" />
+            <LegacyGeneralProgress v-if="props.showProficiency" :general="props.general" :show-primary="false" />
         </template>
     </GeneralBasicCard>
 </template>

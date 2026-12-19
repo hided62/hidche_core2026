@@ -349,7 +349,7 @@ onMounted(() => {
                 :general="popupMember.panel?.general ?? null"
                 :preview="popupMember.panel ? undefined : popupMember"
                 :summary="popupMember.panel?.summary ?? null"
-                :show-details="!!popupMember.panel"
+                :show-proficiency="false"
                 :loading="false"
                 :nation-color="data?.nation.color"
             />
