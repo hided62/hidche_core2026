@@ -36,6 +36,12 @@ pnpm build
 사용합니다. Gateway 서버 빌드 워커의 streaming 로그는 관리자 관찰 계약이므로 이
 로컬 기본값의 영향을 받지 않습니다.
 
+`packages/logic`, `app/game-engine`, `app/game-api`의 Vitest 설정은 `TZ=UTC`를
+고정합니다. 일부 기대값과 RNG seed가 로컬 시각 표기를 포함하므로 개발 호스트의
+시간대에 따라 결과가 달라지지 않게 하기 위함이며, 운영 프로세스의 시간대를
+정하거나 검증하는 설정은 아닙니다. `app/game-api`는 숫자 구분 기호가 프로세스 로케일을
+따르는 명령 설명을 검사하므로 `LC_ALL=en_US.UTF-8`도 고정합니다.
+
 문서만 변경한 경우에도 Markdown link, Prettier, 생성 문서 일치와
 `pnpm docs:build`를 확인합니다. 제품 코드 동작을 바꾸지 않은 문서 작업은
 typecheck·unit·Chromium 검증을 실행한 것으로 설명하지 않습니다.

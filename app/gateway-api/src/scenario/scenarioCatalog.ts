@@ -285,10 +285,28 @@ const loadScenarioDefaultsFromGit = async (commitSha: string): Promise<ScenarioD
     return parsed;
 };
 
-const buildScenarioPreviewFromGit = async (commitSha: string, scenarioId: number): Promise<ScenarioPreview> => {
+// 여러 시나리오가 같은 extension을 공유한다. commit의 파일은 바뀌지 않으므로 목록을
+// 한 번 만드는 동안 경로마다 git process를 한 번만 띄우고, 객체 공유는 피한다.
+const createGitJsonReader = (commitSha: string): ((relativePath: string) => Promise<unknown>) => {
+    const files = new Map<string, Promise<string>>();
+    return async (relativePath) => {
+        let file = files.get(relativePath);
+        if (!file) {
+            file = readGitFile(commitSha, relativePath);
+            files.set(relativePath, file);
+        }
+        return JSON.parse(await file) as unknown;
+    };
+};
+
+const buildScenarioPreviewFromGit = async (
+    commitSha: string,
+    scenarioId: number,
+    readJson: (relativePath: string) => Promise<unknown>
+): Promise<ScenarioPreview> => {
     const defaults = await loadScenarioDefaultsFromGit(commitSha);
     const rawScenario = await composeScenarioResource(`scenario_${scenarioId}.json`, (relativePath) =>
-        readGitJson(commitSha, path.posix.join(SCENARIO_ROOT, relativePath))
+        readJson(path.posix.join(SCENARIO_ROOT, relativePath))
     );
     const scenario = parseScenarioDefinition(rawScenario, defaults);
     const resolveNationId = buildNationIdResolver(scenario.nations);
@@ -349,8 +367,9 @@ export const listScenarioPreviews = async (options?: { gitRef?: string | null })
     }
     const ids = await listScenarioIdsFromGit(commitSha);
     const previews: ScenarioPreview[] = [];
+    const readJson = createGitJsonReader(commitSha);
     for (const id of ids) {
-        previews.push(await buildScenarioPreviewFromGit(commitSha, id));
+        previews.push(await buildScenarioPreviewFromGit(commitSha, id, readJson));
     }
     previewCache.set(cacheKey, {
         loadedAt: performance.now(),
