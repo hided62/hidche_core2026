@@ -223,6 +223,26 @@ Gateway process 전환이 진행 중인 profile migration·seed 실행자를 중
 데이터를 변환할 수 있으므로 대상 migration의 운영 데이터 영향은 배포 전에
 별도로 검토해 주세요.
 
+시즌 시각을 UTC ISO로 저장하기 전의 코드는 `opentime`을 시즌을 만든 서버의 시간대로, 시간대
+표시 없이 저장했습니다. 지금 코드는 이 값을 UTC+9로 읽으므로, 한국 시간이 아닌 서버에서
+만든 시즌이 가오픈 중이면 오픈 시각이 어긋납니다(UTC 서버는 9시간 이름). 배포 전에 profile
+schema에서 다음을 조회해 주세요.
+
+```sql
+SELECT clock_phase, meta->>'opentime' AS opentime, meta->>'scheduledOpenAtWall' AS open_at_utc
+FROM world_state;
+```
+
+두 값을 적힌 숫자 그대로 비교합니다. 예를 들어 `open_at_utc`가 `2026-12-19T12:30:00.000Z`일 때
+`opentime`이 `2026-12-19 21:30:00`이면 한국 시간 서버, `2026-12-19 12:30:00`이면 UTC 서버에서
+만든 시즌입니다.
+
+- `opentime`이 `Z`로 끝나거나 한국 시간 서버에서 만든 시즌이면 그대로 배포합니다.
+- 한국보다 느린 시간대(UTC 등)에서 만든 시즌은 오픈한 뒤(`clock_phase`가 `PREOPEN`이 아닐 때)에
+  배포합니다. `opentime`은 아직 열리지 않았는지를 판정할 때만 쓰입니다.
+- 한국보다 빠른 시간대에서 만든 시즌은 새 시즌을 시작할 때 배포합니다.
+- `open_at_utc`가 비어 있으면 시즌을 만든 서버의 시간대를 직접 확인합니다.
+
 Profile frontend bundle은 package의 `.release-build`에 상대 asset URL로 한 번 생성되어
 profile과 무관한 Turbo cache에 저장됩니다. Orchestrator는 이를
 `game-assets/releases/<commit-digest>` 불변 release로 한 번 stage하고, 각 profile에는
