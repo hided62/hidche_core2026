@@ -392,6 +392,20 @@ test('a level-zero nation shows the ruler current city even without territory th
     await expect(table.locator('.roaming-city')).toHaveCSS('color', 'rgb(255, 255, 0)');
 });
 
+test('장수 일람의 공통 기본 카드는 공개된 부상 수치와 통솔 보너스를 보존한다', async ({ page }) => {
+    await page.setViewportSize({ width: 500, height: 800 });
+    await install(page, 'general');
+    await page.goto('general-list');
+    const card = page.locator('[data-general-card-id="10"][data-general-information-panel][data-general-basic-card]');
+    await expect(card).toBeVisible();
+    await expect(card.locator('.general-bar-title')).toContainText('조조');
+    await expect(card.locator('.general-bar-title')).toContainText('경상');
+    await expect(card.locator('.general-bar-title')).toContainText('위');
+    await expect(card.locator('.wounded')).toHaveText(['81', '63', '85']);
+    await expect(card.locator('.leadership-bonus')).toHaveText('+6');
+    await expect(card.locator('[data-general-battle-summary], [role="progressbar"]')).toHaveCount(0);
+});
+
 test('PYA-scale general directory mounts only the active responsive layout and defers portraits', async ({
     page,
 }, testInfo) => {
@@ -506,7 +520,7 @@ test('nation and general directories preserve the fixed legacy Chromium geometry
                 x: 100,
                 y: 80.875,
                 width: 1000,
-                firstRowHeight: 19.1875,
+                firstRowHeight: 19.59375,
             });
             expect(
                 await page
@@ -705,7 +719,7 @@ test('trait and injury explanations appear on pointer hover and keyboard focus',
         display: 'block',
         background: 'rgb(16, 16, 16)',
         color: 'rgb(245, 245, 245)',
-        fontSize: '12.5px',
+        fontSize: '12px',
     });
     await page.screenshot({ path: testInfo.outputPath('directory-trait-injury-tooltips.png'), fullPage: true });
 });
@@ -1039,7 +1053,8 @@ test('nation and general directories rearrange for mobile and keep the tapped pr
                 width: rect.width,
                 cardWidth: card.width,
                 cardHeight: card.height,
-                cardGridColumns: getComputedStyle(cardElement).gridTemplateColumns,
+                cardGridColumns: getComputedStyle(cardElement.querySelector('.general-basic-grid')!)
+                    .gridTemplateColumns,
                 scrollWidth: document.documentElement.scrollWidth,
                 innerWidth: window.innerWidth,
             };
