@@ -15,7 +15,7 @@ const accessToken = `ga_${randomUUID()}`;
 let postgres: ReturnType<typeof createGamePostgresConnector>;
 let redis: RedisConnector;
 let prisma: GamePrismaClient;
-let createdIds: number[] = [];
+let createdIds: bigint[] = [];
 
 const accessKey = (token: string) => `sammo:game:access:che:default:${token}`;
 const trpcResponse = (data: unknown) => ({ result: { data } });
@@ -146,7 +146,7 @@ test.beforeAll(async () => {
             })
         )
     );
-    createdIds = rows.map((row: { id: number }) => row.id);
+    createdIds = rows.map((row: { id: bigint }) => row.id);
 
     const issuedAt = new Date();
     const expiresAt = new Date(issuedAt.getTime() + 30 * 60 * 1000);
