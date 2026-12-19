@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -66,7 +66,7 @@ void test('coverage activation requires the exact dedicated schema confirmation 
 });
 
 void test('prepare creates only three 0600 ignored-secret inputs without returning their values', async () => {
-    const workspaceRoot = await mkdtemp(path.join(tmpdir(), 'sammo-capacity-prepare-'));
+    const workspaceRoot = await realpath(await mkdtemp(path.join(tmpdir(), 'sammo-capacity-prepare-')));
     try {
         await mkdir(path.join(workspaceRoot, 'tools/load-tests/secrets'), { recursive: true });
         const config = validateLoadConfig(JSON.parse(await readFile(samplePath, 'utf8')));

@@ -9,6 +9,14 @@ import { GitWorkspaceManager } from '../src/orchestrator/workspaceManager.js';
 
 const temporaryRoots: string[] = [];
 
+// 개발자 PC의 commit 서명과 hook 설정, git hook 안에서 물려받는 저장소 경로가
+// 임시 저장소에 섞이지 않게 한다. GitWorkspaceManager도 이 환경을 상속한다.
+process.env.GIT_CONFIG_GLOBAL = os.devNull;
+process.env.GIT_CONFIG_NOSYSTEM = '1';
+for (const name of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE']) {
+    delete process.env[name];
+}
+
 const git = (cwd: string, ...args: string[]): string =>
     execFileSync('git', args, {
         cwd,
@@ -28,7 +36,7 @@ const createRepositoryFixture = (): {
     worktrees: string;
     firstCommit: string;
 } => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sammo-workspace-manager-'));
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sammo-workspace-manager-')));
     temporaryRoots.push(root);
     const remote = path.join(root, 'remote.git');
     const source = path.join(root, 'source');
