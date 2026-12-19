@@ -19,6 +19,7 @@ import {
     type WorldSeedPayload,
 } from '@sammo-ts/logic';
 
+import { getCutTurnBase } from '../lifecycle/getNextTickTime.js';
 import type { MapLoaderOptions } from './mapLoader.js';
 import { loadMapDefinitionByName } from './mapLoader.js';
 import type { ScenarioLoaderOptions } from './scenarioLoader.js';
@@ -121,16 +122,14 @@ const formatDateTime = (date: Date): string => {
 };
 
 const cutTurn = (date: Date, turnTermMinutes: number): Date => {
-    const base = new Date(date.getFullYear(), date.getMonth(), date.getDate(), 1, 0, 0, 0);
-    base.setDate(base.getDate() - 1);
+    const base = getCutTurnBase(date);
     const diffMinutes = Math.floor((date.getTime() - base.getTime()) / MINUTES_TO_MS);
     const alignedMinutes = diffMinutes - (diffMinutes % turnTermMinutes);
     return new Date(base.getTime() + alignedMinutes * MINUTES_TO_MS);
 };
 
 const cutDay = (date: Date, turnTermMinutes: number): { startTime: Date; month: number; yearPulled: boolean } => {
-    const base = new Date(date.getFullYear(), date.getMonth(), date.getDate(), 1, 0, 0, 0);
-    base.setDate(base.getDate() - 1);
+    const base = getCutTurnBase(date);
     const baseGap = 12 * turnTermMinutes;
     const diffMinutes = Math.floor((date.getTime() - base.getTime()) / MINUTES_TO_MS);
     const timeAdjust = diffMinutes % baseGap;
@@ -144,7 +143,7 @@ const cutDay = (date: Date, turnTermMinutes: number): { startTime: Date; month: 
     };
 };
 
-const resolveStartState = (
+export const resolveStartState = (
     scenarioStartYear: number | null,
     now: Date,
     turnTermMinutes: number,

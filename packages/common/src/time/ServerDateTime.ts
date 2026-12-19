@@ -1,5 +1,6 @@
 const SERVER_UTC_OFFSET_MINUTES = 9 * 60;
-const SERVER_UTC_OFFSET_MS = SERVER_UTC_OFFSET_MINUTES * 60_000;
+/** 서버 벽시계는 호스트 시간대와 무관하게 UTC+9로 고정한다. */
+export const SERVER_UTC_OFFSET_MS = SERVER_UTC_OFFSET_MINUTES * 60_000;
 
 export type ServerDateTimeFormat =
     | 'dateTimeSeconds'

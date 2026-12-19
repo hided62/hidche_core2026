@@ -75,6 +75,10 @@ type ScenarioSeederPrismaClient = {
 
 const requiredTables = ['world_state', 'nation', 'city', 'general', 'diplomacy', 'troop', 'event'];
 
+// 개장 시각은 서버 벽시계(UTC+9) 2030-01-01 기준으로 적는다.
+const serverTime = (hour: number, minute = 0, second = 0, millisecond = 0): Date =>
+    new Date(Date.UTC(2030, 0, 1, hour - 9, minute, second, millisecond));
+
 const hasRequiredTables = async (prisma: ScenarioSeederPrismaClient, schemaName: string): Promise<boolean> => {
     for (const table of requiredTables) {
         const result = (await prisma.$queryRawUnsafe(
@@ -429,7 +433,7 @@ describeDb('scenario database seed', () => {
     ])(
         'preserves exact opening and its calendar: $sync / $hour / $turnMinutes',
         async ({ sync, hour, month, yearOffset, turnMinutes }) => {
-            const openAt = new Date(2030, 0, 1, hour, 30, 15, 123);
+            const openAt = serverTime(hour, 30, 15, 123);
             const preopenAt = new Date(openAt.getTime() - 90 * 60_000);
             const scenario = await loadScenarioDefinitionById(scenarioId);
             await seedScenarioToDatabase({
@@ -489,17 +493,17 @@ describeDb('scenario database seed', () => {
     test.each([false, true])(
         'starts immediately without rounding when the opening is absent or late: %s',
         async (late) => {
-            const wallNow = new Date(2030, 0, 1, 10, 30, 15, 123);
+            const wallNow = serverTime(10, 30, 15, 123);
             await seedScenarioToDatabase({
                 scenarioId,
                 databaseUrl,
                 resetTables: true,
-                now: new Date(2030, 0, 1, 1, 0),
+                now: serverTime(1),
                 wallNow,
                 installOptions: {
                     sync: true,
                     turnTermMinutes: 60,
-                    openAt: late ? new Date(2030, 0, 1, 9, 0) : null,
+                    openAt: late ? serverTime(9) : null,
                 },
             });
             const connector = createGamePostgresConnector({ url: databaseUrl });
