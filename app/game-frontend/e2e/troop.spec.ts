@@ -47,7 +47,7 @@ type Member = {
         statUpgradeLimit: number;
         dex: number[];
     };
-    panel: {
+    panel: null | {
         general: {
             id: number;
             name: string;
@@ -478,13 +478,13 @@ test('renders the legacy desktop grid with matching computed geometry and states
             width: rect.width,
             generalIcon: { width: generalIcon.width, height: generalIcon.height },
             crewIcon: { width: crewIcon.width, height: crewIcon.height },
-            backgroundImage: getComputedStyle(tooltip.querySelector<HTMLElement>('.general-icon')!).backgroundImage,
+            iconSrc: tooltip.querySelector<HTMLImageElement>('.general-icon')!.src,
         };
     });
     expect(popupGeometry.width).toBeCloseTo(500, 0);
     expect(popupGeometry.generalIcon).toEqual({ width: 64, height: 64 });
     expect(popupGeometry.crewIcon).toEqual({ width: 64, height: 64 });
-    expect(popupGeometry.backgroundImage).toContain('/icons/default.jpg');
+    expect(popupGeometry.iconSrc).toContain('/icons/default.jpg');
     await page.screenshot({ path: 'test-results/troop/desktop-leader.png', fullPage: true });
 });
 
@@ -532,6 +532,51 @@ test('matches the legacy 500px responsive placement', async ({ page }) => {
     expect(await mobilePopup.evaluate((tooltip) => tooltip.getBoundingClientRect().width)).toBeCloseTo(500, 0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(500);
     await page.screenshot({ path: 'test-results/troop/mobile-leader.png', fullPage: true });
+});
+
+test('제한된 부대원은 공개 능력치와 도시만 기본 카드에 표시한다', async ({ page }) => {
+    const troops = baseTroops();
+    const target = troops[0]!.members[2]!;
+    target.panel = null;
+    target.name = '전예장수이름이매우긴경우의표시확인';
+    await installApiFixture(page, {
+        me: { id: 7, troopId: 0 },
+        permission: 0,
+        troops,
+    });
+
+    for (const width of [1000, 500]) {
+        await page.setViewportSize({ width, height: 800 });
+        await gotoTroop(page);
+        const trigger = page.locator('.troopMember').filter({ hasText: target.name });
+        await expect(trigger.locator('.general-bar')).toContainText('(계)');
+        await expect(trigger.locator('.general-icon')).toHaveAttribute('src', /\/icons\/default\.jpg$/u);
+        await trigger.hover();
+        const popup = page.getByRole('tooltip');
+        const card = popup.locator('[data-general-information-panel][data-general-basic-card]');
+        await expect(card).toBeVisible();
+        await expect(card).toContainText(target.name);
+        await expect(card).toContainText('계');
+        await expect(card).toContainText(/통솔\s*70/u);
+        await expect(card).toContainText(/무력\s*60/u);
+        await expect(card).toContainText(/지력\s*50/u);
+        await expect(card.locator('[data-general-battle-summary], [role="progressbar"]')).toHaveCount(0);
+        await expect(card.locator('.general-crew-type-icon')).toHaveCount(0);
+        await expect(card).not.toContainText(/숙련|승률|살상률|명마|무기|봉급/u);
+        const bounds = await popup.evaluate((element) => {
+            const rect = element.getBoundingClientRect();
+            return {
+                left: rect.left,
+                right: rect.right,
+                overflow: element.scrollWidth > element.clientWidth,
+            };
+        });
+        expect(bounds.left).toBeGreaterThanOrEqual(0);
+        expect(bounds.right).toBeLessThanOrEqual(width);
+        expect(bounds.overflow).toBe(false);
+        await page.locator('.topBackBar').hover();
+        await expect(popup).toHaveCount(0);
+    }
 });
 
 test('shows API failure then creates a troop successfully', async ({ page }) => {

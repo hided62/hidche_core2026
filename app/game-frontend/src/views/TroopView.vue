@@ -7,7 +7,7 @@ import { computed, onMounted, ref } from 'vue';
 
 import { resolveGeneralIconUrl, useDefaultGeneralIcon } from '../utils/generalIcon';
 import { trpc } from '../utils/trpc';
-import LegacyGeneralProgress from '../components/ui/LegacyGeneralProgress.vue';
+import GeneralBar from '../components/main/GeneralBar.vue';
 import GeneralInformationPanel from '../components/main/GeneralInformationPanel.vue';
 import { useGameFeedback } from '../composables/useGameFeedback';
 
@@ -241,10 +241,11 @@ onMounted(() => {
                             @mouseenter="showMemberPopup($event, member)"
                             @mouseleave="hideMemberPopup"
                         >
-                            {{ member.name
-                            }}<template v-if="member.cityId !== troop.leader?.cityId">
-                                ({{ member.cityName }})</template
-                            >
+                            <GeneralBar :general="member.panel?.general ?? member">
+                                <template v-if="member.cityId !== troop.leader?.cityId"
+                                    >({{ member.cityName }})</template
+                                >
+                            </GeneralBar>
                         </span>
                     </template>
                     ({{ troop.members.length }}명)
@@ -345,19 +346,13 @@ onMounted(() => {
         </footer>
         <div v-if="popupMember" id="generalPopup" :style="{ top: `${popupTop}px` }" role="tooltip">
             <GeneralInformationPanel
-                v-if="popupMember.panel"
-                :general="popupMember.panel.general"
-                :summary="popupMember.panel.summary"
+                :general="popupMember.panel?.general ?? null"
+                :preview="popupMember.panel ? undefined : popupMember"
+                :summary="popupMember.panel?.summary ?? null"
+                :show-details="!!popupMember.panel"
                 :loading="false"
                 :nation-color="data?.nation.color"
             />
-            <template v-else>
-                <div class="popup-title">
-                    <strong>{{ popupMember.name }}</strong>
-                    <span>{{ popupMember.cityName }}</span>
-                </div>
-                <LegacyGeneralProgress :general="popupMember" />
-            </template>
         </div>
     </main>
 </template>
@@ -426,19 +421,16 @@ onMounted(() => {
 #generalPopup {
     position: absolute;
     z-index: 10;
-    width: 500px;
+    box-sizing: border-box;
+    width: min(500px, 100vw);
+    max-width: 100%;
+    pointer-events: none;
     min-height: 58px;
     padding: 0;
     display: flex;
     flex-direction: column;
     border: 1px solid #999;
     background: #202020;
-}
-
-.popup-title {
-    display: flex;
-    justify-content: space-between;
-    padding: 3px 6px;
 }
 
 .additionalTroopOptions {
@@ -577,7 +569,7 @@ onMounted(() => {
     }
 
     #generalPopup {
-        left: 260px;
+        left: clamp(0px, calc(100vw - 500px), 260px);
     }
 
     .troopItem {

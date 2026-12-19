@@ -8,6 +8,7 @@ import type { GeneralDirectoryGeneral } from '../../types/directory';
 import type { GeneralDirectorySortCriterion, GeneralDirectorySortKey } from '../../utils/generalDirectorySort';
 import DirectoryTooltip from './DirectoryTooltip.vue';
 import GeneralDirectoryStat from './GeneralDirectoryStat.vue';
+import GeneralInformationPanel from '../main/GeneralInformationPanel.vue';
 
 type SortDirection = 'ascending' | 'descending';
 type Header = {
@@ -234,10 +235,28 @@ const sortHelp = (header: Header): string =>
 
     <div v-if="renderCardLayout" class="general-card-list" :class="{ 'layout-card': layout === 'card' }">
         <div v-if="loading" class="general-card-loading legacy-bg0">불러오는 중...</div>
-        <article
+        <GeneralInformationPanel
             v-for="general in generals"
             v-else
             :key="general.id"
+            :general="null"
+            :preview="{
+                name: general.name,
+                ownerName: general.ownerName,
+                nationName: general.nationName,
+                npcState: general.npcState,
+                injury: general.injury,
+                picture: general.picture,
+                imageServer: general.imageServer,
+                stats: {
+                    leadership: general.leadership,
+                    strength: general.strength,
+                    intelligence: general.intelligence,
+                },
+            }"
+            :summary="null"
+            :loading="false"
+            :show-details="false"
             class="general-card legacy-bg0"
             :data-general-card-id="general.id"
             :data-general-wounded="general.injury"
@@ -248,109 +267,73 @@ const sortHelp = (header: Header): string =>
             :data-is-npc="general.npcState >= 2"
             :data-npc-type="general.npcState"
         >
-            <div class="general-card-portrait">
-                <img
-                    class="general-icon"
-                    width="64"
-                    height="64"
-                    loading="lazy"
-                    decoding="async"
-                    :src="resolveGeneralIconUrl(general)"
-                    alt=""
-                    @error="useDefaultGeneralIcon"
-                />
-            </div>
-            <div class="general-card-field identity-field name-field">
-                <span class="field-label">이름</span>
-                <span :style="{ color: getNpcColor(general.npcState) }">{{ general.name }}</span>
-                <small v-if="general.ownerName">({{ general.ownerName }})</small>
-            </div>
-            <div class="general-card-field identity-field nation-field">
-                <span class="field-label">국가</span>
-                <span>{{ general.nationName }}</span>
-            </div>
-            <div class="general-card-field">
-                <span class="field-label">연령</span><span>{{ general.age }}세</span>
-            </div>
-            <div class="general-card-field">
-                <span class="field-label">성격</span>
-                <DirectoryTooltip
-                    :title="`성격 · ${general.personality.name}`"
-                    :description="general.personality.info"
-                    :test-id="`card-personality-${general.id}`"
-                >
-                    {{ general.personality.name }}
-                </DirectoryTooltip>
-            </div>
-            <div class="general-card-field">
-                <span class="field-label">특기</span>
-                <span>
-                    <DirectoryTooltip
-                        :title="`내정 특기 · ${general.specialDomestic.name}`"
-                        :description="general.specialDomestic.info"
-                        :test-id="`card-special-domestic-${general.id}`"
-                    >
-                        {{ general.specialDomestic.name }}
-                    </DirectoryTooltip>
-                    /
-                    <DirectoryTooltip
-                        :title="`전투 특기 · ${general.specialWar.name}`"
-                        :description="general.specialWar.info"
-                        :test-id="`card-special-war-${general.id}`"
-                    >
-                        {{ general.specialWar.name }}
-                    </DirectoryTooltip>
-                </span>
-            </div>
-            <div class="general-card-field">
-                <span class="field-label">레벨</span><span>Lv {{ general.experienceLevel }}</span>
-            </div>
-            <div class="general-card-field">
-                <span class="field-label">명성</span><span>{{ general.honorText }}</span>
-            </div>
-            <div class="general-card-field">
-                <span class="field-label">계급</span><span>{{ general.dedicationText }}</span>
-            </div>
-            <div class="general-card-field">
-                <span class="field-label">관직</span>
-                <span>{{ formatOfficerLevelText(general.officerLevel, general.nationLevel) }}</span>
-            </div>
-            <div class="general-card-field">
-                <span class="field-label">삭턴</span><span>{{ general.killturn }}</span>
-            </div>
-            <div class="general-card-field">
-                <span class="field-label">통솔</span>
+            <template #stat="{ statKey, label, value }">
                 <GeneralDirectoryStat
-                    label="통솔"
-                    :value="general.leadership"
+                    :label="label"
+                    :value="value"
                     :injury="general.injury"
-                    :bonus="general.leadershipBonus"
-                    :test-id="`card-injury-leadership-${general.id}`"
+                    :bonus="statKey === 'leadership' ? general.leadershipBonus : 0"
+                    :test-id="`card-injury-${statKey}-${general.id}`"
                 />
-            </div>
-            <div class="general-card-field">
-                <span class="field-label">무력</span>
-                <GeneralDirectoryStat
-                    label="무력"
-                    :value="general.strength"
-                    :injury="general.injury"
-                    :test-id="`card-injury-strength-${general.id}`"
-                />
-            </div>
-            <div class="general-card-field">
-                <span class="field-label">지력</span>
-                <GeneralDirectoryStat
-                    label="지력"
-                    :value="general.intelligence"
-                    :injury="general.injury"
-                    :test-id="`card-injury-intelligence-${general.id}`"
-                />
-            </div>
-            <div class="general-card-field penalty-field">
-                <span class="field-label">벌점</span>
-                <span>{{ general.refreshScoreTotal }} 【{{ general.refreshText }}】</span>
-            </div>
-        </article>
+            </template>
+            <template #extra>
+                <div class="directory-fields">
+                    <div class="general-card-field">
+                        <span class="field-label">연령</span><span>{{ general.age }}세</span>
+                    </div>
+                    <div class="general-card-field">
+                        <span class="field-label">성격</span>
+                        <DirectoryTooltip
+                            :title="`성격 · ${general.personality.name}`"
+                            :description="general.personality.info"
+                            :test-id="`card-personality-${general.id}`"
+                        >
+                            {{ general.personality.name }}
+                        </DirectoryTooltip>
+                    </div>
+                    <div class="general-card-field">
+                        <span class="field-label">특기</span>
+                        <span>
+                            <DirectoryTooltip
+                                :title="`내정 특기 · ${general.specialDomestic.name}`"
+                                :description="general.specialDomestic.info"
+                                :test-id="`card-special-domestic-${general.id}`"
+                            >
+                                {{ general.specialDomestic.name }}
+                            </DirectoryTooltip>
+                            /
+                            <DirectoryTooltip
+                                :title="`전투 특기 · ${general.specialWar.name}`"
+                                :description="general.specialWar.info"
+                                :test-id="`card-special-war-${general.id}`"
+                            >
+                                {{ general.specialWar.name }}
+                            </DirectoryTooltip>
+                        </span>
+                    </div>
+                    <div class="general-card-field">
+                        <span class="field-label">레벨</span><span>Lv {{ general.experienceLevel }}</span>
+                    </div>
+                    <div class="general-card-field">
+                        <span class="field-label">명성</span><span>{{ general.honorText }}</span>
+                    </div>
+                    <div class="general-card-field">
+                        <span class="field-label">계급</span><span>{{ general.dedicationText }}</span>
+                    </div>
+                    <div class="general-card-field">
+                        <span class="field-label">관직</span>
+                        <span>{{ formatOfficerLevelText(general.officerLevel, general.nationLevel) }}</span>
+                    </div>
+                    <div class="general-card-field">
+                        <span class="field-label">삭턴</span><span>{{ general.killturn }}</span>
+                    </div>
+                    <div class="general-card-field penalty-field">
+                        <span class="field-label">벌점</span>
+                        <span>{{ general.refreshScoreTotal }} 【{{ general.refreshText }}】</span>
+                    </div>
+                </div>
+            </template>
+        </GeneralInformationPanel>
     </div>
 </template>
 
@@ -410,22 +393,15 @@ const sortHelp = (header: Header): string =>
     width: 100%;
     border: 1px solid gray;
 }
-.general-card {
+.directory-fields {
     display: grid;
-    grid-template-columns: 66px repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     color: inherit;
     font-size: var(--sammo-font-size-small);
     line-height: 1.2;
 }
 .general-card + .general-card {
     border-top: 0;
-}
-.general-card-portrait {
-    grid-row: 1 / span 4;
-    display: flex;
-    align-items: flex-start;
-    justify-content: center;
-    border-right: 1px solid gray;
 }
 .general-card-field {
     display: flex;
@@ -440,32 +416,21 @@ const sortHelp = (header: Header): string =>
     overflow-wrap: anywhere;
     text-align: center;
 }
-.general-card-field:nth-child(3),
-.general-card-field:nth-child(7),
-.general-card-field:nth-child(11),
+.general-card-field:nth-child(4n),
 .penalty-field {
     border-right: 0;
 }
-.general-card-field:nth-last-child(-n + 4) {
-    border-bottom: 0;
-}
-.identity-field {
-    min-height: 32px;
+.penalty-field {
+    grid-column: 1 / -1;
     flex-direction: row;
     gap: 4px;
-    font-size: var(--sammo-font-size-normal);
+    border-bottom: 0;
 }
-.name-field,
-.nation-field {
-    grid-column: span 2;
-}
+
 .field-label {
     color: #a8d8bd;
     font-size: var(--sammo-font-size-small);
     line-height: 1;
-}
-.identity-field .field-label {
-    font-size: var(--sammo-font-size-small);
 }
 .general-card-loading {
     min-height: 65px;
