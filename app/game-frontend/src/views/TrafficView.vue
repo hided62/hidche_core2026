@@ -275,13 +275,19 @@ onMounted(() => {
 .chart-layout-table {
     width: 1016px;
     margin: 0 auto;
-    border-spacing: 2px;
+    border-spacing: 0;
+}
+.chart-layout-table > tbody > tr > td {
+    padding: 0;
+    vertical-align: top;
 }
 .chart-layout-table > tbody > tr > td:first-child {
-    text-align: left;
+    padding-right: 13px;
+    padding-left: 12px;
 }
 .chart-layout-table > tbody > tr > td:last-child {
-    text-align: right;
+    padding-right: 12px;
+    padding-left: 13px;
 }
 
 .chart-table {
