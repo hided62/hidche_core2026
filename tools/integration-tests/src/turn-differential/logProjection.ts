@@ -23,7 +23,7 @@ interface ParsedStoredLogText {
 const normalizeLogBody = (value: unknown): string =>
     String(value)
         .replace(/<span class=(['"])hidden_but_copyable\1>(.*?)<\/span>/g, '$2')
-        .replace(/ ?<1>\d{2}:\d{2}<\/\>$/, '');
+        .replace(/ ?<1>\d{2}:\d{2}<\/>$/, '');
 
 const parseStoredLogText = (value: unknown): ParsedStoredLogText => {
     const text = String(value);

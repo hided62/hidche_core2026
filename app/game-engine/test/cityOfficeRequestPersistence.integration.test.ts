@@ -19,13 +19,8 @@ integration('city office request durable persistence', () => {
     let db: GamePrismaClient;
     let disconnect: (() => Promise<void>) | undefined;
     let hooks: DatabaseTurnHooks | undefined;
-    beforeAll(async () => {
-        const schema = new URL(databaseUrl!).searchParams.get('schema');
-        if (!schema || !/^(ci_|office_requests)/.test(schema)) throw new Error('Dedicated integration schema required');
-        const connector = createGamePostgresConnector({ url: databaseUrl! });
-        await connector.connect();
-        db = connector.prisma;
-        disconnect = () => connector.disconnect();
+    // 같은 schema를 쓰는 다음 suite가 남은 도시·장수를 월드로 읽지 않도록 시작과 끝에서 모두 지운다.
+    const cleanup = async (): Promise<void> => {
         await db.$executeRawUnsafe(`ALTER TABLE input_event DROP CONSTRAINT IF EXISTS ${constraint}`);
         await db.inputEvent.deleteMany({ where: { requestId } });
         await db.logEntry.deleteMany({
@@ -36,10 +31,22 @@ integration('city office request durable persistence', () => {
         await db.city.deleteMany({ where: { id: worldId } });
         await db.nation.deleteMany({ where: { id: worldId } });
         await db.worldState.deleteMany();
+    };
+    beforeAll(async () => {
+        const schema = new URL(databaseUrl!).searchParams.get('schema');
+        if (!schema || !/^(ci_|office_requests)/.test(schema)) throw new Error('Dedicated integration schema required');
+        const connector = createGamePostgresConnector({ url: databaseUrl! });
+        await connector.connect();
+        db = connector.prisma;
+        disconnect = () => connector.disconnect();
+        await cleanup();
     });
     afterAll(async () => {
         await hooks?.close();
-        await disconnect?.();
+        if (disconnect) {
+            await cleanup();
+            await disconnect();
+        }
     });
     it('rolls back request and journal together, reloads pending state, then persists automatic appointment once', async () => {
         const base = buildWorld({});

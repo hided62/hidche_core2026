@@ -190,9 +190,9 @@ pnpm build
 pnpm test:integration
 ```
 
-`pnpm lint`는 ESLint의 일반 TypeScript/Vue 검사, Oxlint의 type-aware TypeScript
-Promise 검사, ESLint의 type-aware Vue Promise 검사를 메모리 경계에 맞게 나누어
-실행합니다. cache를 제외한 전체 검증은 `pnpm lint:uncached`, package 하나만
+`pnpm lint`는 `app`·`packages`·`tools`·`docs`와 root 설정 파일을 검사합니다.
+ESLint의 일반 TypeScript/Vue 검사, Oxlint의 type-aware TypeScript Promise 검사,
+ESLint의 type-aware Vue Promise 검사를 메모리 경계에 맞게 나누어 실행합니다. cache를 제외한 전체 검증은 `pnpm lint:uncached`, package 하나만
 검사할 때는 기존처럼 `pnpm --filter <package-name> lint`를 사용합니다.
 
 루트 `test`와 `build`는 Codex와 일반 개발 검증에서 성공 로그를 줄이는 간단 출력이

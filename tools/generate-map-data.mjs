@@ -176,7 +176,7 @@ const normalizePhpArray = (source) =>
     stripPhpComments(source)
         .replace(/\bNULL\b/gi, 'null')
         .replace(/'/g, '"')
-        .replace(/,(\s*[\]\}])/g, '$1');
+        .replace(/,(\s*[\]}])/g, '$1');
 
 const parseLegacyCityRows = (value) => {
     if (!Array.isArray(value)) {

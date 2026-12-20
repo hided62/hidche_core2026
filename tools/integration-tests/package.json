@@ -4,6 +4,8 @@
     "version": "0.0.0",
     "type": "module",
     "scripts": {
+        "lint": "pnpm -w lint:target tools/integration-tests",
+        "lint:fix": "pnpm -w lint:target:fix tools/integration-tests",
         "test:integration": "node run-test-lane.mjs core",
         "test:integration:reference": "node run-test-lane.mjs reference",
         "test:integration:lifecycle": "node run-test-lane.mjs lifecycle",

@@ -295,6 +295,9 @@ liveDescribe('auction worker durable recovery', () => {
         { timeout: 15_000 },
         async () => {
             const worldId = 992_031;
+            // 고정된 과거 시각을 쓰면 12턴 넘게 밀린 것으로 보여 daemon이 경매 마감을 옮긴다.
+            // 그 보정이 아래 경매 생성과 겹치지 않도록 실행 시각 직전에서 시작한다.
+            const gameStart = new Date(Math.floor(Date.now() / 1_000) * 1_000 - 5 * 60_000);
             const schedule: TurnSchedule = { entries: [{ startMinute: 0, tickMinutes: 10 }] };
             const scenarioMeta: ScenarioMeta = {
                 title: '경매 durable lifecycle 통합',
@@ -317,11 +320,11 @@ liveDescribe('auction worker durable recovery', () => {
                 currentYear: 190,
                 currentMonth: 1,
                 tickSeconds: 600,
-                lastTurnTime: new Date('2026-07-31T11:00:00.000Z'),
-                clockBaseTime: new Date('2026-07-31T11:00:00.000Z'),
+                lastTurnTime: gameStart,
+                clockBaseTime: gameStart,
                 clockTick: 0,
                 clockMode: 'realtime',
-                clockWallAnchor: new Date('2026-07-31T11:00:00.000Z'),
+                clockWallAnchor: gameStart,
                 lastTurnTick: 0,
                 clockPhase: 'RUNNING',
                 clockRevision: 1,
@@ -342,7 +345,7 @@ liveDescribe('auction worker durable recovery', () => {
                 cityId: 0,
                 troopId: 0,
                 stats: { leadership: 50, strength: 50, intelligence: 50 },
-                turnTime: new Date('2026-07-31T12:00:00.000Z'),
+                turnTime: new Date(gameStart.getTime() + 60 * 60_000),
                 recentWarTime: null,
                 role: {
                     items: { horse: null, weapon: null, book: null, item: null },
@@ -466,6 +469,7 @@ liveDescribe('auction worker durable recovery', () => {
             });
 
             const world = new InMemoryTurnWorld(state, snapshot, { schedule });
+            expect(world.shouldRebaseRealtimeBacklog(new Date())).toBe(false);
             const queue = new DatabaseTurnDaemonCommandQueue(connector.prisma);
             await queue.initialize();
             const hooks = await createDatabaseTurnHooks(databaseUrl!, world);
@@ -511,8 +515,13 @@ liveDescribe('auction worker durable recovery', () => {
             };
             let extensionAuctionId: number;
 
+            // 이벤트의 처리 tick은 clock_ready daemon이 있을 때만 현재 게임 시각을 따라간다.
+            const leaseProfile = `auction-durable-lifecycle:${randomUUID()}`;
+            const lease = await DatabaseTurnDaemonLease.connect(databaseUrl!, { profile: leaseProfile });
             let loop: Promise<void> | undefined;
             try {
+                await lease.acquire();
+                await lease.markClockReady();
                 loop = lifecycle.start();
                 await expect(waitForSettlement()).resolves.toMatchObject({
                     event: {
@@ -562,12 +571,13 @@ liveDescribe('auction worker durable recovery', () => {
 
                 let reopened: { status: string; closeAt: Date } | null = null;
                 for (let attempt = 0; attempt < 200; attempt += 1) {
-                    const [event, storedAuction] = await Promise.all([
-                        connector.prisma.inputEvent.findUnique({ where: { requestId: firstExtensionRequestId } }),
-                        connector.prisma.auction.findUnique({ where: { id: extensionAuction.id } }),
-                    ]);
-                    if (event?.status === 'SUCCEEDED' && storedAuction?.status === 'OPEN') {
-                        reopened = storedAuction;
+                    // 처리 전에도 OPEN이므로 두 행을 동시에 읽으면 연장 전 경매와 완료된 이벤트가 섞일 수 있다.
+                    // 둘은 한 transaction으로 저장되므로 이벤트 완료를 먼저 확인하고 경매를 읽는다.
+                    const event = await connector.prisma.inputEvent.findUnique({
+                        where: { requestId: firstExtensionRequestId },
+                    });
+                    if (event?.status === 'SUCCEEDED') {
+                        reopened = await connector.prisma.auction.findUnique({ where: { id: extensionAuction.id } });
                         break;
                     }
                     await delay(25);
@@ -576,7 +586,8 @@ liveDescribe('auction worker durable recovery', () => {
                 expect(reopened!.closeAt.getTime()).toBeGreaterThan(extensionAuction.closeAt.getTime());
 
                 const secondGameNow = world.getGameNow(new Date());
-                const secondCloseAt = new Date(secondGameNow.getTime() - 1_000);
+                // 처리 tick은 DB 시계로 정해지므로 호스트와의 작은 시차보다 넉넉히 앞당긴다.
+                const secondCloseAt = new Date(secondGameNow.getTime() - 60_000);
                 const secondCloseTick = world.dateToGameTick(secondCloseAt);
                 await connector.prisma.auction.update({
                     where: { id: extensionAuction.id },
@@ -624,8 +635,14 @@ liveDescribe('auction worker durable recovery', () => {
                     })
                 ).resolves.toBe(2);
             } finally {
-                await lifecycle.stop('auction durable lifecycle integration finished');
-                await loop;
+                try {
+                    await lifecycle.stop('auction durable lifecycle integration finished');
+                    await loop;
+                } finally {
+                    // 남은 lease는 같은 schema를 쓰는 다음 테스트의 게임 시계에 영향을 준다.
+                    await lease.close();
+                    await connector.prisma.turnDaemonLease.deleteMany({ where: { profile: leaseProfile } });
+                }
                 await auctionFinalizer.close();
                 await hooks.close();
             }

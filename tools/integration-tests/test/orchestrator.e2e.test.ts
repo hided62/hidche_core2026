@@ -228,6 +228,22 @@ const processIsAlive = (pid: number): boolean => {
     }
 };
 
+// macOS에는 /proc이 없으므로 ps로 같은 명령행을 읽는다.
+const readProcessCommandLine = async (pid: number): Promise<string> => {
+    if (process.platform === 'linux') {
+        return (await fs.readFile(`/proc/${pid}/cmdline`, 'utf8')).replaceAll('\0', ' ');
+    }
+    return new Promise((resolve, reject) => {
+        execFile('ps', ['-ww', '-o', 'command=', '-p', String(pid)], (error, stdout) => {
+            if (error) {
+                reject(new Error(`failed to read the command line of PID ${pid}`, { cause: error }));
+                return;
+            }
+            resolve(stdout);
+        });
+    });
+};
+
 const stopDedicatedPm2Daemon = async (pm2Home: string): Promise<void> => {
     let daemonPid: number | null = null;
     try {
@@ -240,7 +256,8 @@ const stopDedicatedPm2Daemon = async (pm2Home: string): Promise<void> => {
         // PM2 might already have removed its pid file.
     }
 
-    await execCommand('pnpm', ['exec', 'pm2', 'kill'], {
+    // pm2는 root가 아니라 gateway-api의 dependency다.
+    await execCommand('pnpm', ['--filter', '@sammo-ts/gateway-api', 'exec', 'pm2', 'kill'], {
         ...process.env,
         PM2_HOME: pm2Home,
     }).catch(() => undefined);
@@ -255,7 +272,7 @@ const stopDedicatedPm2Daemon = async (pm2Home: string): Promise<void> => {
         return;
     }
 
-    const commandLine = (await fs.readFile(`/proc/${daemonPid}/cmdline`, 'utf8')).replaceAll('\0', ' ');
+    const commandLine = await readProcessCommandLine(daemonPid);
     if (!commandLine.includes('PM2') || !commandLine.includes(pm2Home)) {
         throw new Error(`Refusing to stop PID ${daemonPid}: it is not the dedicated PM2 daemon for ${pm2Home}`);
     }
