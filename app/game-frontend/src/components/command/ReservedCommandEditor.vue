@@ -8,6 +8,8 @@ import {
     isCommandTargetSearchField,
     useCommandTargetSearchEnabled,
 } from '../../composables/useCommandTargetSearchEnabled';
+import { STRATEGY_LABEL, type PersonalStrategy } from '@sammo-ts/common/game/personalStrategy';
+import PersonalStrategyPicker from './PersonalStrategyPicker.vue';
 import DragSelect from './DragSelect.vue';
 import RecruitmentCommandForm from './RecruitmentCommandForm.vue';
 import {
@@ -15,6 +17,7 @@ import {
     CommandStorage,
     extractPattern,
     moveQueueRange,
+    prepareCommandPattern,
     normalizedSelection,
     selectStep,
 } from './commandQueue';
@@ -25,12 +28,16 @@ import type {
     CommandPatternEntry,
     CommandTable,
     ReservedCommandRow,
+    PersonalStrategyStatus,
+    StrategyRequest,
 } from './types';
 import { formatReservedCommandBrief } from './reservedCommandBrief';
 
 const props = withDefaults(
     defineProps<{
         scope: 'general' | 'nation';
+        strategy?: PersonalStrategyStatus;
+        revision?: number;
         rows: ReservedCommandRow[];
         commandTable: CommandTable | null;
         loading: boolean;
@@ -48,6 +55,8 @@ const props = withDefaults(
         autonomousUntil?: string | null;
     }>(),
     {
+        strategy: undefined,
+        revision: 0,
         editModeStorageKey: undefined,
         maxPushTurn: 6,
         maxShiftTurn: 6,
@@ -63,11 +72,18 @@ const props = withDefaults(
 );
 
 const emit = defineEmits<{
+    (event: 'set-strategy', request: StrategyRequest): void;
     (event: 'reserve-bulk', entries: CommandPatternEntry[], complete?: (success: boolean) => void): void;
     (event: 'shift', amount: number): void;
     (event: 'repeat', amount: number): void;
 }>();
 
+const strategy = computed(() => (props.scope === 'general' ? props.strategy : undefined));
+const reservedCount = computed(() => (strategy.value ? props.rows.filter((row) => row.personalStrategy).length : 0));
+const strategyPending = ref(false);
+const strategyFailed = ref(false);
+const pickerRevision = ref(0);
+const strategyMenu = ref<HTMLDetailsElement | null>(null);
 const storage = shallowRef<CommandStorage | null>(null);
 const editMode = ref(false);
 const activeCategory = ref('');
@@ -160,6 +176,10 @@ const commandBrief = (entry: { action: string; args: unknown; label?: string }):
     labelMap.value.get(entry.action) ||
     entry.action;
 const rowLabel = (row: ReservedCommandRow): string => commandBrief(row);
+const visibleRowLabel = (row: ReservedCommandRow) =>
+    strategy.value && row.personalStrategy
+        ? formatReservedCommandBrief(props.scope, row.action, row.args, props.commandTable, true)
+        : rowLabel(row);
 const selectedIndices = () => normalizedSelection(selected.value, previousSelected.value, props.rows.length);
 const pattern = () => extractPattern(props.rows, selectedIndices());
 const touchMenus = () => (menuRevision.value += 1);
@@ -199,6 +219,8 @@ const anchoredPickerStyle = (turnIndex?: number): Record<string, string> | undef
     return queue ? { top: 'auto', bottom: `${editorRect.bottom - queue.getBoundingClientRect().bottom}px` } : undefined;
 };
 const openPicker = (turnIndex?: number) => {
+    pickerRevision.value = props.revision;
+    strategyFailed.value = false;
     quickPickerStyle.value = anchoredPickerStyle(turnIndex);
     quickTarget.value = turnIndex ?? null;
     pickerOpen.value = true;
@@ -299,7 +321,47 @@ const togglePicker = (turnIndex?: number) => {
     }
     openPicker(turnIndex);
 };
+const hiddenStrategyCount = computed(() =>
+    strategy.value && !expanded.value
+        ? props.rows.slice(collapsedRowCount).filter((row) => row.personalStrategy).length
+        : 0
+);
+const strategyRows = (single: number | null) =>
+    (single === null ? selectedIndices() : [single]).flatMap((index) => props.rows[index] ?? []);
+const captureMenuRevision = () => {
+    if (strategyMenu.value?.open) {
+        pickerRevision.value = props.revision;
+        strategyFailed.value = false;
+    }
+};
+const saveStrategy = (personalStrategy: PersonalStrategy | null, single: number | null) => {
+    const rows = strategyRows(single);
+    if (strategyPending.value || !strategy.value || !rows.length || props.revision !== pickerRevision.value) return;
+    const turnList = rows.map((row) => row.index);
+    const recent = extractPattern(props.rows, turnList);
+    strategyPending.value = true;
+    strategyFailed.value = false;
+    emit('set-strategy', {
+        turnList,
+        personalStrategy,
+        expectedRevision: pickerRevision.value,
+        complete: (success) => {
+            strategyPending.value = false;
+            if (!success) {
+                strategyFailed.value = true;
+                return;
+            }
+            for (const entry of recent) storage.value?.pushRecent({ ...entry, personalStrategy, turnList: [0] });
+            touchMenus();
+            if (strategyMenu.value) strategyMenu.value.open = false;
+            releaseSelection();
+            closePicker();
+        },
+    });
+};
+
 const selectCommand = (commandKey: string) => {
+    if (strategyPending.value) return;
     const table = props.commandTable;
     const command = table?.[props.scope].flatMap((group) => group.values).find((entry) => entry.key === commandKey);
     if (!table || !command) return;
@@ -332,7 +394,17 @@ const submitCommand = () => {
         pendingReservation.value = null;
         if (!success) return;
 
-        storage.value?.pushRecent({ ...entry, turnList: [0] });
+        // 같은 명령을 다시 입력하면 서버가 기존 전략을 보존한다. 서로 다른 전략은 최근 명령도 나눈다.
+        const strategies = new Set(
+            turnList.map((index) => {
+                const row = props.rows[index];
+                return strategy.value && row?.action === entry.action ? row.personalStrategy : undefined;
+            })
+        );
+        for (const personalStrategy of strategies) {
+            storage.value?.pushRecent({ ...entry, ...(personalStrategy ? { personalStrategy } : {}), turnList: [0] });
+        }
+        touchMenus();
         releaseSelection();
         closePicker();
     });
@@ -342,10 +414,13 @@ const returnToCommandList = () => {
     commandInputSnapshot.value = null;
 };
 
+const reservePattern = (entries: CommandPatternEntry[]) =>
+    emit('reserve-bulk', prepareCommandPattern(entries, Boolean(strategy.value)));
+
 const applyPattern = (raw: CommandPatternEntry[] | undefined) => {
     if (!raw?.length) return;
     const entries = amplifyPattern(raw, selectedIndices(), props.rows.length);
-    if (entries.length) emit('reserve-bulk', entries);
+    if (entries.length) reservePattern(entries);
     releaseSelection();
 };
 const copy = () => {
@@ -360,7 +435,7 @@ const cut = () => {
 };
 const paste = () => applyPattern(storage.value?.clipboard);
 const clearSelection = () => {
-    emit('reserve-bulk', [{ turnList: selectedIndices(), action: '휴식', args: {}, label: '휴식' }]);
+    reservePattern([{ turnList: selectedIndices(), action: '휴식', args: {}, label: '휴식' }]);
     releaseSelection();
 };
 const repeatPattern = () => {
@@ -371,18 +446,19 @@ const repeatPattern = () => {
     const anchors: number[] = [];
     for (let index = first; index < props.rows.length; index += last - first + 1) anchors.push(index);
     const entries = amplifyPattern(pattern(), anchors, props.rows.length);
-    if (entries.length) emit('reserve-bulk', entries);
+    if (entries.length) reservePattern(entries);
     releaseSelection();
     previousSelected.value = new Set(Array.from({ length: last - first + 1 }, (_, i) => first + i));
 };
 const rearrange = (direction: 'pull' | 'push') => {
-    emit('reserve-bulk', moveQueueRange(props.rows, selectedIndices(), direction));
+    reservePattern(moveQueueRange(props.rows, selectedIndices(), direction));
     releaseSelection();
 };
 const textCopy = async () => {
     const lines = selectedIndices().map((index) => {
         const row = props.rows[index];
-        return `${index + 1}턴 ${row ? rowLabel(row) : ''}`;
+        const badge = strategy.value && row?.personalStrategy ? ` [${STRATEGY_LABEL[row.personalStrategy]}]` : '';
+        return `${index + 1}턴 ${row ? rowLabel(row) : ''}${badge}`;
     });
     await navigator.clipboard.writeText(lines.join('\n'));
     releaseSelection();
@@ -548,13 +624,16 @@ const clickOutsideMenu = (event: Event) => {
                         <div :key="`recent:${menuRevision}`" class="menu-items">
                             <button
                                 v-for="entry in [...(storage?.recent.values() ?? [])].reverse()"
-                                :key="JSON.stringify([entry.action, entry.args])"
+                                :key="JSON.stringify([entry.action, entry.args, entry.personalStrategy])"
                                 @click="
                                     applyPattern([entry]);
                                     clickOutsideMenu($event);
                                 "
                             >
                                 {{ commandBrief(entry) }}
+                                <span v-if="strategy && entry.personalStrategy"
+                                    >[{{ STRATEGY_LABEL[entry.personalStrategy] }}]</span
+                                >
                             </button>
                             <span v-if="!storage?.recent.size" class="empty-menu">비어 있음</span>
                         </div>
@@ -594,9 +673,9 @@ const clickOutsideMenu = (event: Event) => {
             </aside>
 
             <div v-if="editMode" class="advanced-actions">
-                <details class="legacy-menu selected-menu">
+                <details ref="strategyMenu" class="legacy-menu selected-menu" @toggle="captureMenuRevision">
                     <summary>선택한 턴을</summary>
-                    <div class="menu-items">
+                    <div class="menu-items" :class="{ 'with-strategy': strategy }">
                         <button
                             @click="
                                 cut();
@@ -672,6 +751,16 @@ const clickOutsideMenu = (event: Event) => {
                         >
                             뒤로 밀기
                         </button>
+                        <PersonalStrategyPicker
+                            v-if="strategy"
+                            :status="strategy"
+                            :reserved-count="reservedCount"
+                            :rows="strategyRows(null)"
+                            :pending="strategyPending"
+                            :failed="strategyFailed"
+                            :stale="pickerRevision !== revision"
+                            @choose="saveStrategy($event, null)"
+                        />
                     </div>
                 </details>
                 <button
@@ -742,10 +831,29 @@ const clickOutsideMenu = (event: Event) => {
                                     ? `${rowLabel(row)}. 자율 행동: ${props.autonomousUntil}`
                                     : undefined
                             "
-                            :class="{ autonomous: row.autonomous }"
+                            :class="{ autonomous: row.autonomous, 'has-strategy': strategy && row.personalStrategy }"
                         >
-                            <span>{{ rowLabel(row) }}</span>
+                            <span
+                                :class="{
+                                    recruitment:
+                                        strategy &&
+                                        row.personalStrategy &&
+                                        (row.action === 'che_모병' || row.action === 'che_징병'),
+                                }"
+                                >{{ visibleRowLabel(row) }}</span
+                            >
                             <small v-if="row.autonomous && row.action === '휴식'">(자율 행동)</small>
+                            <button
+                                v-if="strategy && row.personalStrategy"
+                                class="strategy-badge"
+                                type="button"
+                                :data-strategy="row.personalStrategy"
+                                :aria-label="`${row.index + 1}턴 ${STRATEGY_LABEL[row.personalStrategy]} 전략 예약 · 변경 또는 취소`"
+                                :title="`${STRATEGY_LABEL[row.personalStrategy]} 전략 예약`"
+                                @click="togglePicker(row.index)"
+                            >
+                                {{ STRATEGY_LABEL[row.personalStrategy] }}
+                            </button>
                         </div>
                     </div>
                     <div v-if="!editMode" class="edit-column">
@@ -796,6 +904,9 @@ const clickOutsideMenu = (event: Event) => {
                     </div>
                     <button class="legacy-button legacy-button--secondary" type="button" @click="expanded = !expanded">
                         {{ expanded ? '접기' : '펼치기' }}
+                        <small v-if="hiddenStrategyCount" class="hidden-strategies"
+                            >전략 {{ hiddenStrategyCount }}</small
+                        >
                     </button>
                 </div>
             </div>
@@ -851,16 +962,27 @@ const clickOutsideMenu = (event: Event) => {
                     <strong>{{ quickTarget === null ? '선택한 턴' : `${quickTarget + 1}턴` }} 명령 입력</strong
                     ><button data-picker-close type="button" aria-label="명령 입력 닫기" @click="closePicker">×</button>
                 </header>
-                <CommandSelectForm
-                    v-if="!selectedCommand"
-                    :command-table="scopedTable"
-                    :loading="props.loading"
-                    :scope="props.scope"
-                    :active-category="activeCategory"
-                    :allow-blocked="true"
-                    @update:active-category="activeCategory = $event"
-                    @select="selectCommand"
-                />
+                <template v-if="!selectedCommand">
+                    <CommandSelectForm
+                        :command-table="scopedTable"
+                        :loading="props.loading"
+                        :scope="props.scope"
+                        :active-category="activeCategory"
+                        :allow-blocked="true"
+                        @update:active-category="activeCategory = $event"
+                        @select="selectCommand"
+                    />
+                    <PersonalStrategyPicker
+                        v-if="strategy"
+                        :status="strategy"
+                        :reserved-count="reservedCount"
+                        :rows="strategyRows(quickTarget)"
+                        :pending="strategyPending"
+                        :failed="strategyFailed"
+                        :stale="pickerRevision !== revision"
+                        @choose="saveStrategy($event, quickTarget)"
+                    />
+                </template>
                 <template v-else>
                     <div v-if="!isArgumentOverlay || selectedCommand.reason" class="selected-command">
                         <strong v-if="!isArgumentOverlay">{{ selectedCommand.name }}</strong>
@@ -1122,6 +1244,75 @@ const clickOutsideMenu = (event: Event) => {
 .action-column > div:nth-child(even) {
     background: #071638;
 }
+.hidden-strategies {
+    color: #a8ffed;
+    font-size: var(--sammo-font-size-smaller);
+    margin-inline-start: 3px;
+}
+.action-column > div.has-strategy {
+    grid-template-columns: minmax(0, 1fr) 36px;
+    column-gap: 2px;
+}
+.action-column > div.has-strategy > span {
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: var(--sammo-font-size-normal);
+}
+.action-column > div.has-strategy > span.recruitment {
+    font-size: var(--sammo-font-size-small);
+    letter-spacing: -0.3px;
+}
+.action-column > div.has-strategy > small {
+    grid-column: 1;
+}
+.action-column > div.has-strategy:has(small) .strategy-badge {
+    grid-row: 1 / span 2;
+}
+.action-column .strategy-badge {
+    grid-column: 2;
+    grid-row: 1;
+    align-self: center;
+    display: grid;
+    place-items: center;
+    box-sizing: border-box;
+    padding: 0;
+    width: 36px;
+    height: 24px;
+    border-radius: 4px;
+    line-height: 1;
+    font-family: inherit;
+    font-size: var(--sammo-font-size-small);
+    font-weight: 700;
+    color: #ffe1c1;
+    border: 1px solid #ad664e;
+    background: #66372c;
+    cursor: pointer;
+}
+.strategy-badge[data-strategy='guard'] {
+    background: #194e73;
+    border-color: #5197c6;
+    color: #d4efff;
+}
+.strategy-badge[data-strategy='domestic'] {
+    background: #175549;
+    border-color: #45967e;
+    color: #abffe2;
+}
+.strategy-badge:hover {
+    filter: brightness(1.2);
+}
+.strategy-badge:focus-visible {
+    outline: 2px solid #ffe396;
+}
+.strategy-badge:active {
+    filter: brightness(0.85);
+}
+.menu-items.with-strategy {
+    width: 258px;
+    max-height: min(475px, 78dvh);
+}
 .action-column > div.autonomous {
     color: #aaffff;
 }
@@ -1174,7 +1365,7 @@ const clickOutsideMenu = (event: Event) => {
 .action-column small {
     line-height: 1;
 }
-.reserved-command-editor.mobile .action-column > div.autonomous {
+.reserved-command-editor.mobile .action-column > div.autonomous:not(.has-strategy) {
     display: flex;
     flex-flow: row nowrap;
     align-items: center;

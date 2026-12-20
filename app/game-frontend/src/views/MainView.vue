@@ -82,6 +82,7 @@ const {
     messages,
     boardAccess,
     reservedGeneralTurns,
+    reservedGeneralRevision,
     reservedGeneralAutorunLimit,
     globalRecords,
     generalRecords,
@@ -404,6 +405,7 @@ watch(
                             :command-table="commandTable"
                             :loading="loading"
                             :reserved-general-turns="reservedGeneralTurns"
+                            :revision="reservedGeneralRevision"
                             :general="generalPanel"
                             :current-year="lobbyInfo?.year"
                             :current-month="lobbyInfo?.month"
@@ -418,6 +420,7 @@ watch(
                             :map-data="worldMap"
                             :map-layout="mapLayout"
                             mobile
+                            @set-strategy="dashboard.setPersonalStrategy"
                             @set-general-turns="reserveGeneralTurns"
                             @shift-general-turns="shiftGeneralTurns"
                             @repeat-general-turns="repeatGeneralTurns"
@@ -587,6 +590,7 @@ watch(
                     :command-table="commandTable"
                     :loading="loading"
                     :reserved-general-turns="reservedGeneralTurns"
+                    :revision="reservedGeneralRevision"
                     :general="generalPanel"
                     :current-year="lobbyInfo?.year"
                     :current-month="lobbyInfo?.month"
@@ -600,6 +604,7 @@ watch(
                     :autorun-limit="reservedGeneralAutorunLimit"
                     :map-data="worldMap"
                     :map-layout="mapLayout"
+                    @set-strategy="dashboard.setPersonalStrategy"
                     @set-general-turns="reserveGeneralTurns"
                     @shift-general-turns="shiftGeneralTurns"
                     @repeat-general-turns="repeatGeneralTurns"

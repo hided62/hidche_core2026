@@ -1,0 +1,159 @@
+<script setup lang="ts">
+import { computed } from 'vue';
+import {
+    canPairPersonalStrategy,
+    GUARD_TURNS,
+    PERSONAL_STRATEGIES,
+    STRATEGY_LABEL,
+    type PersonalStrategy,
+} from '@sammo-ts/common/game/personalStrategy';
+import type { PersonalStrategyStatus, ReservedCommandRow } from './types';
+
+const props = defineProps<{
+    status: PersonalStrategyStatus;
+    rows: ReservedCommandRow[];
+    reservedCount: number;
+    pending: boolean;
+    failed: boolean;
+    stale: boolean;
+}>();
+const emit = defineEmits<{ choose: [strategy: PersonalStrategy | null] }>();
+const compatible = (key: PersonalStrategy) => props.rows.every((row) => canPairPersonalStrategy(row.action, key));
+const selected = (key: PersonalStrategy) => props.rows.every((row) => row.personalStrategy === key);
+const count = computed(() => props.rows.filter((row) => row.personalStrategy).length);
+// 예상 충전이나 전투 성공 여부는 확정할 수 없어 현재 잔량 기준으로만 안내한다.
+const plannedCount = computed(() => props.reservedCount - count.value + props.rows.length);
+const hint = computed(() => {
+    if (props.pending) return '전략 저장 중…';
+    if (props.stale) return `${props.failed ? '저장 실패 · ' : ''}턴이 변경되었습니다. 다시 열어 주세요.`;
+    if (props.failed) return '저장 실패 · 최신 턴 목록을 확인해 주세요.';
+    if (!compatible('guard')) return '은퇴에는 전략을 붙일 수 없습니다.';
+    if (props.rows.length > 1 && !compatible('attack') && !compatible('domestic')) {
+        return '공격은 출병만, 내정은 개발 명령만 선택하세요.';
+    }
+    if (compatible('attack')) return `공격 · 장수 상대 피해 +${props.status.attackPercent}% (돌격과 중복 불가)`;
+    if (compatible('domestic')) return `내정 집중 · 개발량 +${props.status.domesticPercent}% (상한 유지)`;
+    return '공격은 출병, 내정은 도시 개발에 예약할 수 있습니다.';
+});
+const description = (key: PersonalStrategy): string => {
+    switch (key) {
+        case 'attack':
+            return `출병 시 장수 상대 피해 +${props.status.attackPercent}%`;
+        case 'guard':
+            return `${GUARD_TURNS}턴 내 첫 방어전 피해 −${props.status.guardPercent}%`;
+        case 'domestic':
+            return `농업·상업·치안·수비·성벽 개발량 +${props.status.domesticPercent}%`;
+    }
+};
+</script>
+
+<template>
+    <div class="strategy-picker" role="group" aria-label="개인 전략">
+        <div class="strategy-heading">
+            <strong
+                >개인 전략<span v-if="rows.length > 1"> · {{ rows.length }}칸</span
+                ><span v-else-if="rows[0]"> · {{ rows[0].index + 1 }}턴</span></strong
+            >
+            <span>보유 {{ status.energy }} / {{ status.capacity }} · 1회 {{ status.cost }}</span>
+        </div>
+        <div class="strategy-buttons">
+            <button
+                v-for="key in PERSONAL_STRATEGIES"
+                :key="key"
+                type="button"
+                :aria-label="`${STRATEGY_LABEL[key]} 전략`"
+                :aria-pressed="selected(key)"
+                :title="description(key)"
+                :disabled="pending || stale || !compatible(key) || selected(key)"
+                @click="emit('choose', key)"
+            >
+                {{ STRATEGY_LABEL[key] }}
+            </button>
+            <button type="button" :disabled="pending || stale || count === 0" @click="emit('choose', null)">
+                전략만 취소
+            </button>
+        </div>
+        <div role="status" :class="{ warning: failed || stale }">{{ hint }}</div>
+        <template v-if="!pending && !failed && !stale">
+            <div v-if="compatible('guard')">수비 · {{ description('guard') }}</div>
+            <div v-if="status.energy < plannedCount * status.cost" class="warning">
+                예약 시 총 {{ plannedCount }}칸 · 실행 시 부족하면 전략만 생략
+            </div>
+        </template>
+    </div>
+</template>
+
+<style scoped>
+.strategy-picker {
+    display: grid;
+    gap: 4px;
+    border: 1px solid #486478;
+    padding: 6px;
+    margin-top: 6px;
+    background: #0b203b;
+    color: #dfefff;
+    font-size: var(--sammo-font-size-small);
+    line-height: 1.35;
+    text-align: left;
+    white-space: normal;
+}
+.strategy-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 3px;
+    font-variant-numeric: tabular-nums;
+}
+.strategy-heading strong {
+    color: #8aefda;
+    font-size: var(--sammo-font-size-normal);
+}
+.strategy-buttons {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr) 1.8fr;
+    gap: 3px;
+}
+.strategy-buttons button {
+    min-height: 32px;
+    display: grid;
+    place-items: center;
+    border: 1px solid #5378a0;
+    border-radius: 3px;
+    padding: 2px;
+    color: white;
+    background: #24517d;
+    font: inherit;
+    font-size: var(--sammo-font-size-normal);
+    font-weight: bold;
+    cursor: pointer;
+}
+.strategy-buttons button:last-child {
+    background: #434854;
+    border-color: #6c7786;
+}
+.strategy-buttons button:disabled {
+    background: #1b2d43;
+    color: #95a4b9;
+    border-color: #32455b;
+    cursor: default;
+}
+.strategy-buttons button[aria-pressed='true'] {
+    color: #bcffed;
+    border-color: #74ebcb;
+    background: #185448;
+}
+.strategy-buttons button:enabled:hover {
+    background: #156c66;
+}
+.strategy-buttons button:enabled:active {
+    background: #105752;
+}
+.strategy-buttons button:focus-visible {
+    outline: 2px solid #ffe396;
+    outline-offset: 1px;
+}
+.warning {
+    color: #ffcd80;
+}
+</style>

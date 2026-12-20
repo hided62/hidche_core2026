@@ -66,7 +66,8 @@ export const formatReservedCommandBrief = (
     scope: CommandScope,
     action: string,
     rawArgs: unknown,
-    table: CommandTable | null
+    table: CommandTable | null,
+    compact = false
 ): string => {
     const args = asArgs(rawArgs);
     const input = table?.inputOptions;
@@ -80,6 +81,7 @@ export const formatReservedCommandBrief = (
     );
 
     if (CITY_TO_COMMANDS.has(action) && cityName) {
+        if (compact) return `${cityName} ${commandName}`;
         return `${wrappedWithParticle(cityName, '으로')} ${commandName}`;
     }
     if (action === 'cr_인구이동' && cityName) {
@@ -135,9 +137,9 @@ export const formatReservedCommandBrief = (
     if (action === 'che_징병' || action === 'che_모병') {
         const crewType =
             optionLabel(input?.crewTypes ?? [], args.crewType) ??
-            input?.recruitment?.groups
-                .flatMap((group) => group.values)
-                .find((entry) => entry.id === args.crewType)?.name;
+            input?.recruitment?.groups.flatMap((group) => group.values).find((entry) => entry.id === args.crewType)
+                ?.name;
+        if (compact && crewType) return `${crewType} ${numberText(args.amount)} ${commandName}`;
         if (crewType) return `${wrap(crewType)} ${numberText(args.amount)}명 ${commandName}`;
     }
     if (action === 'che_숙련전환') {

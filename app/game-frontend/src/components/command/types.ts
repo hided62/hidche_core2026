@@ -1,3 +1,25 @@
+import type { PersonalStrategy } from '@sammo-ts/common/game/personalStrategy';
+
+export type PersonalStrategyStatus = {
+    energy: number;
+    capacity: number;
+    cost: number;
+    guardTurns: number;
+    monthlyCharge: number;
+    peaceCharge: number;
+    warCharge: number;
+    attackPercent: number;
+    guardPercent: number;
+    domesticPercent: number;
+};
+
+export type StrategyRequest = {
+    turnList: number[];
+    personalStrategy: PersonalStrategy | null;
+    expectedRevision: number;
+    complete: (success: boolean) => void;
+};
+
 export type CommandOption = {
     value: string | number;
     label: string;
@@ -150,6 +172,7 @@ export type CommandTable = {
 };
 
 export type ReservedCommandRow = {
+    personalStrategy?: PersonalStrategy;
     index: number;
     action: string;
     args: unknown;
@@ -161,6 +184,7 @@ export type ReservedCommandRow = {
 };
 
 export type CommandPatternEntry = {
+    personalStrategy?: PersonalStrategy | null;
     turnList: number[];
     action: string;
     args: Record<string, unknown>;

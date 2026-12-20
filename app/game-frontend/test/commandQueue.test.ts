@@ -7,6 +7,7 @@ import {
     generalTurnEditorModeStorageKey,
     moveQueueRange,
     normalizedSelection,
+    prepareCommandPattern,
     selectStep,
 } from '../src/components/command/commandQueue.ts';
 
@@ -50,4 +51,49 @@ void test('pull and push rewrite the queue with rest at the opened range', () =>
         moveQueueRange(rows, [1, 2], 'push').map((entry) => entry.action),
         ['A', '휴식', '휴식', 'B', 'A', 'C']
     );
+});
+
+void test('keeps strategies distinct in copied orders, including empty and out-of-range slots', () => {
+    const entries = (['attack', undefined, 'guard', 'attack'] as const).map((personalStrategy, index) => ({
+        index,
+        action: 'che_출병',
+        label: '출병',
+        args: { destCityId: 2 },
+        personalStrategy,
+    }));
+    const copy = extractPattern(entries, [0, 1, 2, 3]);
+    assert.deepEqual(
+        copy.map(({ personalStrategy, turnList }) => [personalStrategy, turnList]),
+        [
+            ['attack', [0, 3]],
+            [undefined, [1]],
+            ['guard', [2]],
+        ]
+    );
+    const repeat = amplifyPattern(copy, [0, 4, 28], 30);
+    assert.deepEqual(
+        repeat.map(({ personalStrategy, turnList }) => [personalStrategy, turnList]),
+        [
+            ['attack', [0, 4, 28, 3, 7]],
+            [undefined, [1, 5, 29]],
+            ['guard', [2, 6]],
+        ]
+    );
+    assert.deepEqual(
+        prepareCommandPattern(repeat, true).map((entry) => entry.personalStrategy),
+        ['attack', null, 'guard']
+    );
+    assert.ok(prepareCommandPattern(repeat, false).every((entry) => !('personalStrategy' in entry)));
+    for (const [direction, expected] of [
+        ['pull', ['attack', 'guard', 'attack', null]],
+        ['push', ['attack', null, null, 'guard']],
+    ] as const) {
+        const moved = prepareCommandPattern(moveQueueRange(entries, [1], direction), true);
+        assert.deepEqual(
+            moved.map((entry) => entry.personalStrategy),
+            expected
+        );
+        assert.equal(moved[direction === 'push' ? 1 : 3]?.action, '휴식');
+    }
+    assert.equal(entries[0]?.personalStrategy, 'attack');
 });

@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import GeneralBasicCard, { type GeneralBasicCardData, type GeneralBasicCardPreview } from './GeneralBasicCard.vue';
 import GeneralBattleSummary, { type GeneralBattleSummaryData } from './GeneralBattleSummary.vue';
+import PersonalStrategyMeter from '../command/PersonalStrategyMeter.vue';
+import type { PersonalStrategyStatus } from '../command/types';
 import LegacyGeneralProgress from '../ui/LegacyGeneralProgress.vue';
 
 type BasicProgression = NonNullable<GeneralBasicCardData['progression']>;
 
 export type GeneralInformationPanelData = GeneralBasicCardData & {
+    personalStrategy?: PersonalStrategyStatus;
     progression: BasicProgression & {
         statExperience: NonNullable<BasicProgression['statExperience']>;
         statUpgradeLimit: number;
@@ -57,9 +60,14 @@ const props = withDefaults(
     >
         <template v-if="$slots.stat" #stat="stat"><slot name="stat" v-bind="stat" /></template>
         <template v-if="$slots.extra" #extra><slot name="extra" /></template>
-        <template v-if="props.general && props.showDetails" #details>
-            <GeneralBattleSummary v-if="props.summary" :summary="props.summary" show-win-rate />
-            <LegacyGeneralProgress v-if="props.showProficiency" :general="props.general" :show-primary="false" />
+        <template v-if="props.general && (props.showDetails || props.general.personalStrategy)" #details>
+            <PersonalStrategyMeter v-if="props.general.personalStrategy" :status="props.general.personalStrategy" />
+            <GeneralBattleSummary v-if="props.showDetails && props.summary" :summary="props.summary" show-win-rate />
+            <LegacyGeneralProgress
+                v-if="props.showDetails && props.showProficiency"
+                :general="props.general"
+                :show-primary="false"
+            />
         </template>
     </GeneralBasicCard>
 </template>
