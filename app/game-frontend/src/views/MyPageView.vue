@@ -225,9 +225,9 @@ const loadLog = async (type: LogType, beforeId?: number) => {
 const loadDieOnPrestartStatus = async () => {
     if (dieOnPrestartStatusLoading.value) return;
     dieOnPrestartStatusLoading.value = true;
-    dieOnPrestartStatusError.value = null;
     try {
         dieOnPrestartStatus.value = await trpc.general.ensureDieOnPrestartStatus.mutate();
+            dieOnPrestartStatusError.value = null;
     } catch (cause) {
         dieOnPrestartStatus.value = null;
         dieOnPrestartStatusError.value = errorText(cause);
