@@ -320,7 +320,7 @@ describe('integration initialization flow', () => {
             cityId: number;
         }> = [];
 
-        for (const [idx, user] of demoUsers.entries()) {
+        for (const user of demoUsers) {
             const login = await gatewayClient.auth.login.mutate({
                 username: user.username,
                 credential: sealGatewayPassword(user.password, await gatewayClient.auth.passwordKey.query()),

@@ -4,6 +4,8 @@
     "version": "0.0.0",
     "type": "module",
     "scripts": {
+        "lint": "pnpm -w lint:target packages/tools-scripts",
+        "lint:fix": "pnpm -w lint:target:fix packages/tools-scripts",
         "generate:resource-schemas": "tsx src/generate-resource-schemas.ts",
         "validate:resources": "tsx src/validate-resources.ts",
         "typecheck": "pnpm -w tsc7 -p packages/tools-scripts/tsconfig.json --noEmit"

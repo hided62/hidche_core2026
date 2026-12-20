@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
 
-const allLintTargets = [
+// 전체 실행은 tools와 docs를 통째로 검사해 새 폴더가 목록에서 빠지지 않게 한다.
+const fullLintTargets = [
     'app/game-api',
     'app/game-engine',
     'app/game-frontend',
@@ -10,7 +11,17 @@ const allLintTargets = [
     'packages/common',
     'packages/infra',
     'packages/logic',
+    'packages/tools-scripts',
+    'docs',
+    'tools',
+];
+// tools 아래 package는 package별 lint script에서 --target으로 따로 검사할 수 있다.
+const allLintTargets = [
+    ...fullLintTargets,
+    'tools/build-scripts',
+    'tools/integration-tests',
     'tools/legacy-db-migration',
+    'tools/load-tests',
 ];
 const targetArgumentIndex = process.argv.indexOf('--target');
 const requestedTarget = targetArgumentIndex === -1 ? undefined : process.argv[targetArgumentIndex + 1];
@@ -22,10 +33,10 @@ if (requestedTarget && !allLintTargets.includes(requestedTarget)) {
     console.error(`Unknown lint target: ${requestedTarget}`);
     process.exit(2);
 }
-const lintTargets = requestedTarget ? [requestedTarget] : allLintTargets;
+const lintTargets = requestedTarget ? [requestedTarget] : fullLintTargets;
 const eslintTargets = [
     ...lintTargets,
-    ...(!requestedTarget ? ['eslint.config.js', 'eslint.promise.config.js', 'tools/run-lint.mjs'] : []),
+    ...(!requestedTarget ? ['eslint.config.js', 'eslint.promise.config.js', 'tsdown.config.ts'] : []),
 ];
 const vueTargets = ['app/game-frontend', 'app/gateway-frontend']
     .filter((target) => lintTargets.includes(target))
