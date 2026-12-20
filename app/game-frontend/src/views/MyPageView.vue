@@ -231,6 +231,7 @@ const loadDieOnPrestartStatus = async () => {
     } catch (cause) {
         dieOnPrestartStatus.value = null;
         dieOnPrestartStatusError.value = errorText(cause);
+        showErrorToast('가오픈 기간 내 장수 삭제 상태를 확인하지 못했습니다.');
     } finally {
         dieOnPrestartStatusLoading.value = false;
     }
@@ -514,6 +515,25 @@ onMounted(() => {
                         @click="dieOnPrestart"
                     >
                         장수 삭제
+                    </button>
+                </div>
+                <div v-else-if="dieOnPrestartStatusError" class="action-line prestart-status-error">
+                    가오픈 기간 내 장수 삭제 상태를 확인하지 못했습니다.<br />
+                    <span class="hint">{{ dieOnPrestartStatusError }}</span><br />
+                    <button
+                        class="legacy-button legacy-button--danger legacy-button--fixed-height action-button"
+                        type="button"
+                        disabled
+                    >
+                        장수 삭제
+                    </button>
+                    <button
+                        class="legacy-button legacy-button--lumen legacy-button--fixed-height action-button"
+                        type="button"
+                        :disabled="dieOnPrestartStatusLoading"
+                        @click="loadDieOnPrestartStatus"
+                    >
+                        {{ dieOnPrestartStatusLoading ? '확인 중' : '상태 재확인' }}
                     </button>
                 </div>
                 <div v-if="actionAvailability.buildNationCandidate" class="action-line">
