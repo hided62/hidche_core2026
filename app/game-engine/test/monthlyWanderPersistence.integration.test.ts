@@ -434,7 +434,7 @@ integration('monthly wandering nation persistence', () => {
                     generalId: generalIds[0],
                     year: 195,
                     month: 2,
-                    text: '<C>●</>2월:세력을 해산했습니다. <1>12:28</>',
+                    text: '<C>●</>2월:세력을 해산했습니다. <1>21:28</>',
                 },
                 {
                     scope: 'GENERAL',

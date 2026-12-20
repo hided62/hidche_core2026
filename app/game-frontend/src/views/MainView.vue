@@ -27,6 +27,7 @@ import {
     type QuickNavigationItem,
 } from '../components/main/mainNavigation';
 import { formatLog } from '../utils/formatLog';
+import { hasRecordTimeSuffix } from '../utils/recordTime';
 import { useSessionStore } from '../stores/session';
 import { useMainDashboardStore } from '../stores/mainDashboard';
 import { useGameFeedback } from '../composables/useGameFeedback';
@@ -161,9 +162,8 @@ const gameTitle = computed(() => {
         ? `${scenarioTitle} ${profileLabel}섭 ${gameIdx}기`
         : scenarioTitle;
 });
-const recordTimeSuffixPattern = /\d{2}:\d{2}(?:<\/>)?\s*$/u;
 const formatRecord = (entry: { text: string; createdAt?: string | Date }, appendTime = false): string => {
-    if (!appendTime || recordTimeSuffixPattern.test(entry.text)) return formatLog(entry.text);
+    if (!appendTime || hasRecordTimeSuffix(entry.text)) return formatLog(entry.text);
     const time = formatServerDateTime(entry.createdAt, { format: 'hourMinute', fallback: '' });
     if (!time) return formatLog(entry.text);
     return formatLog(`${entry.text} <1>${time}</>`);

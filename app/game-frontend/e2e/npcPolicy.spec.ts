@@ -259,6 +259,7 @@ for (const width of [500, 1000]) {
         await expect(history).toContainText('정책담당 (#22)');
         await history.getByLabel('이력 종류').selectOption('NPC_NATION_PRIORITY');
         await history.getByRole('button', { name: '버전 2', exact: true }).click();
+        await expect(history.getByText('185년 1월 · 기록 시각 2026-10-22 09:00:00', { exact: true })).toBeVisible();
         const detail = page.getByRole('region', { name: '정책 변경 내용', exact: true });
         await expect(detail).toContainText('["NPC전방발령","NPC포상"]');
         await expect(detail).toContainText('["NPC포상"]');

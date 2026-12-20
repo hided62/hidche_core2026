@@ -255,7 +255,7 @@ describe('monthly wandering nation cleanup', () => {
                 scope: LogScope.GENERAL,
                 category: LogCategory.ACTION,
                 generalId: 1,
-                text: '세력을 해산했습니다. <1>12:28</>',
+                text: '세력을 해산했습니다. <1>21:28</>',
                 format: LogFormat.MONTH,
             },
             {

@@ -219,6 +219,7 @@ describe('adjustGeneralIcon ENGINE command', () => {
         await expect(handler.handle(manual, { db: buildCommandDb() })).resolves.toMatchObject({
             ok: false,
             code: 'TOO_MANY_REQUESTS',
+            reason: '2026-08-01 17:00:00부터 전용 아이콘을 다시 바꿀 수 있습니다.',
             availableAt: '2026-08-01T08:00:00.000Z',
         });
         expect(world.getGeneralById(1)).toMatchObject({ picture: 'old.jpg' });

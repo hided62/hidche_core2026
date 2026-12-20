@@ -1,4 +1,4 @@
-import { asRecord, JosaUtil } from '@sammo-ts/common';
+import { asRecord, formatServerDateTime, JosaUtil } from '@sammo-ts/common';
 import type { GeneralTriggerState, Nation } from '@sammo-ts/logic/domain/entities.js';
 import type { Constraint, ConstraintContext } from '@sammo-ts/logic/constraints/types.js';
 import { allowJoinAction, beNeutral, beOpeningPart, noPenalty } from '@sammo-ts/logic/constraints/presets.js';
@@ -31,12 +31,8 @@ export interface UprisingContext extends ActionContextBase {
 }
 
 const ACTION_NAME = '거병';
-const formatHourMinute = (date: unknown): string => {
-    if (!(date instanceof Date) || Number.isNaN(date.getTime())) {
-        return '00:00';
-    }
-    return `${String(date.getUTCHours()).padStart(2, '0')}:${String(date.getUTCMinutes()).padStart(2, '0')}`;
-};
+const formatHourMinute = (date: Date | undefined): string =>
+    formatServerDateTime(date, { format: 'hourMinute', fallback: '00:00' });
 
 const truncateLegacyWidth = (value: string, maxWidth: number): string => {
     let result = '';

@@ -750,6 +750,24 @@ describe('resolveWarBattle', () => {
         expect(groupsFor(attacker.id)).toEqual([103]);
     });
 
+    it('writes the sortie time in the server UTC+9 wall clock', () => {
+        const attacker = buildGeneral(80);
+        attacker.turnTime = new Date('2026-07-26T13:38:45.000Z');
+        const outcome = resolveWarBattle({
+            rng: new RandUtil(new ConstantRNG(0)),
+            unitSet: buildUnitSet(),
+            config: buildConfig(),
+            time: { year: 200, month: 1, startYear: 180 },
+            attacker: { general: attacker, city: buildCity(), nation: buildNation() },
+            defenders: [],
+            defenderCity: buildCity(),
+            defenderNation: buildNation(),
+        });
+
+        const sortie = outcome.logs.find((log) => log.text.includes('<M>진격</>합니다.'));
+        expect(sortie?.text).toMatch(/ <1>22:38<\/>$/u);
+    });
+
     it('persists multi-use battle item charges and removes the last charge', async () => {
         const general = buildGeneral(100);
         equipNewItem(general, 'item', 'event_충차', { charges: 2 });
