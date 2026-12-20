@@ -20,6 +20,7 @@ import { DatabaseTurnDaemonTransport } from '../src/daemon/databaseTransport.js'
 import type { TurnDaemonTransport } from '../src/daemon/transport.js';
 import { RedisRealtimeEventHub } from '../src/realtime/eventHub.js';
 import { appRouter } from '../src/router.js';
+import { ShortIdleClock } from './helpers/shortIdleClock.js';
 
 const databaseUrl = process.env.SELECT_POOL_DATABASE_URL;
 const integration = describe.skipIf(!databaseUrl);
@@ -207,6 +208,7 @@ integration('scenario 903 select pool through the durable turn daemon', () => {
         runtime = await createTurnDaemonRuntime({
             profile,
             databaseUrl: databaseUrl!,
+            clock: new ShortIdleClock(),
             enableDatabaseFlush: true,
             enableLeaseHeartbeat: false,
             leaseOwnerId: 'select-pool-integration-daemon',
@@ -762,6 +764,7 @@ integration('scenario 903 select pool through the durable turn daemon', () => {
             runtime = await createTurnDaemonRuntime({
                 profile,
                 databaseUrl: databaseUrl!,
+                clock: new ShortIdleClock(),
                 enableDatabaseFlush: true,
                 enableLeaseHeartbeat: false,
                 leaseOwnerId: `frozen-pool-${phase}`,

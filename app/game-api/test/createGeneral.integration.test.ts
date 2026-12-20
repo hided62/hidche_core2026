@@ -17,6 +17,7 @@ import type { GameApiContext } from '../src/context.js';
 import { DatabaseTurnDaemonTransport } from '../src/daemon/databaseTransport.js';
 import type { TurnDaemonTransport } from '../src/daemon/transport.js';
 import { appRouter } from '../src/router.js';
+import { ShortIdleClock } from './helpers/shortIdleClock.js';
 
 const databaseUrl = process.env.CREATE_GENERAL_DATABASE_URL;
 const integration = describe.skipIf(!databaseUrl);
@@ -131,6 +132,7 @@ integration('generic general creation through the durable turn daemon', () => {
         runtime = await createTurnDaemonRuntime({
             profile,
             databaseUrl: databaseUrl!,
+            clock: new ShortIdleClock(),
             enableDatabaseFlush: true,
             enableLeaseHeartbeat: false,
             leaseOwnerId: ownerId,

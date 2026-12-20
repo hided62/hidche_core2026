@@ -227,14 +227,24 @@ integration('turn persistence connection acquisition', () => {
     }, 15_000);
 
     it('still rejects sustained connection exhaustion at the finite acquisition limit', async () => {
-        const held = await occupyPool();
+        // 기본 한도 10초를 다 기다리지 않도록 이 테스트만 한도가 짧은 hook을 따로 쓴다.
+        const limitedHooks = await createDatabaseTurnHooks(
+            databaseUrl!,
+            new InMemoryTurnWorld({ ...state, id: fixtureWorldId }, snapshot, { schedule }),
+            { transactionMaxWaitMs: 2_000, transactionTimeoutMs: 1_000 }
+        );
         try {
-            await expect(hooks.synchronizeClockAuthority()).rejects.toMatchObject({ code: 'P2028' });
+            const held = await occupyPool();
+            try {
+                await expect(limitedHooks.synchronizeClockAuthority()).rejects.toMatchObject({ code: 'P2028' });
+            } finally {
+                held.release();
+                await held.settled;
+            }
+            // Timed-out acquisition must not prevent the next normal operation.
+            await expect(limitedHooks.synchronizeClockAuthority()).resolves.toBeTypeOf('boolean');
         } finally {
-            held.release();
-            await held.settled;
+            await limitedHooks.close();
         }
-        // Timed-out acquisition must not prevent the next normal operation.
-        await expect(hooks.synchronizeClockAuthority()).resolves.toBeTypeOf('boolean');
     }, 15_000);
 });
