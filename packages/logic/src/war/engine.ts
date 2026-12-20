@@ -279,8 +279,7 @@ export const resolveWarBattle = <TriggerState extends GeneralTriggerState = Gene
         resolveCrewType(crewTypeIndex, input.attacker.general.crewTypeId),
         attackerLogger,
         attackerPipeline,
-        input.time,
-        input.personalStrategy?.active === 'attack'
+        input.time
     );
 
     const cityLogger = loggerFactory({
@@ -530,16 +529,14 @@ export const resolveWarBattle = <TriggerState extends GeneralTriggerState = Gene
 
         let deadDefender = attackerUnit.calcDamage();
         let deadAttacker = defender.calcDamage();
-        // 성벽과 미참전 후보는 제외한다. 원래 두 피해 난수와 HP 비례 제한·올림 순서를 보존한다.
+        // 돌격 등 기존 특기와 양측 피해 난수 계산 후, HP 비례 제한과 올림 전에 한 번씩 보정한다.
         const strategy = input.personalStrategy;
-        if (strategy && defender instanceof WarUnitGeneral) {
+        if (strategy) {
             const logger = defender.getLogger();
-            deadDefender = strategy.damageAgainstGeneral(deadDefender, defender.getGeneral(), () => {
-                logger.pushGeneralActionLog(
-                    `수비 전략 소진 · 이번 방어전 피해 −${strategy.rules.guardPercent}%`,
-                    LogFormat.PLAIN
-                );
-            });
+            const general = defender instanceof WarUnitGeneral ? defender.getGeneral() : null;
+            ({ deadDefender, deadAttacker } = strategy.applyBattleDamage(deadDefender, deadAttacker, general, () => {
+                logger.pushGeneralActionLog(`수비 전략 소진 · 이번 방어전 ${strategy.guardEffect}`, LogFormat.PLAIN);
+            }));
         }
         const rawDeadAttacker = deadAttacker;
         const rawDeadDefender = deadDefender;
@@ -778,8 +775,7 @@ export const resolveDefenderOrder = <TriggerState extends GeneralTriggerState = 
         resolveCrewType(crewTypeIndex, input.attacker.general.crewTypeId),
         attackerLogger,
         attackerPipeline,
-        input.time,
-        input.personalStrategy?.active === 'attack'
+        input.time
     );
 
     const defenderUnits: WarUnitGeneral<TriggerState>[] = [];

@@ -77,6 +77,7 @@ export interface InvestmentEnvironment {
 
 export interface CommerceInvestmentResult {
     pick: DomesticCriticalPick;
+    forcedSuccess?: true;
     score: number;
     appliedScore: number;
     exp: number;
@@ -277,12 +278,14 @@ export class CommandResolver<TriggerState extends GeneralTriggerState = GeneralT
         failRatio = clamp(failRatio, 0, 1 - successRatio);
         const normalRatio = 1 - successRatio - failRatio;
 
-        const pick = pickByWeight(rng, {
+        const originalPick = pickByWeight(rng, {
             fail: failRatio,
             success: successRatio,
             normal: normalRatio,
         });
 
+        // 기존 판정은 효과 발생 여부를 가리는 데 쓴다. 성공을 확정하면 배율·보상·연속 기록 모두 성공 경로를 따른다.
+        const pick = context.personalStrategy?.active === 'domestic' ? 'success' : originalPick;
         const criticalMultiplier =
             this.env.getCriticalScoreMultiplier?.(rng, pick) ??
             (pick === 'success' ? randomRange(rng, 2.2, 3) : pick === 'fail' ? randomRange(rng, 0.2, 0.4) : 1);
@@ -311,6 +314,7 @@ export class CommandResolver<TriggerState extends GeneralTriggerState = GeneralT
 
         return {
             pick,
+            ...(pick !== originalPick ? { forcedSuccess: true as const } : {}),
             score: rewardScore,
             appliedScore: score,
             exp,
@@ -368,9 +372,10 @@ export class ActionResolver<
         const current = city[this.config.cityKey];
         const maximum = city[this.config.cityMaxKey];
         const base = Math.round(clamp(current + result.appliedScore, 0, maximum));
-        // 내정 집중은 전선 보정 이후 실제 개발량만 바꾼다. 보상과 특기 판정은 원래 점수를 쓴다.
+        // 성공 보상에 도시 개발 보너스를 중복 적용하지 않는다. 개발량은 전선 보정 뒤 상한까지 증가한다.
         city[this.config.cityKey] =
-            context.personalStrategy?.develop(current, result.appliedScore, maximum, base) ?? base;
+            context.personalStrategy?.develop(current, result.appliedScore, maximum, base, result.forcedSuccess) ??
+            base;
 
         general.gold = Math.max(0, general.gold - result.costGold);
         general.rice = Math.max(0, general.rice - result.costRice);

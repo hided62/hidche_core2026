@@ -898,9 +898,9 @@ const install = async (
                           peaceCharge: 4,
                           warCharge: 1,
                           guardTurns: 2,
-                          attackPercent: 10,
-                          guardPercent: 15,
-                          domesticPercent: 50,
+                          attackPercent: 25,
+                          guardPercent: 20,
+                          domesticPercent: 70,
                       },
                   }
                 : {}),
@@ -5352,6 +5352,9 @@ for (const width of [1000, 500]) {
             expect(JSON.stringify(writes)).not.toContain('personalStrategy');
             if (enabled) {
                 await editor.getByRole('button', { name: '3턴 명령 입력', exact: true }).click();
+                await expect(strategy).toContainText('장수·성벽 피해 +25% (돌격 중첩)');
+                await expect(strategy).toContainText('3턴 내 첫 방어전');
+                await expect(strategy).toContainText('받는 피해 −20% · 주는 피해 +20%');
                 const attack = strategy.getByRole('button', { name: '공격 전략', exact: true });
                 await expect(strategy.getByRole('button', { name: '내정 전략', exact: true })).toBeDisabled();
                 await editor.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
@@ -5371,6 +5374,13 @@ for (const width of [1000, 500]) {
                 await strategy.getByRole('button', { name: '전략만 취소' }).click();
                 await expect(rows.nth(2).locator('.strategy-badge')).toHaveCount(0);
                 await expect(rows.nth(2)).toContainText('허창');
+                await rows.nth(3).getByRole('button').click();
+                await expect(strategy).toContainText('내정 · 성공 확정, 개발량 +70%');
+                await expect(strategy.getByRole('button', { name: '내정 전략' })).toHaveAttribute(
+                    'title',
+                    /보상·연속 성공 포함/
+                );
+                await picker.getByRole('button', { name: '명령 입력 닫기' }).click();
             }
             await editor.getByRole('button', { name: '고급 모드', exact: true }).click();
             if (!enabled) return;

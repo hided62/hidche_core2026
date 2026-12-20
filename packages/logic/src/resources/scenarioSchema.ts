@@ -25,8 +25,8 @@ const strategyParameters = z.strictObject({
     cost: z.number().int().positive(),
     peaceCharge: z.number().int().positive(),
     warCharge: z.number().int().positive(),
-    // 공격은 돌격의 피해 +5%보다 강해야 대체할 수 있다. 페이즈 효과는 그대로 둔다.
-    attackPercent: z.number().int().min(6).max(100),
+    attackPercent: z.number().int().positive().max(100),
+    // 첫 방어전에는 이 비율만큼 받는 피해를 줄이고 주는 피해를 늘린다.
     guardPercent: z.number().int().positive().max(99),
     domesticPercent: z.number().int().positive().max(100),
 });

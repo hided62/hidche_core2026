@@ -15,9 +15,9 @@ const rules = {
     cost: 48,
     peaceCharge: 4,
     warCharge: 1,
-    attackPercent: 10,
-    guardPercent: 15,
-    domesticPercent: 50,
+    attackPercent: 25,
+    guardPercent: 20,
+    domesticPercent: 70,
 } as const;
 const full = { energy: 192, lastMonth: 0, guardTurns: 0 };
 
@@ -29,7 +29,8 @@ describe('CHE 5 personal strategy', () => {
             { warCharge: -1 },
             { peaceCharge: 0 },
             { guardPercent: 100 },
-            { attackPercent: 5 },
+            { attackPercent: 0 },
+            { attackPercent: 101 },
             { enabled: 1 },
             { unknown: true },
         ]) {
@@ -37,6 +38,7 @@ describe('CHE 5 personal strategy', () => {
             expect(PersonalStrategyConfigSchema.safeParse(personalStrategy).success).toBe(false);
             expect(resolvePersonalStrategyRules({ const: { personalStrategy } })).toBeUndefined();
         }
+        expect(PersonalStrategyConfigSchema.safeParse({ ...rules, attackPercent: 5 }).success).toBe(true);
         const disabled = { ...rules, enabled: false };
         expect(PersonalStrategyConfigSchema.parse(disabled)).toEqual(disabled);
         expect(resolvePersonalStrategyRules({ const: { personalStrategy: disabled } })).toBeUndefined();
@@ -94,15 +96,43 @@ describe('CHE 5 personal strategy', () => {
         const actor = { killturn: 100, personalStrategy: full };
         const attack = new PersonalStrategyTurn(rules, 'attack', full, 'che_출병', false);
         let count = 0;
-        for (let n = 0; n < 5; n++) expect(attack.damageAgainstGeneral(100, defender, () => count++)).toBe(93.5);
+        const onGuard = () => count++;
+        for (let n = 0; n < 5; n++) {
+            expect(attack.applyBattleDamage(100, 90, defender, onGuard)).toEqual({
+                deadDefender: 100,
+                deadAttacker: 108,
+            });
+        }
         expect(count).toBe(1);
-        expect(attack.damageAgainstGeneral(100, { id: 3, meta: { killturn: 10 } }, () => count++)).toBe(110);
+        // 같은 출병의 다른 장수와 성벽까지 공격을 유지한다. 첫 수비자의 효과가 이들에게 넘어가지 않는다.
+        const plain = { id: 3, meta: { killturn: 10 } };
+        for (const target of [plain, null]) {
+            expect(attack.applyBattleDamage(100, 90, target, onGuard)).toEqual({ deadDefender: 125, deadAttacker: 90 });
+        }
         expect(attack.settle(actor, true, () => {}).personalStrategy).toMatchObject({ energy: 144 });
         const next = new PersonalStrategyTurn(rules, undefined, full, 'che_출병', false);
-        expect(next.damageAgainstGeneral(100, defender, () => count++)).toBe(100);
-        // 무효과인 교전은 보정 전의 부동소수점 값까지 그대로 전달한다.
+        expect(next.applyBattleDamage(100, 90, defender, onGuard)).toEqual({ deadDefender: 100, deadAttacker: 90 });
         const original = 7 / 7.19;
-        expect(next.damageAgainstGeneral(original, defender, () => count++)).toBe(original);
+        expect(next.applyBattleDamage(original, original, defender, onGuard)).toEqual({
+            deadDefender: original,
+            deadAttacker: original,
+        });
         expect(count).toBe(1);
+    });
+    it('uses the configured attack and guard rates independently and skips an empty sortie', () => {
+        const actor = { killturn: 100, personalStrategy: full };
+        const defender = { id: 2, meta: { killturn: 100, personalStrategy: { ...full, guardTurns: 3 } } };
+        const attack = new PersonalStrategyTurn(
+            { ...rules, attackPercent: 10, guardPercent: 30 },
+            'attack',
+            full,
+            'che_출병',
+            false
+        );
+        expect(attack.applyBattleDamage(100, 90, defender, () => {})).toEqual({ deadDefender: 77, deadAttacker: 117 });
+        const noTargets = new PersonalStrategyTurn(rules, 'attack', full, 'che_출병', false);
+        const messages: string[] = [];
+        expect(noTargets.settle(actor, true, (line) => messages.push(line))).toEqual(actor);
+        expect(messages).toEqual(['공격 전략 생략 · 전투가 발생하지 않았습니다.']);
     });
 });

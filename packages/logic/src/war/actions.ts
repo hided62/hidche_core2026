@@ -16,7 +16,6 @@ export interface WarActionContext<TriggerState extends GeneralTriggerState = Gen
     unit?: WarUnit<TriggerState>;
     time?: WarTimeContext;
     maxTechLevel?: number;
-    attackStrategy?: boolean;
 }
 
 export interface WarActionModule<TriggerState extends GeneralTriggerState = GeneralTriggerState> {

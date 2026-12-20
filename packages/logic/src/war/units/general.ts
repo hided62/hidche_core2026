@@ -59,8 +59,7 @@ export class WarUnitGeneral<
         crewType: WarCrewType,
         logger: ActionLogger,
         pipeline: WarActionPipeline<TriggerState>,
-        private readonly time?: WarTimeContext,
-        private readonly attackStrategy = false
+        private readonly time?: WarTimeContext
     ) {
         super(rng, config, crewType, logger, isAttacker, nation);
         this.actionPipeline = pipeline;
@@ -486,9 +485,7 @@ export class WarUnitGeneral<
             nextOpposeMultiply *= ratio;
         }
 
-        const powerContext = this.getActionContext();
-        if (this.attackStrategy && !isCityUnit(oppose)) powerContext.attackStrategy = true;
-        const [myMul, opposeMul] = this.actionPipeline.getWarPowerMultiplier(powerContext, this, oppose);
+        const [myMul, opposeMul] = this.actionPipeline.getWarPowerMultiplier(this.getActionContext(), this, oppose);
         nextWarPower *= myMul;
         nextOpposeMultiply *= opposeMul;
 

@@ -72,9 +72,9 @@ describe('tracked scenario resources', () => {
             cost: 48,
             warCharge: 1,
             peaceCharge: 4,
-            attackPercent: 10,
-            guardPercent: 15,
-            domesticPercent: 50,
+            attackPercent: 25,
+            guardPercent: 20,
+            domesticPercent: 70,
         });
     });
 

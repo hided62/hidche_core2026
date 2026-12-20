@@ -57,6 +57,7 @@ export class PersonalStrategyTurn {
     readonly active?: PersonalStrategy;
     private fought = false;
     private extraDevelopment = 0;
+    private forcedSuccess = false;
     private readonly defending = new Set<number>();
 
     constructor(
@@ -71,17 +72,28 @@ export class PersonalStrategyTurn {
         }
     }
 
-    develop(current: number, appliedScore: number, maximum: number, base: number): number {
+    develop(current: number, appliedScore: number, maximum: number, base: number, forcedSuccess = false): number {
         if (this.active !== 'domestic') return base;
+        // 도시 상한에 걸려도 실패·보통을 성공으로 바꾸면 장수 보상과 연속 기록에 이득이 생긴다.
+        this.forcedSuccess = forcedSuccess;
         const boosted = Math.min(maximum, Math.round(current + appliedScore * (1 + this.rules.domesticPercent / 100)));
         this.extraDevelopment = Math.max(0, boosted - base);
         return base + this.extraDevelopment;
     }
 
-    // 수비 후보 선정만으로 소진하지 않는다. 첫 피해 판정에서 소진해도 같은 출병의 남은 페이즈는 보호한다.
-    damageAgainstGeneral(damage: number, defender: { id: number; meta: GeneralMeta }, onGuard: () => void): number {
+    get guardEffect(): string {
+        return `받는 피해 −${this.rules.guardPercent}% · 주는 피해 +${this.rules.guardPercent}%`;
+    }
+
+    // 성벽은 공격 전략만 적용한다. 수비는 첫 교전에서 소진해도 같은 출병의 남은 페이즈까지 유지한다.
+    applyBattleDamage(
+        deadDefender: number,
+        deadAttacker: number,
+        defender: { id: number; meta: GeneralMeta } | null,
+        onGuard: () => void
+    ): { deadDefender: number; deadAttacker: number } {
         this.fought = true;
-        if (!this.defending.has(defender.id)) {
+        if (defender && !this.defending.has(defender.id)) {
             const state = readPersonalStrategy(defender.meta, this.rules);
             if (state.guardTurns > 0) {
                 defender.meta.personalStrategy = { ...state, guardTurns: 0 };
@@ -89,10 +101,14 @@ export class PersonalStrategyTurn {
                 onGuard();
             }
         }
-        const attack = this.active === 'attack' ? 100 + this.rules.attackPercent : 100;
-        const defence = this.defending.has(defender.id) ? 100 - this.rules.guardPercent : 100;
-        if (attack === 100 && defence === 100) return damage;
-        return (damage * attack * defence) / 10_000;
+        const attack = this.active === 'attack' ? this.rules.attackPercent : 0;
+        const guard = defender && this.defending.has(defender.id) ? this.rules.guardPercent : 0;
+        // 125% × 80%처럼 상쇄되는 경우 부동소수점 오차로 올림 피해가 1 늘지 않도록 한다.
+        const factor = (100 + attack) * (100 - guard);
+        return {
+            deadDefender: factor === 10_000 ? deadDefender : (deadDefender * factor) / 10_000,
+            deadAttacker: guard ? (deadAttacker * (100 + guard)) / 100 : deadAttacker,
+        };
     }
 
     settle(meta: GeneralMeta, completed: boolean, log: (message: string) => void): GeneralMeta {
@@ -109,17 +125,19 @@ export class PersonalStrategyTurn {
         let detail: string;
         switch (this.active) {
             case 'attack':
-                if (!this.fought) return skip('상대 장수와 교전하지 않았습니다.');
-                detail = `장수 상대 피해 +${this.rules.attackPercent}%`;
+                if (!this.fought) return skip('전투가 발생하지 않았습니다.');
+                detail = `장수·성벽 상대 피해 +${this.rules.attackPercent}%`;
                 break;
             case 'guard':
                 if (state.guardTurns > 0) return skip(`수비 전략이 ${state.guardTurns}턴 남았습니다.`);
                 state.guardTurns = GUARD_TURNS;
-                detail = `${GUARD_TURNS}턴 내 첫 방어전 피해 −${this.rules.guardPercent}%`;
+                detail = `${GUARD_TURNS}턴 내 첫 방어전 ${this.guardEffect}`;
                 break;
             case 'domestic':
-                if (!this.extraDevelopment) return skip('추가 개발량이 없습니다.');
-                detail = `개발량 추가 +${this.extraDevelopment}`;
+                if (!this.forcedSuccess && !this.extraDevelopment) return skip('이미 성공했고 추가 개발량이 없습니다.');
+                detail = this.extraDevelopment
+                    ? `성공 확정 · 개발량 추가 +${this.extraDevelopment}`
+                    : '성공 확정 · 개발 상한 도달';
                 break;
         }
         state.energy -= this.rules.cost;

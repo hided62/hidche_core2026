@@ -138,7 +138,7 @@
                                         },
                                         "attackPercent": {
                                             "type": "integer",
-                                            "minimum": 6,
+                                            "exclusiveMinimum": 0,
                                             "maximum": 100
                                         },
                                         "guardPercent": {
@@ -186,7 +186,7 @@
                                         },
                                         "attackPercent": {
                                             "type": "integer",
-                                            "minimum": 6,
+                                            "exclusiveMinimum": 0,
                                             "maximum": 100
                                         },
                                         "guardPercent": {
@@ -393,7 +393,7 @@
                                         },
                                         "attackPercent": {
                                             "type": "integer",
-                                            "minimum": 6,
+                                            "exclusiveMinimum": 0,
                                             "maximum": 100
                                         },
                                         "guardPercent": {
@@ -441,7 +441,7 @@
                                         },
                                         "attackPercent": {
                                             "type": "integer",
-                                            "minimum": 6,
+                                            "exclusiveMinimum": 0,
                                             "maximum": 100
                                         },
                                         "guardPercent": {

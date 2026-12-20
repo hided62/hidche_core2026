@@ -96,14 +96,15 @@ const createMockPrisma = (initialGeneralRows: any[] = [], initialNationRows: any
 };
 
 describe('Reserved Turn Execution Integration', () => {
-    it('changes only real development, expires guard on turn T+3 and never spends on fallback or insufficient energy', async () => {
+    it('guarantees development successes and rewards, expires guard on T+3 and skips unfunded or invalid orders', async () => {
         const event = await loadScenarioDefinitionById(917);
         const base = await loadScenarioDefinitionById(1);
-        const run = async (energy: number, enabled = true, agriculture = 100, action = 'che_농지개간') => {
+        const run = async (energy: number, enabled = true, agriculture = 100, action = 'che_농지개간', month = 1) => {
             const scenarioConfig = enabled ? event.config : base.config;
             const general: TurnGeneral = {
                 id: 1,
                 name: '장수',
+                userId: 'che5-officer',
                 nationId: 1,
                 cityId: 1,
                 troopId: 0,
@@ -116,7 +117,11 @@ describe('Reserved Turn Execution Integration', () => {
                     specialWar: null,
                 },
                 triggerState: { flags: {}, counters: {}, modifiers: {}, meta: {} },
-                meta: { killturn: 800, personalStrategy: { energy, guardTurns: 0, lastMonth: 2000 } },
+                meta: {
+                    killturn: 800,
+                    max_domestic_critical: 7,
+                    personalStrategy: { energy, guardTurns: 0, lastMonth: 2000 },
+                },
                 officerLevel: 1,
                 experience: 0,
                 dedication: 0,
@@ -192,7 +197,7 @@ describe('Reserved Turn Execution Integration', () => {
             const state: TurnWorldState = {
                 id: 1,
                 currentYear: 189,
-                currentMonth: 1,
+                currentMonth: month,
                 tickSeconds: 600,
                 lastTurnTime: mockDate,
                 meta: { develcost: 20 },
@@ -225,38 +230,74 @@ describe('Reserved Turn Execution Integration', () => {
                 store,
             };
         };
-        const baseline = await run(192, false);
-        expect(baseline.logs()).not.toContain('전략');
-        expect(baseline.city.agriculture).toBeGreaterThan(100);
-        for (const [action, field] of [
-            ['che_상업투자', 'commerce'],
-            ['che_치안강화', 'security'],
-            ['che_수비강화', 'defence'],
-            ['che_성벽보수', 'wall'],
+        // 동일한 시드에서 보통·실패·성공 각각을 확인한다. 보상과 연속 성공에는 +70%를 곱하지 않는다.
+        for (const [action, field, original, success] of [
+            ['che_농지개간', 'agriculture', 53, 132],
+            ['che_상업투자', 'commerce', 15, 131],
+            ['che_치안강화', 'security', 41, 90],
+            ['che_수비강화', 'defence', 17, 142],
+            ['che_성벽보수', 'wall', 139, 139],
         ] as const) {
             const plain = await run(48, false, 100, action);
             const planned = await run(48, true, 100, action);
-            expect(plain.city[field], action).toBeGreaterThan(100);
-            expect(planned.city[field], action).toBe(Math.round(100 + (plain.city[field] - 100) * 1.5));
-            expect(planned.actor.meta.personalStrategy, action).toMatchObject({ energy: 0 });
-            const { gold, rice, experience, dedication, turnTime } = plain.actor;
-            expect(planned.actor, action).toMatchObject({ gold, rice, experience, dedication, turnTime });
+            expect(plain.logs()).not.toContain('전략');
+            expect(plain.city[field], action).toBe(100 + original);
+            expect(planned.city[field], action).toBe(Math.round(100 + success * 1.7));
+            expect(planned.logs(), action).toContain('<S>성공</>');
+            expect(planned.logs(), action).toContain('내정 전략 발동 · 성공 확정');
+            const { gold, rice, turnTime } = plain.actor;
+            const streak = 7 + success / 2;
+            expect(planned.actor, action).toMatchObject({
+                gold,
+                rice,
+                turnTime,
+                experience: Math.round(success * 0.7),
+                dedication: success,
+                meta: { max_domestic_critical: streak, personalStrategy: { energy: 0 } },
+                inheritancePoints: { max_domestic_critical: streak },
+            });
         }
-        const insufficient = await run(47);
+        const insufficient = await run(47, true, 100, 'che_농지개간', 6);
+        const failedRoll = await run(47, false, 100, 'che_농지개간', 6);
         expect(insufficient.logs()).toContain('에너지 부족');
-        expect(insufficient.city.agriculture).toBe(baseline.city.agriculture);
+        expect(insufficient.logs()).toContain('ev_failed');
+        expect(insufficient.actor).toEqual(failedRoll.actor);
+        expect(insufficient.city).toEqual(failedRoll.city);
         expect(insufficient.actor.meta.personalStrategy).toMatchObject({ energy: 47 });
+        const rescued = await run(48, true, 100, 'che_농지개간', 6);
+        expect(rescued.logs()).toContain('<S>성공</>');
+        expect(rescued.logs()).not.toContain('ev_failed');
+        expect(rescued.city.agriculture).toBe(353);
+        expect(rescued.actor).toMatchObject({
+            dedication: 149,
+            experience: 104,
+            meta: { max_domestic_critical: 81.5, personalStrategy: { energy: 0 } },
+            inheritancePoints: { max_domestic_critical: 81.5 },
+        });
         const boosted = await run(192);
-        expect(boosted.city.agriculture).toBe(Math.round(100 + (baseline.city.agriculture - 100) * 1.5));
-        const { gold, rice, experience, dedication, turnTime } = baseline.actor;
-        expect(boosted.actor).toMatchObject({ gold, rice, experience, dedication, turnTime });
         expect(boosted.actor.meta.personalStrategy).toMatchObject({ energy: 144 });
         expect(boosted.store.getGeneralTurn(1, 0)).toMatchObject({ action: '휴식', personalStrategy: 'guard' });
         for (const guardTurns of [3, 2, 1, 0])
             expect(boosted.step().meta.personalStrategy).toMatchObject({ energy: 96, guardTurns });
         expect(boosted.logs()).toContain('수비 전략 만료');
         expect(boosted.logs()).toContain('수비 전략 생략');
-        expect((await run(48, true, 999)).actor.meta.personalStrategy).toMatchObject({ energy: 48 });
+        // 상한까지 1만 남아도 성공 보장을 썼다면 차감한다. 원래도 성공한 2월에는 추가 이득이 없다.
+        const forcedAtCap = await run(48, true, 999);
+        expect(forcedAtCap.city.agriculture).toBe(1000);
+        expect(forcedAtCap.actor.meta.personalStrategy).toMatchObject({ energy: 0 });
+        expect(forcedAtCap.actor.dedication).toBe(132);
+        expect(forcedAtCap.logs()).toContain('성공 확정 · 개발 상한 도달');
+        const naturalAtCap = await run(48, true, 999, 'che_농지개간', 2);
+        expect(naturalAtCap.city.agriculture).toBe(1000);
+        expect(naturalAtCap.actor.dedication).toBe(140);
+        expect(naturalAtCap.actor.meta.personalStrategy).toMatchObject({ energy: 48 });
+        const fullCity = await run(48, true, 1000);
+        expect(fullCity.actor).toMatchObject({
+            dedication: 0,
+            experience: 0,
+            meta: { personalStrategy: { energy: 48 } },
+        });
+        expect(fullCity.logs()).toContain('내정 전략 생략');
         const failed = await run(48, true, 100, 'che_출병');
         expect(failed.actor.meta.personalStrategy).toMatchObject({ energy: 48 });
         expect(failed.logs()).toContain('공격 전략 생략');

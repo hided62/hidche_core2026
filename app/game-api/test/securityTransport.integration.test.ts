@@ -59,9 +59,9 @@ const strategyFixtureConfig = {
             cost: 48,
             peaceCharge: 4,
             warCharge: 1,
-            attackPercent: 10,
-            guardPercent: 15,
-            domesticPercent: 50,
+            attackPercent: 25,
+            guardPercent: 20,
+            domesticPercent: 70,
         },
     },
 };
@@ -1482,7 +1482,20 @@ integration('game API security over HTTP transport', () => {
         const declaration = { srcNationId: foreignNationId, destNationId: ownerNationId, stateCode: 1 };
         try {
             expect(await readOwner()).toMatchObject({
-                result: { data: { general: { personalStrategy: { energy: 0, monthlyCharge: 4, guardTurns: 0 } } } },
+                result: {
+                    data: {
+                        general: {
+                            personalStrategy: {
+                                energy: 0,
+                                monthlyCharge: 4,
+                                guardTurns: 0,
+                                attackPercent: 25,
+                                guardPercent: 20,
+                                domesticPercent: 70,
+                            },
+                        },
+                    },
+                },
             });
             await db.diplomacy.create({ data: declaration });
             expect(await readOwner()).toMatchObject({

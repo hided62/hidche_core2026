@@ -694,16 +694,16 @@ describe('war triggers', () => {
 });
 
 describe('resolveWarBattle', () => {
-    it('applies strategy only to engaged generals, replacing charge damage while keeping charge phases and RNG', () => {
+    it('stacks attack with charge against generals and walls and applies guard in both directions', () => {
         const rules = {
             enabled: true,
             capacity: 192,
             cost: 48,
             peaceCharge: 4,
             warCharge: 1,
-            attackPercent: 10,
-            guardPercent: 15,
-            domesticPercent: 50,
+            attackPercent: 25,
+            guardPercent: 20,
+            domesticPercent: 70,
         } as const;
         const state = { energy: 48, guardTurns: 0, lastMonth: 0 };
         const run = (mode: 'disabled' | 'none' | 'attack', charge: boolean, guard: boolean, wallOnly = false) => {
@@ -767,21 +767,32 @@ describe('resolveWarBattle', () => {
         expect(none.battle).toEqual(baseline.battle);
         expect(none.trace).toEqual(baseline.trace);
         expect(none.rolls).toEqual(baseline.rolls);
-        const charged = run('attack', true, false);
         const attack = run('attack', false, false);
-        expect(attack.damage).toBeCloseTo(baseline.damage * 1.1, 8);
-        expect(charged.damage).toBe(attack.damage);
+        const charged = run('attack', true, false);
+        expect(attack.damage).toBeCloseTo(baseline.damage * 1.25, 8);
+        expect(charged.damage).toBeCloseTo(run('none', true, false).damage * 1.25, 8);
+        expect(charged.damage).toBeGreaterThan(attack.damage);
         expect(charged.first.attacker.maxPhase).toBeGreaterThan(attack.first.attacker.maxPhase);
+        const guard = run('none', false, true);
         const defended = run('attack', false, true);
-        expect(defended.damage).toBeCloseTo(baseline.damage * 1.1 * 0.85, 8);
+        const counter = Number(baseline.first.details.rawDeadAttacker);
+        expect(guard.damage).toBeCloseTo(baseline.damage * 0.8, 8);
+        expect(guard.first.details.rawDeadAttacker).toBeCloseTo(counter * 1.2, 8);
+        expect(defended.damage).toBe(baseline.damage);
+        expect(defended.first.details.rawDeadAttacker).toBeCloseTo(counter * 1.2, 8);
+        expect(defended.first.details.deadAttacker).toBe(Math.ceil(counter * 1.2));
         expect(defended.first.details.deadDefender).toBe(Math.ceil(defended.damage));
         expect(defended.battle.defenders.map((general) => general.meta.personalStrategy)).toEqual([
             expect.objectContaining({ guardTurns: 0 }),
             expect.objectContaining({ guardTurns: 3 }),
         ]);
-        const wall = run('attack', true, false, true);
-        expect(wall.battle).toEqual(run('disabled', true, false, true).battle);
-        expect(wall.meta?.personalStrategy).toEqual(state);
+        for (const charge of [false, true]) {
+            const wall = run('attack', charge, false, true);
+            const original = run('disabled', charge, false, true);
+            expect(wall.damage).toBeCloseTo(original.damage * 1.25, 8);
+            expect(wall.first.details.rawDeadAttacker).toBe(original.first.details.rawDeadAttacker);
+            expect(wall.meta?.personalStrategy).toEqual({ ...state, energy: 0 });
+        }
     });
 
     it('flushes each fought defender before the attacker with a unique legacy epoch', () => {

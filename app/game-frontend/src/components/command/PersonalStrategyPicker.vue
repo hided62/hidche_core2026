@@ -31,18 +31,21 @@ const hint = computed(() => {
     if (props.rows.length > 1 && !compatible('attack') && !compatible('domestic')) {
         return '공격은 출병만, 내정은 개발 명령만 선택하세요.';
     }
-    if (compatible('attack')) return `공격 · 장수 상대 피해 +${props.status.attackPercent}% (돌격과 중복 불가)`;
-    if (compatible('domestic')) return `내정 집중 · 개발량 +${props.status.domesticPercent}% (상한 유지)`;
+    if (compatible('attack')) return `공격 · 장수·성벽 피해 +${props.status.attackPercent}% (돌격 중첩)`;
+    if (compatible('domestic')) return `내정 · 성공 확정, 개발량 +${props.status.domesticPercent}%`;
     return '공격은 출병, 내정은 도시 개발에 예약할 수 있습니다.';
 });
+const guardEffect = computed(
+    () => `받는 피해 −${props.status.guardPercent}% · 주는 피해 +${props.status.guardPercent}%`
+);
 const description = (key: PersonalStrategy): string => {
     switch (key) {
         case 'attack':
-            return `출병 시 장수 상대 피해 +${props.status.attackPercent}%`;
+            return `출병 시 모든 상대(장수·성벽)에게 주는 피해 +${props.status.attackPercent}% · 돌격과 중첩`;
         case 'guard':
-            return `${GUARD_TURNS}턴 내 첫 방어전 피해 −${props.status.guardPercent}%`;
+            return `${GUARD_TURNS}턴 내 첫 방어전 · ${guardEffect.value}`;
         case 'domestic':
-            return `농업·상업·치안·수비·성벽 개발량 +${props.status.domesticPercent}%`;
+            return `농업·상업·치안·수비·성벽 성공 확정 (보상·연속 성공 포함) · 개발량 +${props.status.domesticPercent}%`;
     }
 };
 </script>
@@ -75,7 +78,7 @@ const description = (key: PersonalStrategy): string => {
         </div>
         <div role="status" :class="{ warning: failed || stale }">{{ hint }}</div>
         <template v-if="!pending && !failed && !stale">
-            <div v-if="compatible('guard')">수비 · {{ description('guard') }}</div>
+            <div v-if="compatible('guard')">수비 · {{ GUARD_TURNS }}턴 내 첫 방어전<br />{{ guardEffect }}</div>
             <div v-if="status.energy < plannedCount * status.cost" class="warning">
                 예약 시 총 {{ plannedCount }}칸 · 실행 시 부족하면 전략만 생략
             </div>

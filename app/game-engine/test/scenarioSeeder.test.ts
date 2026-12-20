@@ -962,7 +962,10 @@ describeDb('scenario database seed', () => {
                 logs.filter((text) => text.includes('공격 전략 발동')),
                 logs.join('\n')
             ).toHaveLength(1);
-            expect(logs.filter((text) => text.includes('수비 전략 소진'))).toHaveLength(1);
+            expect(logs).toContainEqual(expect.stringContaining('장수·성벽 상대 피해 +25%'));
+            expect(logs.filter((text) => text.includes('수비 전략 소진'))).toEqual([
+                expect.stringContaining('이번 방어전 받는 피해 −20% · 주는 피해 +20%'),
+            ]);
             expect(world.getGeneralById(1)?.meta.personalStrategy).toMatchObject({ energy: 48 });
             expect(world.getGeneralById(2)?.meta.personalStrategy).toMatchObject({ energy: 1, guardTurns: 0 });
             const hooks = await createDatabaseTurnHooks(databaseUrl, world, { reservedTurns: store });
