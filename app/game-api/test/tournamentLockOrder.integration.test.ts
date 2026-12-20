@@ -114,14 +114,11 @@ integration.each([
                             // 이전 순서에서는 관리자가 DB lock을 보유하여 별도 ENGINE 연결이 막힌다.
                             await tx.$executeRawUnsafe("SET LOCAL lock_timeout = '500ms'");
                             await acquireGameSchemaAdvisoryXactLock(tx, CLOCK_OPERATION_PERSISTENCE_LOCK);
-                            if (command.type !== 'adjustGeneralResources') throw new Error('unexpected command');
+                            if (command.type !== 'tournamentAdjustGeneral') throw new Error('unexpected command');
                             const result = {
-                                type: 'adjustGeneralResources' as const,
+                                type: 'tournamentAdjustGeneral' as const,
                                 ok: true as const,
-                                processed: 1,
-                                missing: 0,
-                                totalGoldDelta: -10,
-                                totalRiceDelta: 0,
+                                generalId: command.generalId,
                             };
                             await tx.inputEvent.update({ where: { requestId }, data: { status: 'SUCCEEDED', result } });
                             return result;

@@ -17,6 +17,8 @@ import {
     processTournamentTick,
     TournamentStore,
 } from '@sammo-ts/game-api';
+import { loadCurrentGameTime } from '../../../app/game-api/src/services/gameClock.js';
+import { ensureActiveRedisClockFence } from '../../../app/game-api/src/services/redisClockFence.js';
 import { createTurnDaemonRuntime, seedScenarioToDatabase } from '@sammo-ts/game-engine';
 import {
     createGamePostgresConnector,
@@ -232,6 +234,7 @@ describe('actual tournament lifecycle', () => {
             scenarioId: 908,
             databaseUrl: resolvePostgresConfigFromEnv({ schema: 'che' }).url,
             installOptions: {
+                serverId: 'tournament-integration-908',
                 turnTermMinutes: 1,
                 sync: false,
                 fiction: 0,
@@ -279,6 +282,16 @@ describe('actual tournament lifecycle', () => {
         turnDaemonLoop = turnDaemon.lifecycle.start();
         const status = await transport.requestStatus(10_000);
         expect(status).not.toBeNull();
+
+        // 운영에서는 경매·토너먼트 worker가 poll마다 Redis 시계 fence를 준비한다. 이 fixture는
+        // worker를 띄우지 않으므로, 월 경계의 자동 개최 전에 같은 함수로 준비한다.
+        expect(
+            await ensureActiveRedisClockFence(
+                redisConnector.client,
+                'che:908',
+                await loadCurrentGameTime(gameConnector.prisma)
+            )
+        ).not.toBeNull();
 
         for (const [username, displayName] of users) {
             const login = await gatewayClient.auth.login.mutate({
@@ -361,19 +374,28 @@ describe('actual tournament lifecycle', () => {
             gatewayDatabaseUrl,
             redisUrl: resolveRedisConfigFromEnv().url,
         });
-        turnDaemonLoop = turnDaemon.lifecycle.start();
-        expect(await transport.requestStatus(10_000)).not.toBeNull();
-
+        // 메모리와 DB의 턴 cursor가 어긋나면 daemon이 명령을 거부한다. 루프를 시작하기 전에
+        // 월을 넘기고, 운영의 턴 처리처럼 매월 결과를 저장한다.
         for (let attempt = 0; attempt < 36; attempt += 1) {
             const current = turnDaemon.world.getState().lastTurnTime;
             const next = new Date(current.getTime());
             next.setUTCMonth(next.getUTCMonth() + 1);
             await turnDaemon.world.advanceMonth(next);
+            await turnDaemon.hooks!.flushChanges!({
+                lastTurnTime: turnDaemon.world.getState().lastTurnTime.toISOString(),
+                processedGenerals: 0,
+                processedTurns: 0,
+                durationMs: 0,
+                partial: false,
+            });
             if ((await store.getState())?.stage === 1) {
                 break;
             }
         }
         expect(await store.getState()).toMatchObject({ stage: 1, auto: true });
+
+        turnDaemonLoop = turnDaemon.lifecycle.start();
+        expect(await transport.requestStatus(10_000)).not.toBeNull();
     }, 120_000);
 
     afterAll(async () => {
