@@ -556,7 +556,7 @@ describe('my information world commands', () => {
         const { logs } = fixture.world.consumeDirtyState();
         expect(logs.map((entry) => entry.text)).toEqual(
             expect.arrayContaining([
-                '거병에 성공하였습니다. <1>00:10</>',
+                '거병에 성공하였습니다. <1>09:10</>',
                 expect.stringContaining('낙양'),
                 expect.stringContaining('세력을 결성하였습니다.'),
             ])

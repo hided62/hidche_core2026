@@ -928,7 +928,7 @@ integration('immediate general action persistence', () => {
                     scope: 'GENERAL',
                     category: 'ACTION',
                     generalId,
-                    text: expect.stringContaining('거병에 성공하였습니다. <1>00:10</>'),
+                    text: expect.stringContaining('거병에 성공하였습니다. <1>09:10</>'),
                 }),
                 expect.objectContaining({
                     scope: 'GENERAL',

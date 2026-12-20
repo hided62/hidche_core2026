@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatServerDateTime } from '@sammo-ts/common/time/ServerDateTime';
 import { ref, watch } from 'vue';
 import { trpc } from '../utils/trpc';
 import { fieldLabels } from './playAudit/policyLabels';
@@ -112,7 +113,9 @@ watch([open, area, () => props.revision], () => {
             </template>
             <section v-if="version" aria-label="정책 변경 내용">
                 <h3>버전 {{ version.revision }} · {{ version.actor?.name ?? '변경 주체 미상' }}</h3>
-                <p>{{ version.year }}년 {{ version.month }}월 · 기록 시각 {{ version.createdAt }}</p>
+                <p>
+                    {{ version.year }}년 {{ version.month }}월 · 기록 시각 {{ formatServerDateTime(version.createdAt) }}
+                </p>
                 <p v-if="version.source !== 'CHANGE'">관측 기준입니다. 이전 값과 변경 주체를 추정하지 않습니다.</p>
                 <p>null은 개별 설정 없이 기본값을 상속함을 뜻합니다.</p>
                 <div class="table-scroll" tabindex="0" aria-label="정책 변경 전후 값">

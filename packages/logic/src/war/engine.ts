@@ -1,4 +1,4 @@
-import { JosaUtil, LiteHashDRBG, RandUtil } from '@sammo-ts/common';
+import { formatServerDateTime, JosaUtil, LiteHashDRBG, RandUtil } from '@sammo-ts/common';
 
 import type { City, General, GeneralTriggerState } from '@sammo-ts/logic/domain/entities.js';
 import { compileCrewTypeCatalog, isCrewTypeWarActionRouter } from '@sammo-ts/logic/crewType/catalog.js';
@@ -112,13 +112,8 @@ const isSupplyCity = (city: City): boolean => {
 
 const resolveLegacyTurnHourMinute = (general: General): string => {
     const raw = general.meta['turnTime'];
-    if (typeof raw === 'string' && raw.length >= 16) {
-        return raw.slice(11, 16);
-    }
-    if (general.turnTime instanceof Date && Number.isFinite(general.turnTime.getTime())) {
-        return general.turnTime.toISOString().slice(11, 16);
-    }
-    return '00:00';
+    const value = typeof raw === 'string' && raw.length >= 16 ? raw : general.turnTime;
+    return formatServerDateTime(value, { format: 'hourMinute', fallback: '00:00' });
 };
 
 export const computeBattleOrder = <TriggerState extends GeneralTriggerState>(

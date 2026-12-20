@@ -9,6 +9,7 @@ import type {
 import { GamePrisma, type DatabaseClient } from '@sammo-ts/infra';
 import {
     asRecord,
+    formatServerDateTime,
     GAME_TICKS_PER_TURN,
     isCanonicalIsoTimestamp,
     JosaUtil,
@@ -1006,7 +1007,7 @@ async function handleAdjustGeneralIcon(
                     type: 'adjustGeneralIcon',
                     ok: false,
                     code: 'TOO_MANY_REQUESTS',
-                    reason: `${availableAt.toISOString()}부터 전용 아이콘을 다시 바꿀 수 있습니다.`,
+                    reason: `${formatServerDateTime(availableAt)}부터 전용 아이콘을 다시 바꿀 수 있습니다.`,
                     availableAt: availableAt.toISOString(),
                 };
             }

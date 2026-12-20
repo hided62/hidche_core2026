@@ -1,4 +1,4 @@
-import { JosaUtil } from '@sammo-ts/common';
+import { formatServerDateTime, JosaUtil } from '@sammo-ts/common';
 import { LogCategory, LogFormat, LogScope, type TurnCommandEnv } from '@sammo-ts/logic';
 
 import type { InMemoryTurnWorld, TurnCalendarHandler } from './inMemoryWorld.js';
@@ -15,9 +15,6 @@ const readNumber = (value: unknown, fallback = 0): number => {
     }
     return fallback;
 };
-
-const formatHourMinute = (date: Date): string =>
-    `${String(date.getUTCHours()).padStart(2, '0')}:${String(date.getUTCMinutes()).padStart(2, '0')}`;
 
 export const createMonthlyWanderHandler = (options: {
     getWorld: () => InMemoryTurnWorld | null;
@@ -139,7 +136,7 @@ export const createMonthlyWanderHandler = (options: {
                 scope: LogScope.GENERAL,
                 category: LogCategory.ACTION,
                 generalId: wanderer.id,
-                text: `세력을 해산했습니다. <1>${formatHourMinute(wanderer.turnTime)}</>`,
+                text: `세력을 해산했습니다. <1>${formatServerDateTime(wanderer.turnTime, { format: 'hourMinute' })}</>`,
                 format: LogFormat.MONTH,
             });
             world.pushLog({

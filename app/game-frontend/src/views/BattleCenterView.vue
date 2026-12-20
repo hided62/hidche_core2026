@@ -17,6 +17,7 @@ import {
 import { trpc } from '../utils/trpc';
 import { getNpcColor } from '../utils/npcColor';
 import { formatLog } from '../utils/formatLog';
+import { hasRecordTimeSuffix } from '../utils/recordTime';
 
 const { pageExitLabel, exitPage } = usePageExit();
 
@@ -176,7 +177,7 @@ const loadLogs = async (generalId: number) => {
             const response = result.value;
             const formatted = response.logs.map((entry) => {
                 const eventTime =
-                    response.type === 'generalAction'
+                    response.type === 'generalAction' && !hasRecordTimeSuffix(entry.text)
                         ? ` ${formatServerDateTime(entry.createdAt, { format: 'hourMinute' })}`
                         : '';
                 return {

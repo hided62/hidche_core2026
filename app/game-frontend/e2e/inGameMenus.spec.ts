@@ -95,6 +95,7 @@ type FixtureState = {
     mainTraitAges?: { specialDomestic: number; specialWar: number };
     richMyInfo?: boolean;
     hiddenSeedLogText?: string;
+    generalActionLogs?: Array<{ id: number; text: string; createdAt: string }>;
     recentRecords?: {
         global: Array<{ id: number; text: string; createdAt?: string }>;
         general: Array<{ id: number; text: string; createdAt?: string }>;
@@ -730,7 +731,10 @@ const install = async (page: Page, state: FixtureState, includeAuxiliaryWindows 
                 return response({
                     type,
                     generalId: jsonInput.generalId,
-                    logs: [{ id: 1, text: state.hiddenSeedLogText ?? `<Y>${type} 감찰 기록</>` }],
+                    logs:
+                        type === 'generalAction' && state.generalActionLogs
+                            ? state.generalActionLogs
+                            : [{ id: 1, text: state.hiddenSeedLogText ?? `<Y>${type} 감찰 기록</>` }],
                 });
             }
             return response({ ok: true });
@@ -1278,6 +1282,29 @@ test('전투시드는 메인·내 정보·감찰부에서 숨긴 채 선택할 �
         assertHiddenSeed(battleCenterSeed);
         await persistParityArtifact(page, `core-hidden-battle-seed-battle-center-${viewport.width}`, battleCenterSeed);
     }
+});
+
+test('감찰부 개인 기록은 문구에 이미 적힌 시각을 다시 붙이지 않는다', async ({ page }) => {
+    const state: FixtureState = {
+        permission: 'head',
+        myset: 3,
+        settingMutations: [],
+        accessPages: [],
+        generalActionLogs: [
+            {
+                id: 2,
+                text: '<C>●</>10월:<G><b>낙양</b></>으로 <M>진격</>합니다. <1>12:54</>',
+                createdAt: '2026-01-01 12:54:00',
+            },
+            { id: 1, text: '<C>●</>10월:병사를 <C>훈련</>했습니다.', createdAt: '2026-01-01 12:55:00' },
+        ],
+    };
+    await install(page, state);
+    await page.goto('battle-center');
+
+    const records = page.locator('[data-log-type="generalAction"]');
+    await expect(records.getByText('●10월:낙양으로 진격합니다. 12:54', { exact: true })).toBeVisible();
+    await expect(records.getByText('●10월:병사를 훈련했습니다. 12:55', { exact: true })).toBeVisible();
 });
 
 test('메인 개인 기록의 공격·수비 시각은 Ref와 같은 90% 글자 크기로 표시한다', async ({ page }) => {
