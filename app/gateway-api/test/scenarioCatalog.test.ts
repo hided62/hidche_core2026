@@ -29,9 +29,7 @@ const loadFreshCatalog = async (): Promise<typeof ScenarioCatalog> => {
 
 describe('scenarioCatalog git ref support', () => {
     it('rejects a pinned release whose frontend predates the current build contract', async () => {
-        expect(hasProfileReleaseBuildTasks({ tasks: { build: {} } }, { scripts: { build: 'vite build' } })).toBe(
-            false
-        );
+        expect(hasProfileReleaseBuildTasks({ tasks: { build: {} } }, { scripts: { build: 'vite build' } })).toBe(false);
         expect(await supportsProfileReleaseBuild('HEAD')).toBe(true);
     });
     it.each([undefined, 'HEAD'])('publishes resolved start years for every scenario (%s)', async (gitRef) => {
@@ -49,6 +47,17 @@ describe('scenarioCatalog git ref support', () => {
             id: 916,
             title: '【공백지】 여명',
             year: 180,
+        });
+    });
+
+    it('offers the CHE 5 event separately from the original small blank map', async () => {
+        const previews = await listScenarioPreviews();
+        const base = previews.find((scenario) => scenario.id === 1)!;
+        expect(base.title).toBe('【공백지】 소형');
+        expect(previews.find((scenario) => scenario.id === 917)).toMatchObject({
+            title: '【이벤트】 체 5기 · 개인 전략',
+            year: base.year,
+            defaultStatTotal: base.defaultStatTotal,
         });
     });
 

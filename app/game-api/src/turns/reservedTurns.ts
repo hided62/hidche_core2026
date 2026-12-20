@@ -1,16 +1,19 @@
 import type { DatabaseClient, GeneralTurnRow, NationTurnRow, InputJsonValue } from '../context.js';
-import { isRecord } from '@sammo-ts/common';
+import { canPairPersonalStrategy, isPersonalStrategy, isRecord, type PersonalStrategy } from '@sammo-ts/common';
+import { resolvePersonalStrategyRules } from '@sammo-ts/logic';
 
 const DEFAULT_TURN_ACTION = '휴식';
 export const MAX_GENERAL_TURNS = 30;
 export const MAX_NATION_TURNS = 12;
 
 export interface ReservedTurnEntry {
+    personalStrategy?: PersonalStrategy;
     action: string;
     args: InputJsonValue;
 }
 
 export interface ReservedTurnView {
+    personalStrategy?: PersonalStrategy;
     index: number;
     action: string;
     args: InputJsonValue;
@@ -23,6 +26,7 @@ export interface ReservedTurnSnapshot {
 }
 
 export interface ReservedTurnUpdate {
+    personalStrategy?: PersonalStrategy | null | undefined;
     turnIndices: readonly number[];
     action: string;
     args: unknown;
@@ -69,18 +73,12 @@ const applyRepeat = (turns: ReservedTurnEntry[], amount: number): ReservedTurnEn
     if (amount <= 0 || amount >= turns.length) {
         return turns.slice();
     }
-    const repeated = turns.map((entry) => ({
-        action: entry.action,
-        args: entry.args,
-    }));
+    const repeated = turns.map((entry) => ({ ...entry }));
     const sourceCount = amount * 2 > turns.length ? turns.length - amount : amount;
     for (let sourceIndex = 0; sourceIndex < sourceCount; sourceIndex += 1) {
         const source = turns[sourceIndex] ?? createDefaultEntry();
         for (let targetIndex = sourceIndex + amount; targetIndex < turns.length; targetIndex += amount) {
-            repeated[targetIndex] = {
-                action: source.action,
-                args: source.args,
-            };
+            repeated[targetIndex] = { ...source };
         }
     }
     return repeated;
@@ -111,6 +109,9 @@ const buildTurnListFromRows = (rows: Array<GeneralTurnRow | NationTurnRow>, maxT
         result[row.turnIdx] = {
             action: normalizeAction(row.actionCode),
             args: normalizeArgs(row.arg),
+            ...('personalStrategy' in row && isPersonalStrategy(row.personalStrategy)
+                ? { personalStrategy: row.personalStrategy }
+                : {}),
         };
     }
     return result;
@@ -119,8 +120,7 @@ const buildTurnListFromRows = (rows: Array<GeneralTurnRow | NationTurnRow>, maxT
 const serializeTurnList = (turns: ReservedTurnEntry[]): ReservedTurnView[] =>
     turns.map((entry, index) => ({
         index,
-        action: entry.action,
-        args: entry.args,
+        ...entry,
     }));
 
 const persistGeneralTurns = async (
@@ -135,6 +135,7 @@ const persistGeneralTurns = async (
             turnIdx,
             actionCode: normalizeAction(entry.action),
             arg: normalizeArgs(entry.args),
+            ...(entry.personalStrategy ? { personalStrategy: entry.personalStrategy } : {}),
         })),
     });
 };
@@ -162,7 +163,15 @@ const loadGeneralTurns = async (db: DatabaseClient, generalId: number): Promise<
         where: { generalId },
         orderBy: [{ turnIdx: 'asc' }],
     });
-    return buildTurnListFromRows(rows, MAX_GENERAL_TURNS);
+    const turns = buildTurnListFromRows(rows, MAX_GENERAL_TURNS);
+    // 비활성 월드로 복원한 저장본의 전략은 표시하거나 새 예약으로 복제하지 않는다.
+    if (turns.some((turn) => turn.personalStrategy)) {
+        const world = await db.worldState.findFirst({ select: { config: true } });
+        if (!resolvePersonalStrategyRules(world?.config)) {
+            for (const turn of turns) delete turn.personalStrategy;
+        }
+    }
+    return turns;
 };
 
 const loadGeneralAutorunLimit = async (db: DatabaseClient, generalId: number): Promise<number | null> => {
@@ -172,9 +181,11 @@ const loadGeneralAutorunLimit = async (db: DatabaseClient, generalId: number): P
 };
 
 export const getGeneralTurnSnapshot = async (db: DatabaseClient, generalId: number): Promise<ReservedTurnSnapshot> => {
-    const [turns, revisionRow, autorunLimit] = await Promise.all([
+    // 순서가 바뀐 직후 옛 명령에 새 revision을 붙이면 전략만 편집할 때 다른 턴을 덮어쓴다.
+    // 먼저 읽은 revision은 동시에 수정된 경우에도 CAS에서 안전하게 거절된다.
+    const revisionRow = await db.generalTurnRevision.findUnique({ where: { generalId } });
+    const [turns, autorunLimit] = await Promise.all([
         loadGeneralTurns(db, generalId),
-        db.generalTurnRevision.findUnique({ where: { generalId } }),
         loadGeneralAutorunLimit(db, generalId),
     ]);
     return {
@@ -246,9 +257,7 @@ export const getNationTurnSnapshots = async (
             level,
             {
                 revision: revisionByLevel.get(level) ?? 0,
-                turns: serializeTurnList(
-                    buildTurnListFromRows(turnsByLevel.get(level) ?? [], MAX_NATION_TURNS)
-                ),
+                turns: serializeTurnList(buildTurnListFromRows(turnsByLevel.get(level) ?? [], MAX_NATION_TURNS)),
             },
         ])
     );
@@ -352,6 +361,46 @@ const assertNationRevision = async (
     return snapshot;
 };
 
+export class InvalidStrategyPairError extends Error {}
+
+export const setPersonalStrategy = async (
+    db: DatabaseClient,
+    generalId: number,
+    indices: readonly number[],
+    personalStrategy: PersonalStrategy | null,
+    expectedRevision: number
+): Promise<ReservedTurnSnapshot> => {
+    // input_event transaction에서 먼저 lease/CAS를 확인한다. 프론트가 보낸 명령·인자를 재저장하지 않는다.
+    const revision = await claimGeneralRevision(db, generalId, expectedRevision);
+    const turns = await loadGeneralTurns(db, generalId);
+    for (const index of indices) {
+        const turn = turns[index]!;
+        if (personalStrategy && !canPairPersonalStrategy(turn.action, personalStrategy)) {
+            throw new InvalidStrategyPairError(`${index + 1}번째 명령과 함께 사용할 수 없는 전략입니다.`);
+        }
+        if (personalStrategy) turn.personalStrategy = personalStrategy;
+        else delete turn.personalStrategy;
+    }
+    // 선택한 열만 바꾸고 실제 명령·인자·입력 시각을 보존한다. 미입력 휴식은 수비 예약 시에만 만든다.
+    const updated = await db.generalTurn.updateMany({
+        where: { generalId, turnIdx: { in: [...indices] } },
+        data: { personalStrategy },
+    });
+    if (personalStrategy && updated.count < indices.length) {
+        await db.generalTurn.createMany({
+            data: indices.map((turnIdx) => ({
+                generalId,
+                turnIdx,
+                actionCode: DEFAULT_TURN_ACTION,
+                arg: {},
+                personalStrategy,
+            })),
+            skipDuplicates: true,
+        });
+    }
+    return { revision, turns: serializeTurnList(turns), autorunLimit: await loadGeneralAutorunLimit(db, generalId) };
+};
+
 export const setGeneralTurns = async (
     db: DatabaseClient,
     generalId: number,
@@ -362,9 +411,16 @@ export const setGeneralTurns = async (
     const turns = await loadGeneralTurns(db, generalId);
     for (const update of updates) {
         for (const turnIndex of update.turnIndices) {
+            const action = normalizeAction(update.action);
+            const previous = turns[turnIndex];
+            const strategy =
+                update.personalStrategy === undefined && previous?.action === action
+                    ? previous.personalStrategy
+                    : update.personalStrategy;
             turns[turnIndex] = {
-                action: normalizeAction(update.action),
+                action,
                 args: normalizeArgs(update.args),
+                ...(strategy ? { personalStrategy: strategy } : {}),
             };
         }
     }
@@ -378,9 +434,10 @@ export const setGeneralTurn = async (
     turnIndex: number,
     action: string,
     args: unknown,
-    expectedRevision: number
+    expectedRevision: number,
+    personalStrategy?: PersonalStrategy | null
 ): Promise<ReservedTurnSnapshot> =>
-    setGeneralTurns(db, generalId, [{ turnIndices: [turnIndex], action, args }], expectedRevision);
+    setGeneralTurns(db, generalId, [{ turnIndices: [turnIndex], action, args, personalStrategy }], expectedRevision);
 
 export const shiftGeneralTurns = async (
     db: DatabaseClient,

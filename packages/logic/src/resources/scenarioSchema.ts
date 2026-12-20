@@ -20,8 +20,29 @@ export const ScenarioDefaultsInputSchema = z.object({
 
 const ScenarioExtendsInputSchema = z.union([z.string().min(1), z.array(z.string().min(1)).min(1)]);
 
+const strategyParameters = z.strictObject({
+    capacity: z.number().int().positive(),
+    cost: z.number().int().positive(),
+    peaceCharge: z.number().int().positive(),
+    warCharge: z.number().int().positive(),
+    // 공격은 돌격의 피해 +5%보다 강해야 대체할 수 있다. 페이즈 효과는 그대로 둔다.
+    attackPercent: z.number().int().min(6).max(100),
+    guardPercent: z.number().int().positive().max(99),
+    domesticPercent: z.number().int().positive().max(100),
+});
+const enabledRules = strategyParameters
+    .extend({ enabled: z.literal(true) })
+    .refine((rules) => rules.cost <= rules.capacity && rules.peaceCharge > rules.warCharge);
+// 이벤트 설정을 보존한 채 enabled 한 값만 바꿔도 끌 수 있다.
+export const PersonalStrategyConfigSchema = z.discriminatedUnion('enabled', [
+    strategyParameters.partial().extend({ enabled: z.literal(false) }),
+    enabledRules,
+]);
+export type PersonalStrategyRules = z.infer<typeof enabledRules>;
+
 const ScenarioConstInputSchema = z
     .object({
+        personalStrategy: PersonalStrategyConfigSchema.optional(),
         scenarioEffect: z.union([z.enum(SCENARIO_EFFECT_KEYS), z.literal(''), z.literal('None'), z.null()]).optional(),
     })
     .catchall(z.unknown());

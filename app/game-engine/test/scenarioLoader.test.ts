@@ -55,6 +55,27 @@ describe('tracked scenario resources', () => {
         expect(scenarioIds).toContain(916);
         const scenarios = await Promise.all(scenarioIds.map((scenarioId) => loadScenarioDefinitionById(scenarioId)));
         expect(scenarios.every((scenario) => scenario.title.length > 0)).toBe(true);
+        expect(scenarioIds.filter((_, index) => scenarios[index]?.config.const.personalStrategy !== undefined)).toEqual(
+            [917]
+        );
+    });
+
+    it('only adds personal strategy to the small blank map for CHE 5', async () => {
+        const [base, event] = await Promise.all([loadScenarioDefinitionById(1), loadScenarioDefinitionById(917)]);
+        const { personalStrategy, ...rest } = event.config.const;
+        expect({ ...event.config, const: rest }).toEqual(base.config);
+        expect(event.events).toEqual(base.events);
+        expect(event.title).toBe('【이벤트】 체 5기 · 개인 전략');
+        expect(personalStrategy).toEqual({
+            enabled: true,
+            capacity: 192,
+            cost: 48,
+            warCharge: 1,
+            peaceCharge: 4,
+            attackPercent: 10,
+            guardPercent: 15,
+            domesticPercent: 50,
+        });
     });
 
     it('keeps scenario 916 equal to ordinary blank land except for its launch modifiers', async () => {

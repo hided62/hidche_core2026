@@ -111,6 +111,113 @@
                 "const": {
                     "type": "object",
                     "properties": {
+                        "personalStrategy": {
+                            "oneOf": [
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "capacity": {
+                                            "type": "integer",
+                                            "exclusiveMinimum": 0,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "cost": {
+                                            "type": "integer",
+                                            "exclusiveMinimum": 0,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "peaceCharge": {
+                                            "type": "integer",
+                                            "exclusiveMinimum": 0,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "warCharge": {
+                                            "type": "integer",
+                                            "exclusiveMinimum": 0,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "attackPercent": {
+                                            "type": "integer",
+                                            "minimum": 6,
+                                            "maximum": 100
+                                        },
+                                        "guardPercent": {
+                                            "type": "integer",
+                                            "exclusiveMinimum": 0,
+                                            "maximum": 99
+                                        },
+                                        "domesticPercent": {
+                                            "type": "integer",
+                                            "exclusiveMinimum": 0,
+                                            "maximum": 100
+                                        },
+                                        "enabled": {
+                                            "type": "boolean",
+                                            "const": false
+                                        }
+                                    },
+                                    "required": [
+                                        "enabled"
+                                    ],
+                                    "additionalProperties": false
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "capacity": {
+                                            "type": "integer",
+                                            "exclusiveMinimum": 0,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "cost": {
+                                            "type": "integer",
+                                            "exclusiveMinimum": 0,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "peaceCharge": {
+                                            "type": "integer",
+                                            "exclusiveMinimum": 0,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "warCharge": {
+                                            "type": "integer",
+                                            "exclusiveMinimum": 0,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "attackPercent": {
+                                            "type": "integer",
+                                            "minimum": 6,
+                                            "maximum": 100
+                                        },
+                                        "guardPercent": {
+                                            "type": "integer",
+                                            "exclusiveMinimum": 0,
+                                            "maximum": 99
+                                        },
+                                        "domesticPercent": {
+                                            "type": "integer",
+                                            "exclusiveMinimum": 0,
+                                            "maximum": 100
+                                        },
+                                        "enabled": {
+                                            "type": "boolean",
+                                            "const": true
+                                        }
+                                    },
+                                    "required": [
+                                        "capacity",
+                                        "cost",
+                                        "peaceCharge",
+                                        "warCharge",
+                                        "attackPercent",
+                                        "guardPercent",
+                                        "domesticPercent",
+                                        "enabled"
+                                    ],
+                                    "additionalProperties": false
+                                }
+                            ]
+                        },
                         "scenarioEffect": {
                             "anyOf": [
                                 {
@@ -259,6 +366,113 @@
                 "const": {
                     "type": "object",
                     "properties": {
+                        "personalStrategy": {
+                            "oneOf": [
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "capacity": {
+                                            "type": "integer",
+                                            "exclusiveMinimum": 0,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "cost": {
+                                            "type": "integer",
+                                            "exclusiveMinimum": 0,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "peaceCharge": {
+                                            "type": "integer",
+                                            "exclusiveMinimum": 0,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "warCharge": {
+                                            "type": "integer",
+                                            "exclusiveMinimum": 0,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "attackPercent": {
+                                            "type": "integer",
+                                            "minimum": 6,
+                                            "maximum": 100
+                                        },
+                                        "guardPercent": {
+                                            "type": "integer",
+                                            "exclusiveMinimum": 0,
+                                            "maximum": 99
+                                        },
+                                        "domesticPercent": {
+                                            "type": "integer",
+                                            "exclusiveMinimum": 0,
+                                            "maximum": 100
+                                        },
+                                        "enabled": {
+                                            "type": "boolean",
+                                            "const": false
+                                        }
+                                    },
+                                    "required": [
+                                        "enabled"
+                                    ],
+                                    "additionalProperties": false
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "capacity": {
+                                            "type": "integer",
+                                            "exclusiveMinimum": 0,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "cost": {
+                                            "type": "integer",
+                                            "exclusiveMinimum": 0,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "peaceCharge": {
+                                            "type": "integer",
+                                            "exclusiveMinimum": 0,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "warCharge": {
+                                            "type": "integer",
+                                            "exclusiveMinimum": 0,
+                                            "maximum": 9007199254740991
+                                        },
+                                        "attackPercent": {
+                                            "type": "integer",
+                                            "minimum": 6,
+                                            "maximum": 100
+                                        },
+                                        "guardPercent": {
+                                            "type": "integer",
+                                            "exclusiveMinimum": 0,
+                                            "maximum": 99
+                                        },
+                                        "domesticPercent": {
+                                            "type": "integer",
+                                            "exclusiveMinimum": 0,
+                                            "maximum": 100
+                                        },
+                                        "enabled": {
+                                            "type": "boolean",
+                                            "const": true
+                                        }
+                                    },
+                                    "required": [
+                                        "capacity",
+                                        "cost",
+                                        "peaceCharge",
+                                        "warCharge",
+                                        "attackPercent",
+                                        "guardPercent",
+                                        "domesticPercent",
+                                        "enabled"
+                                    ],
+                                    "additionalProperties": false
+                                }
+                            ]
+                        },
                         "scenarioEffect": {
                             "anyOf": [
                                 {

@@ -1,0 +1,16 @@
+{
+    "title": "【이벤트】 체 5기 · 개인 전략",
+    "extends": ["scenario_1.json"],
+    "const": {
+        "personalStrategy": {
+            "enabled": true,
+            "capacity": 192,
+            "cost": 48,
+            "peaceCharge": 4,
+            "warCharge": 1,
+            "attackPercent": 10,
+            "guardPercent": 15,
+            "domesticPercent": 50
+        }
+    }
+}

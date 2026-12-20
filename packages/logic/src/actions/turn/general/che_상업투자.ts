@@ -365,9 +365,12 @@ export class ActionResolver<
 
         // 직접 수정 (Immer Draft)
         // 레거시 city 컬럼은 정수형이라 전선 debuff 뒤의 .5도 DB write 시 정수로 저장된다.
-        city[this.config.cityKey] = Math.round(
-            clamp(city[this.config.cityKey] + result.appliedScore, 0, city[this.config.cityMaxKey])
-        );
+        const current = city[this.config.cityKey];
+        const maximum = city[this.config.cityMaxKey];
+        const base = Math.round(clamp(current + result.appliedScore, 0, maximum));
+        // 내정 집중은 전선 보정 이후 실제 개발량만 바꾼다. 보상과 특기 판정은 원래 점수를 쓴다.
+        city[this.config.cityKey] =
+            context.personalStrategy?.develop(current, result.appliedScore, maximum, base) ?? base;
 
         general.gold = Math.max(0, general.gold - result.costGold);
         general.rice = Math.max(0, general.rice - result.costRice);

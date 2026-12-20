@@ -164,6 +164,7 @@ export interface TurnEngineSelectPoolEntryRow {
 }
 
 export interface TurnEngineGeneralTurnRow {
+    personalStrategy?: string | null;
     generalId: number;
     turnIdx: number;
     actionCode: string;

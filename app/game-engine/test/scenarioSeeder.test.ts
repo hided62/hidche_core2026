@@ -850,6 +850,170 @@ describeDb('scenario database seed', () => {
         }
     });
 
+    test('CHE 5 personal strategy survives a failed flush, then charges once on the first real battle', async () => {
+        await seedScenarioToDatabase({
+            scenarioId: 917,
+            databaseUrl,
+            resetTables: true,
+            now: new Date('2030-01-01T00:00:00.000Z'),
+            installOptions: { season: 5 },
+        });
+        const connector = createGamePostgresConnector({ url: databaseUrl });
+        try {
+            await connector.connect();
+            const db = connector.prisma;
+            const seeded = await loadTurnWorldFromDatabase({ databaseUrl });
+            expect(seeded.snapshot.scenarioConfig.const.personalStrategy).toMatchObject({ enabled: true, cost: 48 });
+            const source = seeded.snapshot.map.cities.find((city) => city.connections.length > 0)!;
+            const target = source.connections[0]!;
+            await db.worldState.update({ where: { id: seeded.state.id }, data: { currentYear: 190, currentMonth: 1 } });
+            for (const id of [1, 2]) {
+                const cityId = id === 1 ? source.id : target;
+                await db.nation.create({
+                    data: {
+                        id,
+                        name: `전략국${id}`,
+                        color: '#123456',
+                        level: 1,
+                        capitalCityId: cityId,
+                        gold: 100000,
+                        rice: 100000,
+                    },
+                });
+                await db.city.update({
+                    where: { id: cityId },
+                    data: { nationId: id, supplyState: 1, agriculture: 100, agricultureMax: 1000 },
+                });
+                await db.general.create({
+                    data: {
+                        id,
+                        name: `장수${id}`,
+                        nationId: id,
+                        cityId,
+                        officerLevel: 1,
+                        leadership: 100,
+                        strength: 100,
+                        intel: 100,
+                        crew: 10000,
+                        crewTypeId: seeded.snapshot.unitSet!.defaultCrewTypeId!,
+                        train: 100,
+                        atmos: 100,
+                        gold: 100000,
+                        rice: 100000,
+                        turnTime: seeded.state.lastTurnTime,
+                        meta: {
+                            killturn: 100,
+                            defence_train: 0,
+                            personalStrategy: { energy: id === 1 ? 95 : 48, guardTurns: 0, lastMonth: -1 },
+                        },
+                    },
+                });
+                await db.diplomacy.create({ data: { srcNationId: id, destNationId: 3 - id, stateCode: 0, term: 10 } });
+            }
+            await db.generalTurn.createMany({
+                data: [
+                    {
+                        generalId: 1,
+                        turnIdx: 0,
+                        actionCode: 'che_출병',
+                        arg: { destCityId: target },
+                        personalStrategy: 'attack',
+                    },
+                    { generalId: 1, turnIdx: 1, actionCode: 'che_농지개간', arg: {}, personalStrategy: 'domestic' },
+                    { generalId: 2, turnIdx: 0, actionCode: '휴식', arg: {}, personalStrategy: 'guard' },
+                ],
+            });
+            const { state, snapshot } = await loadTurnWorldFromDatabase({ databaseUrl });
+            const leaseOwner = 'test-che5';
+            const store = new InMemoryReservedTurnStore(db, {
+                maxGeneralTurns: 30,
+                maxNationTurns: 12,
+                leaseOwner,
+                leaseDurationMs: 60000,
+            });
+            await store.loadAll();
+            let world: InMemoryTurnWorld | null = null;
+            const handler = await createReservedTurnHandler({
+                reservedTurns: store,
+                scenarioConfig: snapshot.scenarioConfig,
+                scenarioMeta: snapshot.scenarioMeta,
+                map: snapshot.map,
+                unitSet: snapshot.unitSet,
+                getWorld: () => world,
+            });
+            world = new InMemoryTurnWorld(state, snapshot, {
+                schedule: { entries: [{ startMinute: 0, tickMinutes: 10 }] },
+                generalTurnHandler: handler,
+                calendarHandler: createMonthlyBoundaryPreHandler({
+                    getWorld: () => world,
+                    startYear: 180,
+                    commandEnv: buildCommandEnv(snapshot.scenarioConfig, snapshot.unitSet),
+                }),
+            });
+            await world.advanceMonth(new Date(state.lastTurnTime.getTime() + state.tickSeconds * 1000));
+            expect(world.getGeneralById(1)?.meta.personalStrategy).toMatchObject({ energy: 96, lastMonth: 2280 });
+            await store.prepareTurnsForExecution(2);
+            world.executeGeneralTurn(world.getGeneralById(2)!);
+            expect(world.getGeneralById(2)?.meta.personalStrategy).toMatchObject({ energy: 1, guardTurns: 3 });
+            await store.prepareTurnsForExecution(1);
+            world.executeGeneralTurn(world.getGeneralById(1)!);
+            const logs = world.peekDirtyState().logs.map((log) => log.text);
+            expect(
+                logs.filter((text) => text.includes('공격 전략 발동')),
+                logs.join('\n')
+            ).toHaveLength(1);
+            expect(logs.filter((text) => text.includes('수비 전략 소진'))).toHaveLength(1);
+            expect(world.getGeneralById(1)?.meta.personalStrategy).toMatchObject({ energy: 48 });
+            expect(world.getGeneralById(2)?.meta.personalStrategy).toMatchObject({ energy: 1, guardTurns: 0 });
+            const hooks = await createDatabaseTurnHooks(databaseUrl, world, { reservedTurns: store });
+            const flush = () =>
+                hooks.hooks.flushChanges?.({
+                    lastTurnTime: state.lastTurnTime.toISOString(),
+                    processedGenerals: 2,
+                    processedTurns: 2,
+                    durationMs: 0,
+                    partial: false,
+                });
+            try {
+                const where = { generalId: 1 };
+                const original = await db.generalTurnRevision.findUniqueOrThrow({ where });
+                await db.generalTurnRevision.update({
+                    where,
+                    data: { leaseOwner: 'other', leaseExpiresAt: new Date(Date.now() + 60000) },
+                });
+                await expect(flush()).rejects.toThrow(/lease conflict/i);
+                expect((await db.general.findUniqueOrThrow({ where: { id: 1 } })).meta).toMatchObject({
+                    personalStrategy: { energy: 95 },
+                });
+                expect(
+                    (await db.generalTurn.findFirstOrThrow({ where: { generalId: 1, turnIdx: 0 } })).personalStrategy
+                ).toBe('attack');
+                await db.generalTurnRevision.update({
+                    where,
+                    data: { leaseOwner: original.leaseOwner, leaseExpiresAt: original.leaseExpiresAt },
+                });
+                await flush();
+            } finally {
+                await hooks.close();
+            }
+            const reloaded = await loadTurnWorldFromDatabase({ databaseUrl });
+            expect(reloaded.snapshot.generals.find((row) => row.id === 1)?.meta.personalStrategy).toMatchObject({
+                energy: 48,
+                lastMonth: 2280,
+            });
+            expect(reloaded.snapshot.generals.find((row) => row.id === 2)?.meta.personalStrategy).toMatchObject({
+                energy: 1,
+                guardTurns: 0,
+            });
+            await store.loadAll();
+            expect(store.getGeneralTurn(1, 0)).toMatchObject({ action: 'che_농지개간', personalStrategy: 'domestic' });
+            expect(store.getGeneralTurn(1, 29)).toEqual({ action: '휴식', args: {} });
+            expect(await db.logEntry.count({ where: { text: { contains: '공격 전략 발동' } } })).toBe(1);
+        } finally {
+            await connector.disconnect();
+        }
+    });
+
     test('persists a tracked scenario effect in the world configuration', async () => {
         await seedScenarioToDatabase({
             scenarioId: 906,

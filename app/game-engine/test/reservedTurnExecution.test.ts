@@ -1,3 +1,4 @@
+import { loadScenarioDefinitionById } from '../src/scenario/scenarioLoader.js';
 import { describe, expect, it, vi } from 'vitest';
 import { finalizeLogEntry, type TurnSchedule } from '@sammo-ts/logic';
 import type { TurnGeneral, TurnWorldSnapshot, TurnWorldState } from '../src/turn/types.js';
@@ -95,6 +96,172 @@ const createMockPrisma = (initialGeneralRows: any[] = [], initialNationRows: any
 };
 
 describe('Reserved Turn Execution Integration', () => {
+    it('changes only real development, expires guard on turn T+3 and never spends on fallback or insufficient energy', async () => {
+        const event = await loadScenarioDefinitionById(917);
+        const base = await loadScenarioDefinitionById(1);
+        const run = async (energy: number, enabled = true, agriculture = 100, action = 'che_농지개간') => {
+            const scenarioConfig = enabled ? event.config : base.config;
+            const general: TurnGeneral = {
+                id: 1,
+                name: '장수',
+                nationId: 1,
+                cityId: 1,
+                troopId: 0,
+                stats: { leadership: 80, strength: 80, intelligence: 80 },
+                turnTime: mockDate,
+                role: {
+                    items: { horse: null, weapon: null, book: null, item: null },
+                    personality: null,
+                    specialDomestic: null,
+                    specialWar: null,
+                },
+                triggerState: { flags: {}, counters: {}, modifiers: {}, meta: {} },
+                meta: { killturn: 800, personalStrategy: { energy, guardTurns: 0, lastMonth: 2000 } },
+                officerLevel: 1,
+                experience: 0,
+                dedication: 0,
+                injury: 0,
+                gold: 2000,
+                rice: 2000,
+                crew: 0,
+                crewTypeId: 0,
+                train: 0,
+                atmos: 0,
+                age: 30,
+                npcState: 0,
+            };
+            const snapshot: TurnWorldSnapshot = {
+                generals: [general],
+                map: MINIMAL_MAP,
+                scenarioConfig,
+                troops: [],
+                diplomacy: [],
+                events: [],
+                initialEvents: [],
+                cities: [
+                    {
+                        id: 1,
+                        name: '도시',
+                        nationId: 1,
+                        level: 1,
+                        state: 0,
+                        population: 5000,
+                        populationMax: 20000,
+                        agriculture,
+                        agricultureMax: 1000,
+                        commerce: 100,
+                        commerceMax: 1000,
+                        security: 100,
+                        securityMax: 1000,
+                        defence: 100,
+                        defenceMax: 1000,
+                        wall: 100,
+                        wallMax: 1000,
+                        supplyState: 1,
+                        frontState: 0,
+                        meta: { trust: 50 },
+                    },
+                ],
+                nations: [
+                    {
+                        id: 1,
+                        name: '나라',
+                        color: '#000000',
+                        capitalCityId: 1,
+                        chiefGeneralId: null,
+                        gold: 10000,
+                        rice: 10000,
+                        power: 0,
+                        level: 1,
+                        typeCode: 'che_중립',
+                        meta: {},
+                    },
+                ],
+            };
+            const store = new InMemoryReservedTurnStore(createMockPrisma(), {
+                maxGeneralTurns: 30,
+                maxNationTurns: 12,
+            });
+            store.setGeneralTurn(1, 0, {
+                action,
+                args: {},
+                personalStrategy: action === 'che_출병' ? 'attack' : 'domestic',
+            });
+            store.setGeneralTurn(1, 1, { action: '휴식', args: {}, personalStrategy: 'guard' });
+            store.setGeneralTurn(1, 2, { action: '휴식', args: {}, personalStrategy: 'guard' });
+            const state: TurnWorldState = {
+                id: 1,
+                currentYear: 189,
+                currentMonth: 1,
+                tickSeconds: 600,
+                lastTurnTime: mockDate,
+                meta: { develcost: 20 },
+            };
+            let world: InMemoryTurnWorld | null = null;
+            const handler = await createReservedTurnHandler({
+                reservedTurns: store,
+                scenarioConfig,
+                map: MINIMAL_MAP,
+                getWorld: () => world,
+            });
+            world = new InMemoryTurnWorld(state, snapshot, {
+                schedule: { entries: [{ startMinute: 0, tickMinutes: 10 }] },
+                generalTurnHandler: handler,
+            });
+            const step = () => {
+                world!.executeGeneralTurn(world!.getGeneralById(1)!);
+                return world!.getGeneralById(1)!;
+            };
+            const actor = step();
+            return {
+                actor,
+                step,
+                city: world.getCityById(1)!,
+                logs: () =>
+                    world!
+                        .peekDirtyState()
+                        .logs.map((log) => log.text)
+                        .join('\n'),
+                store,
+            };
+        };
+        const baseline = await run(192, false);
+        expect(baseline.logs()).not.toContain('전략');
+        expect(baseline.city.agriculture).toBeGreaterThan(100);
+        for (const [action, field] of [
+            ['che_상업투자', 'commerce'],
+            ['che_치안강화', 'security'],
+            ['che_수비강화', 'defence'],
+            ['che_성벽보수', 'wall'],
+        ] as const) {
+            const plain = await run(48, false, 100, action);
+            const planned = await run(48, true, 100, action);
+            expect(plain.city[field], action).toBeGreaterThan(100);
+            expect(planned.city[field], action).toBe(Math.round(100 + (plain.city[field] - 100) * 1.5));
+            expect(planned.actor.meta.personalStrategy, action).toMatchObject({ energy: 0 });
+            const { gold, rice, experience, dedication, turnTime } = plain.actor;
+            expect(planned.actor, action).toMatchObject({ gold, rice, experience, dedication, turnTime });
+        }
+        const insufficient = await run(47);
+        expect(insufficient.logs()).toContain('에너지 부족');
+        expect(insufficient.city.agriculture).toBe(baseline.city.agriculture);
+        expect(insufficient.actor.meta.personalStrategy).toMatchObject({ energy: 47 });
+        const boosted = await run(192);
+        expect(boosted.city.agriculture).toBe(Math.round(100 + (baseline.city.agriculture - 100) * 1.5));
+        const { gold, rice, experience, dedication, turnTime } = baseline.actor;
+        expect(boosted.actor).toMatchObject({ gold, rice, experience, dedication, turnTime });
+        expect(boosted.actor.meta.personalStrategy).toMatchObject({ energy: 144 });
+        expect(boosted.store.getGeneralTurn(1, 0)).toMatchObject({ action: '휴식', personalStrategy: 'guard' });
+        for (const guardTurns of [3, 2, 1, 0])
+            expect(boosted.step().meta.personalStrategy).toMatchObject({ energy: 96, guardTurns });
+        expect(boosted.logs()).toContain('수비 전략 만료');
+        expect(boosted.logs()).toContain('수비 전략 생략');
+        expect((await run(48, true, 999)).actor.meta.personalStrategy).toMatchObject({ energy: 48 });
+        const failed = await run(48, true, 100, 'che_출병');
+        expect(failed.actor.meta.personalStrategy).toMatchObject({ energy: 48 });
+        expect(failed.logs()).toContain('공격 전략 생략');
+    });
+
     it('should execute reserved turns and update world state', async () => {
         // 1. Setup World Data
         const generals: TurnGeneral[] = [
@@ -677,9 +844,23 @@ describe('Reserved Turn Execution Integration', () => {
 
         const dirty = world.consumeDirtyState();
         if (npcState === 2) {
-            const decision = dirty.pendingAuditDecisions.find(row => row.phase === 'general');
-            expect(decision?.summary).toMatchObject({ requestedAction: 'che_농지개간', executedAction: '휴식', usedFallback: true, executionCoverage: 'ATTEMPTS' });
-            expect(decision?.steps.at(-1)).toMatchObject({ kind: 'EXECUTION_ATTEMPT', attempt: 0, requestedAction: 'che_농지개간', executedAction: '휴식', usedFallback: true, checks: expect.arrayContaining([{ stage: 'CONSTRAINT', action: 'che_농지개간', result: 'deny', reason: '농지 개간이 충분합니다.' }]) });
+            const decision = dirty.pendingAuditDecisions.find((row) => row.phase === 'general');
+            expect(decision?.summary).toMatchObject({
+                requestedAction: 'che_농지개간',
+                executedAction: '휴식',
+                usedFallback: true,
+                executionCoverage: 'ATTEMPTS',
+            });
+            expect(decision?.steps.at(-1)).toMatchObject({
+                kind: 'EXECUTION_ATTEMPT',
+                attempt: 0,
+                requestedAction: 'che_농지개간',
+                executedAction: '휴식',
+                usedFallback: true,
+                checks: expect.arrayContaining([
+                    { stage: 'CONSTRAINT', action: 'che_농지개간', result: 'deny', reason: '농지 개간이 충분합니다.' },
+                ]),
+            });
         } else expect(dirty.pendingAuditDecisions).toEqual([]);
         expect(world.getCityById(1)!.agriculture).toBe(2000);
         const denyLog = dirty.logs.find((log) => log.text.includes('농지 개간이 충분합니다.'));

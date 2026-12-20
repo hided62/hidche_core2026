@@ -3,7 +3,12 @@ import { auditDecisionIdentity, normalizeAuditCodeVersion, type PendingAuditDeci
 import { auditPolicyHash, AUDIT_POLICY_AREAS } from '../playAudit/policy.js';
 import type { AiDecisionTraceEvent, AiExecutionAttempt, AiExecutionCheck } from './ai/generalAi/trace.js';
 import type { AiDecisionTraceObserver } from './ai/generalAi/trace.js';
-import { resolveMessageTargetIcon } from '@sammo-ts/logic';
+import {
+    PersonalStrategyTurn,
+    readPersonalStrategy,
+    resolvePersonalStrategyRules,
+    resolveMessageTargetIcon,
+} from '@sammo-ts/logic';
 import type {
     ActionContextBase,
     ActionContextBuilder,
@@ -1040,6 +1045,7 @@ export const createReservedTurnHandler = async (options: {
         getGeneralTurn: (generalId, turnIdx) => options.reservedTurns.getGeneralTurn(generalId, turnIdx),
     };
 
+    const strategyRules = resolvePersonalStrategyRules(options.scenarioConfig);
     return {
         execute(context): GeneralTurnResult {
             // Legacy reads the current game_env.develcost for every command.
@@ -1074,6 +1080,7 @@ export const createReservedTurnHandler = async (options: {
             const destroyedNationIds = new Set<number>();
 
             let currentGeneral = context.general;
+            let personalStrategy: PersonalStrategyTurn | undefined;
             let currentCity = context.city;
             let currentNation = context.nation ?? null;
             const auditServerId = typeof context.world.meta.serverId === 'string' ? context.world.meta.serverId : null;
@@ -1549,7 +1556,10 @@ export const createReservedTurnHandler = async (options: {
                 );
                 const resolution = resolveGeneralAction(
                     definition,
-                    actionContext,
+                    // NPC 출병도 수비 전략에 막힐 수 있다. 대체 행동에는 예약 효과를 넘기지 않는다.
+                    kind === 'general' && personalStrategy && !usedFallback && alternativeDepth === 0
+                        ? { ...actionContext, personalStrategy }
+                        : actionContext,
                     {
                         now: currentGeneral.turnTime,
                         schedule: context.schedule,
@@ -2007,6 +2017,18 @@ export const createReservedTurnHandler = async (options: {
 
             const lifecycleBefore = cloneTurnGeneral(currentGeneral);
             currentGeneral = cloneTurnGeneral(currentGeneral);
+            if (strategyRules && currentGeneral.meta.personalStrategy) {
+                const state = readPersonalStrategy(currentGeneral.meta, strategyRules);
+                if (state.guardTurns > 0) {
+                    state.guardTurns -= 1;
+                    currentGeneral.meta.personalStrategy = state;
+                    if (state.guardTurns === 0)
+                        logs.push(
+                            createGeneralActionLog(currentGeneral.id, '수비 전략 만료 · 방어전 없이 3턴이 지났습니다.')
+                        );
+                    worldOverlay?.syncGeneral(currentGeneral);
+                }
+            }
             if (canAccumulateInheritance(currentGeneral, asRecord(context.world.meta))) {
                 currentGeneral.meta.inherit_lived_month =
                     readMetaNumber(currentGeneral.meta, 'inherit_lived_month', 0) + 1;
@@ -2273,7 +2295,8 @@ export const createReservedTurnHandler = async (options: {
                 options.reservedTurns.shiftNationTurns(currentNation.id, currentGeneral.officerLevel, -1);
             }
 
-            let generalCommand = options.reservedTurns.getGeneralTurn(currentGeneral.id, 0);
+            const reserved = options.reservedTurns.getGeneralTurn(currentGeneral.id, 0);
+            let generalCommand = reserved;
             if ((process.env.CORE_AI_TRACE_GENERAL_IDS?.split(',') ?? []).includes(String(currentGeneral.id))) {
                 process.stdout.write(
                     `RESERVED_TURN_HANDLER_TRACE ${JSON.stringify({
@@ -2375,6 +2398,15 @@ export const createReservedTurnHandler = async (options: {
             // the fully accumulated pre-command state so lifecycle persistence can
             // settle Hall/inheritance before observing that reset.
             const explicitRetirementSnapshot = cloneTurnGeneral(currentGeneral);
+            if (strategyRules) {
+                personalStrategy = new PersonalStrategyTurn(
+                    strategyRules,
+                    currentGeneral.npcState < 2 ? reserved.personalStrategy : undefined,
+                    readPersonalStrategy(currentGeneral.meta, strategyRules),
+                    reserved.action,
+                    generalAutorunMode || isBlocked
+                );
+            }
             const generalActionStartedAt = options.onActionProfiled ? process.hrtime.bigint() : 0n;
             const generalResult = isBlocked
                 ? {
@@ -2399,6 +2431,18 @@ export const createReservedTurnHandler = async (options: {
                     alternativeAction: null,
                     preparation: null,
                 });
+            if (personalStrategy && reserved.personalStrategy) {
+                const completed =
+                    generalResult.completed &&
+                    !generalResult.usedFallback &&
+                    !generalAutorunMode &&
+                    generalResult.actionKey === reserved.action;
+                const meta = personalStrategy.settle(currentGeneral.meta, completed, (message) =>
+                    logs.push(createGeneralActionLog(currentGeneral.id, message))
+                );
+                currentGeneral = { ...currentGeneral, meta };
+                worldOverlay?.syncGeneral(currentGeneral);
+            }
             finishDecision('general', generalResult);
             const generalActionDurationNs = options.onActionProfiled
                 ? process.hrtime.bigint() - generalActionStartedAt
@@ -2629,6 +2673,11 @@ export const createReservedTurnHandler = async (options: {
                 );
             }
 
+            if (strategyRules && lifecycleOutcome !== 'active') {
+                const meta = { ...currentGeneral.meta };
+                delete meta.personalStrategy;
+                currentGeneral = { ...currentGeneral, meta };
+            }
             currentGeneral = {
                 ...currentGeneral,
                 triggerState: {

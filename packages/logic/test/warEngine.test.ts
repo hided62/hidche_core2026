@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { ConstantRNG, RandUtil } from '@sammo-ts/common';
+import { ConstantRNG, LiteHashDRBG, RandUtil } from '@sammo-ts/common';
 
 import type { City, General, Nation } from '../src/domain/entities.js';
 import type { UnitSetDefinition } from '../src/world/types.js';
@@ -9,7 +9,9 @@ import { traitModule as counterTrait } from '../src/actionModules/traits/war/che
 import { WarActionPipeline } from '../src/war/actions.js';
 import { resolveWarBattle } from '../src/war/engine.js';
 import { LegacyWarLogFlushSequence } from '../src/war/legacyFlushSequence.js';
-import type { WarEngineConfig } from '../src/war/types.js';
+import { traitModule as chargeTrait } from '../src/actionModules/traits/war/che_돌격.js';
+import { PersonalStrategyTurn } from '../src/scenario/personalStrategy.js';
+import type { WarBattleTraceEvent, WarEngineConfig } from '../src/war/types.js';
 import { WarCrewType } from '../src/war/crewType.js';
 import { loadWarTriggerModules } from '../src/war/triggers/index.js';
 import { WarUnitCity, WarUnitGeneral } from '../src/war/units.js';
@@ -692,6 +694,96 @@ describe('war triggers', () => {
 });
 
 describe('resolveWarBattle', () => {
+    it('applies strategy only to engaged generals, replacing charge damage while keeping charge phases and RNG', () => {
+        const rules = {
+            enabled: true,
+            capacity: 192,
+            cost: 48,
+            peaceCharge: 4,
+            warCharge: 1,
+            attackPercent: 10,
+            guardPercent: 15,
+            domesticPercent: 50,
+        } as const;
+        const state = { energy: 48, guardTurns: 0, lastMonth: 0 };
+        const run = (mode: 'disabled' | 'none' | 'attack', charge: boolean, guard: boolean, wallOnly = false) => {
+            const attackerNation = buildNation();
+            const defenderNation = { ...buildNation(), id: 2, capitalCityId: 2 };
+            const defenderCity = { ...buildCity(), id: 2, nationId: 2 };
+            const attacker = { ...buildGeneral(90), crew: 8000, rice: 100000 };
+            const defenders = [2, 3].map((id) => ({
+                ...buildGeneral(90),
+                id,
+                nationId: 2,
+                cityId: 2,
+                crew: 100000,
+                rice: 100000,
+                meta: { ...buildGeneral(90).meta, personalStrategy: { ...state, guardTurns: guard ? 3 : 0 } },
+            }));
+            const strategy =
+                mode === 'disabled'
+                    ? undefined
+                    : new PersonalStrategyTurn(
+                          rules,
+                          mode === 'attack' ? 'attack' : undefined,
+                          state,
+                          'che_출병',
+                          false
+                      );
+            const trace: WarBattleTraceEvent[] = [];
+            const rng = new RandUtil(LiteHashDRBG.build('che5-war'));
+            const roll = vi.spyOn(rng, 'nextRange');
+            const battle = resolveWarBattle({
+                rng,
+                unitSet: buildUnitSet(),
+                config: buildConfig(),
+                time: { year: 200, month: 1, startYear: 180 },
+                attacker: {
+                    general: attacker,
+                    city: buildCity(),
+                    nation: attackerNation,
+                    modules: charge ? [chargeTrait] : [],
+                },
+                defenders: wallOnly
+                    ? []
+                    : defenders.map((general) => ({ general, city: defenderCity, nation: defenderNation })),
+                defenderCity,
+                defenderNation,
+                trace: (entry) => trace.push(entry),
+                ...(strategy ? { personalStrategy: strategy } : {}),
+            });
+            const first = trace.find((entry) => entry.event === 'phase_damage')!;
+            return {
+                battle,
+                trace,
+                rolls: roll.mock.calls,
+                first,
+                damage: Number(first.details.rawDeadDefender),
+                meta: strategy?.settle({ ...attacker.meta, personalStrategy: state }, true, () => {}),
+            };
+        };
+        const baseline = run('disabled', false, false);
+        const none = run('none', false, false);
+        expect(none.battle).toEqual(baseline.battle);
+        expect(none.trace).toEqual(baseline.trace);
+        expect(none.rolls).toEqual(baseline.rolls);
+        const charged = run('attack', true, false);
+        const attack = run('attack', false, false);
+        expect(attack.damage).toBeCloseTo(baseline.damage * 1.1, 8);
+        expect(charged.damage).toBe(attack.damage);
+        expect(charged.first.attacker.maxPhase).toBeGreaterThan(attack.first.attacker.maxPhase);
+        const defended = run('attack', false, true);
+        expect(defended.damage).toBeCloseTo(baseline.damage * 1.1 * 0.85, 8);
+        expect(defended.first.details.deadDefender).toBe(Math.ceil(defended.damage));
+        expect(defended.battle.defenders.map((general) => general.meta.personalStrategy)).toEqual([
+            expect.objectContaining({ guardTurns: 0 }),
+            expect.objectContaining({ guardTurns: 3 }),
+        ]);
+        const wall = run('attack', true, false, true);
+        expect(wall.battle).toEqual(run('disabled', true, false, true).battle);
+        expect(wall.meta?.personalStrategy).toEqual(state);
+    });
+
     it('flushes each fought defender before the attacker with a unique legacy epoch', () => {
         const attackerNation = buildNation();
         const defenderNation = { ...buildNation(), id: 2, name: 'DefenderNation', capitalCityId: 2 };

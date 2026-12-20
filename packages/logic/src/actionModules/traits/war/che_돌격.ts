@@ -37,8 +37,9 @@ export const traitModule: TraitModule = {
     },
     getName: () => '돌격',
     getInfo: () => '[전투] 공격 시 대등/유리한 병종에게는 퇴각 전까지 전투, 공격 시 페이즈 + 2, 공격 시 대미지 +5%',
-    getWarPowerMultiplier: (_context, unit, _oppose) => {
-        if (unit.isAttacker()) {
+    getWarPowerMultiplier: (context, unit, _oppose) => {
+        // 장수 교전에서만 더 강한 공격 전략이 +5%를 대신한다. 돌격 지속과 페이즈는 별개다.
+        if (unit.isAttacker() && !context.attackStrategy) {
             return [1.05, 1];
         }
         return [1, 1];

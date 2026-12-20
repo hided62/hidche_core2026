@@ -4,10 +4,11 @@ import {
     type InputJsonValue,
     type TurnEngineDatabaseClient,
 } from '@sammo-ts/infra';
-import { isRecord } from '@sammo-ts/common';
+import { isPersonalStrategy, isRecord, type PersonalStrategy } from '@sammo-ts/common';
 import { randomUUID } from 'node:crypto';
 
 export interface ReservedTurnEntry {
+    personalStrategy?: PersonalStrategy;
     action: string;
     args: Record<string, unknown>;
 }
@@ -61,7 +62,7 @@ const applyShift = (turns: ReservedTurnEntry[], amount: number): ReservedTurnEnt
 };
 
 const buildTurnListFromRows = (
-    rows: Array<{ turnIdx: number; actionCode: string; arg: unknown }>,
+    rows: Array<{ turnIdx: number; actionCode: string; arg: unknown; personalStrategy?: string | null }>,
     maxTurns: number
 ): ReservedTurnEntry[] => {
     const result = buildDefaultTurns(maxTurns);
@@ -72,6 +73,7 @@ const buildTurnListFromRows = (
         result[row.turnIdx] = {
             action: normalizeAction(row.actionCode),
             args: normalizeArgs(row.arg),
+            ...(isPersonalStrategy(row.personalStrategy) ? { personalStrategy: row.personalStrategy } : {}),
         };
     }
     return result;
@@ -594,6 +596,7 @@ export class InMemoryReservedTurnStore {
             Array.from({ length: this.maxGeneralTurns }, () => ({
                 action: normalizeAction(entry.action),
                 args: normalizeArgs(entry.args),
+                ...(entry.personalStrategy ? { personalStrategy: entry.personalStrategy } : {}),
             }))
         );
         this.pendingGeneralInitializationIds.delete(generalId);
@@ -608,6 +611,7 @@ export class InMemoryReservedTurnStore {
         turns[turnIdx] = {
             action: normalizeAction(entry.action),
             args: normalizeArgs(entry.args),
+            ...(entry.personalStrategy ? { personalStrategy: entry.personalStrategy } : {}),
         };
         this.generalTurns.set(generalId, turns);
         this.pendingGeneralInitializationIds.delete(generalId);
@@ -815,6 +819,7 @@ export class InMemoryReservedTurnStore {
                     turnIdx,
                     actionCode: normalizeAction(entry.action),
                     arg: asJson(normalizeArgs(entry.args)),
+                    ...(entry.personalStrategy ? { personalStrategy: entry.personalStrategy } : {}),
                 })),
             });
             await this.finalizeGeneralFlush(prisma, generalId, claimedLease);
@@ -831,6 +836,7 @@ export class InMemoryReservedTurnStore {
                     turnIdx,
                     actionCode: normalizeAction(entry.action),
                     arg: asJson(normalizeArgs(entry.args)),
+                    ...(entry.personalStrategy ? { personalStrategy: entry.personalStrategy } : {}),
                 })),
                 skipDuplicates: true,
             });

@@ -51,9 +51,27 @@ const foreignNationId = 99_002;
 const fixtureNationIds = [ownerNationId, foreignNationId];
 const fixtureWorldId = 990_001;
 const mutationRequestPrefix = `security-http-matrix-${process.pid}-`;
+const strategyFixtureConfig = {
+    const: {
+        personalStrategy: {
+            enabled: true,
+            capacity: 192,
+            cost: 48,
+            peaceCharge: 4,
+            warCharge: 1,
+            attackPercent: 10,
+            guardPercent: 15,
+            domesticPercent: 50,
+        },
+    },
+};
 const matrixApiEventTypes = [
     'messages.send',
     'turns.reserved.setGeneral',
+    'turns.reserved.setPersonalStrategy',
+    'turns.reserved.setGeneralBulk',
+    'turns.reserved.shiftGeneral',
+    'turns.reserved.repeatGeneral',
     'turns.reserved.setNation',
     'turns.reserved.setNationBulk',
 ] as const;
@@ -1425,6 +1443,231 @@ integration('game API security over HTTP transport', () => {
             ).toEqual({ error: expect.stringContaining('forced security transport read-model journal failure') });
         }
     );
+
+    it('personal strategy protects the event flag, owner and slot revision across real HTTP and PostgreSQL', async () => {
+        const accessToken = await createAccessToken('strategy-owner', {});
+        const restricted = await createAccessToken('strategy-sanction', {
+            serverRestrictions: { [profileName]: { blockedFeatures: ['gameplay'] } },
+        });
+        const readOwner = async () => (await requestTrpc('general.me', { accessToken })).body;
+        expect(await readOwner()).not.toHaveProperty('result.data.general.personalStrategy');
+        const body = { generalId, turnList: [0], personalStrategy: 'guard', expectedRevision: 0 };
+        const route = 'turns.reserved.setPersonalStrategy';
+        const mutate = (suffix: string, input: unknown, token: string | undefined, procedure = route) =>
+            requestTrpc(procedure, {
+                method: 'POST',
+                input,
+                accessToken: token,
+                idempotencyKey: `${mutationRequestPrefix}strategy-${suffix}`,
+            });
+        expect((await mutate('auth', body, undefined)).response.status).toBe(401);
+        expect((await mutate('sanction', body, restricted)).response.status).toBe(403);
+        expect((await mutate('off', body, accessToken)).response.status).toBe(403);
+        expect(
+            (
+                await mutate(
+                    'off-bulk',
+                    {
+                        generalId,
+                        expectedRevision: 0,
+                        entries: [{ turnList: [0], action: '휴식', personalStrategy: 'guard' }],
+                    },
+                    accessToken,
+                    'turns.reserved.setGeneralBulk'
+                )
+            ).response.status
+        ).toBe(403);
+        const config = strategyFixtureConfig;
+        await db.worldState.update({ where: { id: reservationWorldId }, data: { config } });
+        const declaration = { srcNationId: foreignNationId, destNationId: ownerNationId, stateCode: 1 };
+        try {
+            expect(await readOwner()).toMatchObject({
+                result: { data: { general: { personalStrategy: { energy: 0, monthlyCharge: 4, guardTurns: 0 } } } },
+            });
+            await db.diplomacy.create({ data: declaration });
+            expect(await readOwner()).toMatchObject({
+                result: { data: { general: { personalStrategy: { capacity: 192, cost: 48, monthlyCharge: 1 } } } },
+            });
+            expect(
+                (await mutate('other', { ...body, generalId: sameNationGeneralId }, accessToken)).response.status
+            ).toBe(403);
+            for (const [index, invalid] of [
+                { turnList: [] },
+                { turnList: [30] },
+                { turnList: [-4] },
+                { personalStrategy: 'bad' },
+                { energy: 192 },
+            ].entries()) {
+                expect((await mutate(`invalid-${index}`, { ...body, ...invalid }, accessToken)).response.status).toBe(
+                    400
+                );
+            }
+            expect(await db.generalTurnRevision.findUnique({ where: { generalId } })).toBeNull();
+            const normal = await mutate(
+                'commands',
+                {
+                    generalId,
+                    expectedRevision: 0,
+                    entries: [
+                        { turnList: [0, 2], action: 'che_출병', args: { destCityId: 2 }, personalStrategy: 'attack' },
+                        { turnList: [1], action: 'che_농지개간', args: {}, personalStrategy: 'domestic' },
+                    ],
+                },
+                accessToken,
+                'turns.reserved.setGeneralBulk'
+            );
+            expect(normal.body).toMatchObject({ result: { data: { revision: 1 } } });
+            const before = await db.generalTurn.findMany({ where: { generalId }, orderBy: { turnIdx: 'asc' } });
+            expect(before[0]).toMatchObject({ personalStrategy: 'attack', arg: { destCityId: 2 } });
+            expect(before[1]?.personalStrategy).toBe('domestic');
+            expect(
+                (
+                    await mutate(
+                        'mixed',
+                        { ...body, expectedRevision: 1, turnList: [0, 1], personalStrategy: 'attack' },
+                        accessToken
+                    )
+                ).response.status
+            ).toBe(400);
+            expect(await db.generalTurn.findMany({ where: { generalId }, orderBy: { turnIdx: 'asc' } })).toEqual(
+                before
+            );
+            const repeat = await mutate(
+                'repeat',
+                { generalId, amount: 2, expectedRevision: 1 },
+                accessToken,
+                'turns.reserved.repeatGeneral'
+            );
+            expect(repeat.body).toMatchObject({ result: { data: { revision: 2 } } });
+            const shift = await mutate(
+                'shift',
+                { generalId, amount: 1, expectedRevision: 2 },
+                accessToken,
+                'turns.reserved.shiftGeneral'
+            );
+            expect(shift.body).toMatchObject({ result: { data: { revision: 3 } } });
+            const shifted = await db.generalTurn.findMany({ where: { generalId }, orderBy: { turnIdx: 'asc' } });
+            const edit = { ...body, turnList: [0, 1, 29], expectedRevision: 3 };
+            const first = await mutate('edit', edit, accessToken);
+            expect(first.body).toMatchObject({ result: { data: { revision: 4 } } });
+            expect((await mutate('edit', edit, accessToken)).body).toEqual(first.body);
+            expect((await mutate('stale', edit, accessToken)).response.status).toBe(409);
+            // 명령 입력·반복·이동·전략 예약 각각 한 번만 알려야 한다. 전략명과 잔량은 발행하지 않는다.
+            expect(await db.readModelOutbox.count()).toBe(4);
+            expect(await db.readModelOutbox.findMany({ select: { payload: true } })).toContainEqual({
+                payload: {
+                    version: 1,
+                    changes: [
+                        ['dashboard.global', 0, '4'],
+                        ['reserved.general', generalId, '4'],
+                    ],
+                },
+            });
+            const cancel = await mutate(
+                'cancel',
+                { ...body, turnList: [1], expectedRevision: 4, personalStrategy: null },
+                accessToken
+            );
+            expect(cancel.body).toMatchObject({ result: { data: { revision: 5 } } });
+            const rows = await db.generalTurn.findMany({ where: { generalId }, orderBy: { turnIdx: 'asc' } });
+            expect(rows).toHaveLength(30);
+            expect(rows[0]).toMatchObject({ actionCode: '휴식', personalStrategy: 'guard' });
+            expect(rows[1]).toMatchObject({ actionCode: 'che_출병', arg: before[0]!.arg, personalStrategy: null });
+            expect(rows[2]?.personalStrategy).toBe('domestic');
+            expect(rows[3]?.personalStrategy).toBe('attack');
+            expect(rows[29]?.personalStrategy).toBe('guard');
+            expect(rows.map((row) => row.createdAt)).toEqual(shifted.map((row) => row.createdAt));
+            const single = {
+                generalId,
+                turnIndex: 3,
+                expectedRevision: 5,
+                action: 'che_출병',
+                args: { destCityId: 3 },
+            };
+            const setSingle = 'turns.reserved.setGeneral';
+            const same = await mutate('same', single, accessToken, setSingle);
+            expect(same.body).toHaveProperty('result.data.turns.3.personalStrategy', 'attack');
+            expect(same.body).toHaveProperty('result.data.turns.3.args.destCityId', 3);
+            const changed = await mutate(
+                'changed',
+                { ...single, expectedRevision: 6, action: '휴식', args: {} },
+                accessToken,
+                setSingle
+            );
+            expect(changed.body).toHaveProperty('result.data.turns.3.action', '휴식');
+            expect(changed.body).not.toHaveProperty('result.data.turns.3.personalStrategy');
+            const wrong = await mutate(
+                'mismatch',
+                { ...single, expectedRevision: 7, personalStrategy: 'domestic' },
+                accessToken,
+                setSingle
+            );
+            expect(wrong.response.status).toBe(400);
+            const requestId = resolveScopedApiRequestId(`${mutationRequestPrefix}strategy-edit`, route, userId);
+            expect(
+                await db.inputEvent.findMany({
+                    where: { requestId },
+                    select: { eventType: true, status: true, actorUserId: true, attempts: true },
+                })
+            ).toEqual([{ eventType: route, status: 'SUCCEEDED', actorUserId: userId, attempts: 1 }]);
+            expect((await db.general.findUniqueOrThrow({ where: { id: generalId } })).meta).toEqual({});
+        } finally {
+            await db.diplomacy.deleteMany({ where: declaration });
+            await db.worldState.update({ where: { id: reservationWorldId }, data: { config: {} } });
+        }
+    });
+
+    it('personal strategy keeps sparse queues and rejects a leased turn or a disabled event', async () => {
+        const accessToken = await createAccessToken('strategy-lease', {});
+        const world = { id: reservationWorldId };
+        const where = { generalId };
+        const read = () =>
+            requestTrpc('turns.reserved.getGeneral?input=' + encodeURIComponent(JSON.stringify(where)), {
+                accessToken,
+            });
+        const reserve = (expectedRevision: number) =>
+            requestTrpc('turns.reserved.setPersonalStrategy', {
+                method: 'POST',
+                accessToken,
+                idempotencyKey: `${mutationRequestPrefix}strategy-lease-${expectedRevision}`,
+                input: { generalId, expectedRevision, turnList: [-2, 1], personalStrategy: 'guard' },
+            });
+        await db.worldState.update({ where: world, data: { config: strategyFixtureConfig } });
+        try {
+            const created = await reserve(0);
+            expect(created.response.status).toBe(200);
+            expect(created.body).toHaveProperty('result.data.turns.29.personalStrategy', 'guard');
+            expect(await db.generalTurn.count({ where })).toBe(15);
+            expect((await read()).body).toHaveProperty('result.data.turns.1.personalStrategy', 'guard');
+            await db.generalTurnRevision.update({
+                where,
+                data: { leaseOwner: 'daemon', leaseExpiresAt: new Date(Date.now() + 60000) },
+            });
+            expect((await reserve(1)).response.status).toBe(409);
+            expect(await db.generalTurnRevision.findUniqueOrThrow({ where })).toMatchObject({
+                revision: 1,
+                leaseOwner: 'daemon',
+            });
+            await db.worldState.update({
+                where: world,
+                data: {
+                    config: {
+                        const: {
+                            personalStrategy: { ...strategyFixtureConfig.const.personalStrategy, enabled: false },
+                        },
+                    },
+                },
+            });
+            const off = await read();
+            expect(off.response.status).toBe(200);
+            expect(off.body).toHaveProperty('result.data.turns.1.action', '휴식');
+            expect(JSON.stringify(off.body)).not.toContain('personalStrategy');
+            expect((await reserve(2)).response.status).toBe(403);
+            expect(await db.generalTurn.count({ where: { generalId, personalStrategy: 'guard' } })).toBe(15);
+        } finally {
+            await db.worldState.update({ where: world, data: { config: {} } });
+        }
+    });
 
     it('commits an owned general reservation once with an authenticated actor and durable journal', async () => {
         const idempotencyKey = `${mutationRequestPrefix}general-success`;
