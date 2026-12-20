@@ -59,17 +59,20 @@ Runner는 test process group에 종료 신호를 전달하고 기본 10초 안�
 
 Docker와 함께 `rg`(ripgrep)가 필요합니다. 조건부 runner가 실행할 테스트 파일을 찾을 때 씁니다.
 
-`.env.ci`가 이미 있으면 덮어쓰지 말고 `.env.ci.example`과 비교해 빠진 값만 채웁니다.
+아래 명령은 이미 있는 `.env.ci`와 secret 파일을 덮어쓰지 않습니다. 기존 `.env.ci`는
+`.env.ci.example`과 비교해 빠진 값만 채웁니다.
 lifecycle lane에는 `PROFILE=che`와 숫자로 된 `SCENARIO`가 필요합니다.
-아래 명령은 예시의 절대 경로를 현재 checkout으로 바꾸고, 테스트 전용 image upload
-secret을 만든 뒤, 같은 `.env.ci` 값으로 PostgreSQL과 Redis를 띄웁니다.
+파일이 없으면 예시의 절대 경로를 현재 checkout으로 바꿔 `.env.ci`를 만들고, 테스트 전용
+image upload secret을 만든 뒤, 같은 `.env.ci` 값으로 PostgreSQL과 Redis를 띄웁니다.
 
 ```sh
 mkdir -p .ci-secrets
 (
     umask 077
-    sed "s#/absolute/path/to/core2026#$PWD#" .env.ci.example > .env.ci
-    openssl rand -hex 32 > .ci-secrets/image_upload_secret
+    [ -e .env.ci ] ||
+        sed "s#/absolute/path/to/core2026#$PWD#" .env.ci.example > .env.ci
+    [ -e .ci-secrets/image_upload_secret ] ||
+        openssl rand -hex 32 > .ci-secrets/image_upload_secret
 )
 docker compose --env-file .env.ci -f tools/test-dbms/docker-compose.yml up -d
 pnpm install --frozen-lockfile
