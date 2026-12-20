@@ -132,4 +132,6 @@ session 검증, 요청·동의·수락과 operation persistence를 실행하고,
 computed style은 `test-results/open-request-live/`, UI fixture 결과는
 `test-results/server-operations/`에 보존한다. fixture 성공은 운영 배포나 실제 외부
 builder 실행의 증거가 아니다. 조건부 CI runner는 gateway_runtime 전용 schema에서
-이 integration을 실행하며 browser는 별도 opt-in이다.
+이 integration을 실행한다. Browser는 별도 opt-in이지만 runner는 skip을 실패로 처리하므로
+전체 통과에는 `OPEN_REQUEST_BROWSER=1`이 필요하다.
+준비 절차는 [통합 테스트](integration-tests.md#준비)를 따른다.

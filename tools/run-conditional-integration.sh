@@ -42,6 +42,11 @@ set +a
 : "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required in $env_file}"
 : "${REDIS_URL:?REDIS_URL is required in $env_file}"
 
+if ! command -v setsid >/dev/null 2>&1 && ! command -v perl >/dev/null 2>&1; then
+    echo "setsid or perl is required to isolate the test process group" >&2
+    exit 69
+fi
+
 node_tag=$(printf '%s' "${CI_NODE_INDEX:-local}" | tr -cd 'a-zA-Z0-9_' | tr 'A-Z' 'a-z' | cut -c1-8)
 run_id=$(date -u +%m%d%H%M%S)_$$_${node_tag}
 export CONDITIONAL_INTEGRATION_RUN_ID=$run_id
@@ -58,7 +63,7 @@ if [ "$term_grace_seconds" -lt 1 ] || [ "$term_grace_seconds" -gt 60 ]; then
     echo "CONDITIONAL_INTEGRATION_TERM_GRACE_SECONDS must be an integer from 1 to 60" >&2
     exit 64
 fi
-integration_schema=${CONDITIONAL_INTEGRATION_SCHEMA:-ci_${run_id}_integration}
+integration_schema=${CONDITIONAL_INTEGRATION_SCHEMA:-ci_${run_id}_conditional_integration}
 scenario_schema=${SCENARIO_SEED_INTEGRATION_SCHEMA:-ci_${run_id}_scenario_seed}
 scenario_lifecycle_schema=${SCENARIO_LIFECYCLE_INTEGRATION_SCHEMA:-ci_${run_id}_scenario_lifecycle}
 npc_possession_schema=${NPC_POSSESSION_INTEGRATION_SCHEMA:-ci_${run_id}_npc_possession_integration}
@@ -496,6 +501,19 @@ record_vitest_result() {
     fi
 }
 
+# Replaces the current subshell with a command that leads its own session, so the
+# subshell PID is also the process group ID that terminate_active_process_group
+# signals. macOS ships perl but not util-linux setsid.
+exec_in_new_session() {
+    if command -v setsid >/dev/null 2>&1; then
+        exec setsid "$@"
+    fi
+    exec perl -MPOSIX=setsid -e '
+        setsid() != -1 or die "setsid: $!\n";
+        exec { $ARGV[0] } @ARGV or die "exec $ARGV[0]: $!\n";
+    ' -- "$@"
+}
+
 run_vitest() {
     package_dir=$1
     label=$2
@@ -505,7 +523,7 @@ run_vitest() {
     echo "running $label tests in $package_dir"
     (
         cd "$workspace_root/$package_dir"
-        exec setsid pnpm exec vitest run \
+        exec_in_new_session pnpm exec vitest run \
             --no-file-parallelism \
             --maxWorkers=1 \
             --reporter=default \
