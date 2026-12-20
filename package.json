@@ -22,7 +22,7 @@
         "test:conditional-integration-registry": "node --test tools/check-conditional-integration-files.test.mjs && node tools/integration-tests/run-test-lane.mjs check",
         "build": "turbo build --ui=stream --output-logs=errors-only",
         "build-verbose": "turbo build --ui=stream --output-logs=full",
-        "typecheck": "turbo typecheck",
+        "typecheck": "turbo typecheck typecheck:e2e:frontend-legacy",
         "tsc7": "node_modules/@typescript/native/bin/tsc",
         "dev": "turbo dev",
         "build:server": "pnpm --filter ./tools/build-scripts build:server --",

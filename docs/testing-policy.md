@@ -23,6 +23,10 @@ pnpm test
 pnpm build
 ```
 
+루트 typecheck는 workspace package와 함께 `tools/frontend-legacy-parity`의 browser
+spec도 검사합니다. 이 spec만 확인할 때는 `pnpm typecheck:e2e:frontend-legacy`를
+사용합니다. 타입 검사는 browser 검증을 대신하지 않습니다.
+
 루트 lint는 ESLint의 일반 규칙과 Vue 규칙을 먼저 실행하고, type-aware Promise
 규칙은 TypeScript 파일에 Oxlint, Vue SFC에 ESLint를 사용합니다. 전체 cold 경로를
 확인할 때는 `pnpm lint:uncached`, package 하나는
