@@ -461,6 +461,81 @@ integration('database command queue', () => {
     );
 
     it.each([
+        ['SUSPENDED', 2, 'UNIFICATION_WAIT', 1n, ['notice']],
+        ['COMPLETED', 2, null, null, ['notice']],
+        ['COMPLETED', 3, null, null, ['notice']],
+        ['COMPLETED', 0, null, null, []],
+        ['SUSPENDED', 0, 'UNIFICATION_WAIT', 1n, []],
+        ['SUSPENDED', 2, 'UNIFICATION_WAIT', 0n, []],
+        ['SUSPENDED', 2, 'RECOVERY', 1n, []],
+        ['SUSPENDED', 2, null, null, []],
+        ['RECONCILING', 2, null, null, []],
+        ['SUSPENDED', 0, 'MAINTENANCE', 1n, ['rate', 'notice']],
+        ['RUNNING', 0, null, null, ['rate', 'notice']],
+    ] as const)(
+        'limits nation settings in %s with unification %i and suspension %s at revision %s',
+        async (phase, united, source, revision, expected) => {
+            const world = await db.worldState.findFirstOrThrow({ orderBy: { id: 'asc' } });
+            await db.worldState.update({
+                where: { id: world.id },
+                data: { clockPhase: phase, meta: united === 3 ? { isUnited: united } : { isunited: united } },
+            });
+            if (source && revision !== null) {
+                await db.clockSuspension.create({
+                    data: {
+                        id: 'integration-unification-wait',
+                        worldStateId: world.id,
+                        source,
+                        policy: 'TURN_BOUNDARY',
+                        status: 'SUSPENDED',
+                        sourceRevision: revision,
+                        targetRevision: revision + 1n,
+                        cutTick: 123n,
+                        cutWallAt: new Date(),
+                        rateTicksPerSecond: 60_000,
+                    },
+                });
+            }
+            const prefix = 'integration:engine:setting:';
+            for (const mutation of [
+                { kind: 'rate', amount: 20 },
+                { kind: 'notice', message: '고생하셨습니다' },
+            ] as const) {
+                const requestId = prefix + mutation.kind;
+                const payload: TurnDaemonCommand = {
+                    type: 'setNationSetting',
+                    requestId,
+                    userId: 'user-7',
+                    generalId: 7,
+                    nationId: 1,
+                    mutation,
+                };
+                await db.inputEvent.create({
+                    data: { requestId, target: 'ENGINE', eventType: payload.type, actorUserId: 'user-7', payload },
+                });
+            }
+            const commands = await new DatabaseTurnDaemonCommandQueue(db).drain();
+            expect(commands.map((cmd) => cmd.requestId)).toEqual(expected.map((kind) => prefix + kind));
+            const pending = await db.inputEvent.findMany({
+                where: { requestId: { startsWith: prefix }, status: 'PENDING', attempts: 0 },
+                orderBy: { sequence: 'asc' },
+            });
+            expect(pending.map((row) => row.requestId)).toEqual(
+                ['rate', 'notice']
+                    .filter((kind) => !expected.some((item) => item === kind))
+                    .map((kind) => prefix + kind)
+            );
+            expect(await db.worldState.findUniqueOrThrow({ where: { id: world.id } })).toMatchObject({
+                clockPhase: phase,
+                clockTick: world.clockTick,
+                clockRevision: world.clockRevision,
+                lastTurnTick: world.lastTurnTick,
+                deadlineGeneration: world.deadlineGeneration,
+            });
+        }
+    );
+
+    it.each([
         ['SUSPENDED', 2, true],
         ['COMPLETED', 2, true],
         ['COMPLETED', 3, true],
