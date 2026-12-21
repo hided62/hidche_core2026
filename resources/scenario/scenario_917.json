@@ -1,5 +1,5 @@
 {
-    "title": "【이벤트】 체 5기 · 비책",
+    "title": "비책",
     "extends": ["scenario_1.json"],
     "const": {
         "personalStrategy": {

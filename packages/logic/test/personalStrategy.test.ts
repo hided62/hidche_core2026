@@ -21,7 +21,7 @@ const rules = {
 } as const;
 const full = { energy: 192, lastMonth: 0, guardTurns: 0 };
 
-describe('CHE 5 personal strategy', () => {
+describe('Bichaek personal strategy', () => {
     it('uses only validated scenario settings and fails closed for broken saves', () => {
         for (const patch of [
             { cost: 0 },

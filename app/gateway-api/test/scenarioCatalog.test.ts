@@ -50,12 +50,12 @@ describe('scenarioCatalog git ref support', () => {
         });
     });
 
-    it('offers the CHE 5 event separately from the original small blank map', async () => {
+    it('offers the Bichaek event separately from the original small blank map', async () => {
         const previews = await listScenarioPreviews();
         const base = previews.find((scenario) => scenario.id === 1)!;
         expect(base.title).toBe('【공백지】 소형');
         expect(previews.find((scenario) => scenario.id === 917)).toMatchObject({
-            title: '【이벤트】 체 5기 · 비책',
+            title: '비책',
             year: base.year,
             defaultStatTotal: base.defaultStatTotal,
         });

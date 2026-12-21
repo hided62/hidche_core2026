@@ -48,7 +48,7 @@
 실제 설치는 `loadScenarioDefinitionById()`, Git commit 미리보기는
 `composeScenarioResource()`를 거쳐 같은 합성 규칙을 사용합니다.
 
-[체 5기 비책](./personal-strategy.md)은 917번이 1번 소형 공백지를 상속하고
+[비책](./personal-strategy.md)은 917번이 1번 소형 공백지를 상속하고
 `const.personalStrategy`로 해당 이벤트에서만 개인 명령에 비책을 붙이는 예입니다.
 
 ## 시작 연도와 출병 제한

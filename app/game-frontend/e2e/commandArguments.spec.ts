@@ -5243,7 +5243,7 @@ for (const width of [500, 1000]) {
 
 for (const width of [1000, 500]) {
     for (const enabled of [false, true]) {
-        test(`personal strategy · ${enabled ? 'CHE 5' : 'disabled'} · ${width}px`, async ({ page }, info) => {
+        test(`personal strategy · ${enabled ? 'Bichaek' : 'disabled'} · ${width}px`, async ({ page }, info) => {
             const table = {
                 ...commandTable,
                 inputOptions: {

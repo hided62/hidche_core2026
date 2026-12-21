@@ -14,7 +14,7 @@ import {
     getGeneralAccessState,
     recordGeneralAccess,
 } from '../../services/generalAccess.js';
-import { sanitizeInternalDisplayCode } from '../../services/gameDisplayNames.js';
+import { resolveScenarioOtherText, sanitizeInternalDisplayCode } from '../../services/gameDisplayNames.js';
 import { accessInputProcedure, procedure, router, sessionActivityProcedure } from '../../trpc.js';
 import { loadTraitNames } from '../nation/shared.js';
 
@@ -94,7 +94,7 @@ const loadWorldTrendSnapshot = async (ctx: GameApiContext): Promise<WorldTrendSn
         starttime: meta.starttime ?? '',
         opentime: meta.opentime ?? '',
         turntime: meta.turntime ?? '',
-        otherTextInfo: meta.otherTextInfo ?? '',
+        otherTextInfo: resolveScenarioOtherText(rawWorldState.config, meta.otherTextInfo),
         isUnited: meta.isunited ?? meta.isUnited ?? 0,
     };
 };

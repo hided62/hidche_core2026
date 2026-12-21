@@ -122,7 +122,8 @@ server build는 기존 Turbo cache를 재사용할 수 있지만, 자원 보호�
   Profile의 모든 구형 game process를 정지한 뒤 matching client로 전환하며,
   복구는 forward fix 또는 검증한 사전 DB backup의 restore 경로를 사용합니다.
 - `20261221000000_personal_strategy`는 개인 명령에 선택값 한 열을 추가합니다.
-  체 5기 이벤트를 중단하거나 구버전으로 복구할 때는 [비책의 설치와 중단](architecture/personal-strategy.md#설치와-중단)을
+  `20261222000000_bichaek_scenario_title`은 이전 이름으로 열려 있는 917번 월드와 해당 기수의 기록에서 제목을 `비책`으로 고칩니다. 종료된 기록은 유지합니다.
+  비책 이벤트를 중단하거나 구버전으로 복구할 때는 [비책의 설치와 중단](architecture/personal-strategy.md#설치와-중단)을
   확인합니다. 기존 클라이언트가 예약을 다시 쓰면 새 열의 값이 사라질 수 있습니다.
 
 ## Commit worktree 자동 정리

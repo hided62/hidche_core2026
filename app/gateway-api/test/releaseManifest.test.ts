@@ -39,7 +39,7 @@ describe('readReleaseManifest', () => {
         await expect(readReleaseManifest(workspaceRoot)).resolves.toMatchObject({
             controllerProtocol: RELEASE_CONTROLLER_PROTOCOL,
             gatewaySchemaHead: '20261107000000_kakao_identity_link_history',
-            gameSchemaHead: '20261221000000_personal_strategy',
+            gameSchemaHead: '20261222000000_bichaek_scenario_title',
         });
     });
 

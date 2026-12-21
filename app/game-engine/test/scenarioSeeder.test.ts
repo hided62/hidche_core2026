@@ -850,7 +850,7 @@ describeDb('scenario database seed', () => {
         }
     });
 
-    test('CHE 5 personal strategy survives a failed flush, then charges once on the first real battle', async () => {
+    test('Bichaek personal strategy survives a failed flush, then charges once on the first real battle', async () => {
         await seedScenarioToDatabase({
             scenarioId: 917,
             databaseUrl,
@@ -863,6 +863,7 @@ describeDb('scenario database seed', () => {
             await connector.connect();
             const db = connector.prisma;
             const seeded = await loadTurnWorldFromDatabase({ databaseUrl });
+            expect(seeded.snapshot.scenarioMeta?.title).toBe('비책');
             expect(seeded.snapshot.scenarioConfig.const.personalStrategy).toMatchObject({ enabled: true, cost: 48 });
             const source = seeded.snapshot.map.cities.find((city) => city.connections.length > 0)!;
             const target = source.connections[0]!;

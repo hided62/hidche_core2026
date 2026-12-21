@@ -1186,7 +1186,7 @@ const clickOutsideMenu = (event: Event) => {
 .queue-grid.advanced {
     grid-template-columns: 34px 75px 40px minmax(0, 1fr);
 }
-/* 체 5기에서는 날짜와 HH:mm의 양쪽 여백을 확보하고 모드 전환 시 명령 열 폭을 유지한다. */
+/* 비책을 켠 시나리오에서는 날짜와 HH:mm의 양쪽 여백을 확보하고 모드 전환 시 명령 열 폭을 유지한다. */
 .queue-grid.with-strategy {
     grid-template-columns: 77px 46px minmax(0, 1fr) 34px;
 }

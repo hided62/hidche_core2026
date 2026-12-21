@@ -60,12 +60,12 @@ describe('tracked scenario resources', () => {
         );
     });
 
-    it('only adds personal strategy to the small blank map for CHE 5', async () => {
+    it('only adds personal strategy to the small blank map for the Bichaek event', async () => {
         const [base, event] = await Promise.all([loadScenarioDefinitionById(1), loadScenarioDefinitionById(917)]);
         const { personalStrategy, ...rest } = event.config.const;
         expect({ ...event.config, const: rest }).toEqual(base.config);
         expect(event.events).toEqual(base.events);
-        expect(event.title).toBe('【이벤트】 체 5기 · 비책');
+        expect(event.title).toBe('비책');
         expect(personalStrategy).toEqual({
             enabled: true,
             capacity: 192,
