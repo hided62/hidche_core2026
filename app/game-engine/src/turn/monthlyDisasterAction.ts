@@ -5,6 +5,7 @@ import {
     LogFormat,
     LogScope,
     createGeneralTriggerContext,
+    resolvePassiveCityValue,
     type GeneralActionModule,
 } from '@sammo-ts/logic';
 import { simpleSerialize } from '@sammo-ts/logic/war/utils.js';
@@ -137,26 +138,16 @@ export const createRaiseDisasterHandler = (options: {
             const storedTrust = isGood ? Math.min(trust * affectRatio, 100) : trust * affectRatio;
             world.updateCity(city.id, {
                 state: picked.stateCode,
-                population: roundIntegerState(
-                    isGood ? Math.min(city.population * affectRatio, city.populationMax) : city.population * affectRatio
+                population: resolvePassiveCityValue(city.population, city.populationMax, city.population * affectRatio),
+                agriculture: resolvePassiveCityValue(
+                    city.agriculture,
+                    city.agricultureMax,
+                    city.agriculture * affectRatio
                 ),
-                agriculture: roundIntegerState(
-                    isGood
-                        ? Math.min(city.agriculture * affectRatio, city.agricultureMax)
-                        : city.agriculture * affectRatio
-                ),
-                commerce: roundIntegerState(
-                    isGood ? Math.min(city.commerce * affectRatio, city.commerceMax) : city.commerce * affectRatio
-                ),
-                security: roundIntegerState(
-                    isGood ? Math.min(city.security * affectRatio, city.securityMax) : city.security * affectRatio
-                ),
-                defence: roundIntegerState(
-                    isGood ? Math.min(city.defence * affectRatio, city.defenceMax) : city.defence * affectRatio
-                ),
-                wall: roundIntegerState(
-                    isGood ? Math.min(city.wall * affectRatio, city.wallMax) : city.wall * affectRatio
-                ),
+                commerce: resolvePassiveCityValue(city.commerce, city.commerceMax, city.commerce * affectRatio),
+                security: resolvePassiveCityValue(city.security, city.securityMax, city.security * affectRatio),
+                defence: resolvePassiveCityValue(city.defence, city.defenceMax, city.defence * affectRatio),
+                wall: resolvePassiveCityValue(city.wall, city.wallMax, city.wall * affectRatio),
                 meta: {
                     ...city.meta,
                     trust: storedTrust,

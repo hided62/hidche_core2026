@@ -421,22 +421,22 @@ describe('monthly event pipeline', () => {
         ]);
     });
 
-    it('matches the legacy April booming RNG and maximum clamps', async () => {
+    it.each([false, true])('preserves April booming RNG without erasing excess (over=%s)', async (over) => {
         const actions = new Map<string, MonthlyEventActionHandler>();
         const boomingCity: City = {
             ...buildCity(1, 8),
             name: '호황도시',
-            population: 1_001,
+            population: over ? 1_200 : 1_001,
             populationMax: 1_100,
-            agriculture: 999,
+            agriculture: over ? 1_100 : 999,
             agricultureMax: 1_000,
-            commerce: 500,
+            commerce: over ? 1_300 : 500,
             commerceMax: 1_000,
-            security: 1_000,
+            security: over ? 1_150 : 1_000,
             securityMax: 1_000,
-            defence: 101,
+            defence: over ? 1_400 : 101,
             defenceMax: 1_000,
-            wall: 99,
+            wall: over ? 1_500 : 99,
             wallMax: 1_000,
             meta: { trust: 99.5, trade: 100 },
         };
@@ -466,12 +466,12 @@ describe('monthly event pipeline', () => {
 
         expect(world.getCityById(1)).toMatchObject({
             state: 2,
-            population: 1_051,
-            agriculture: 1_000,
-            commerce: 525,
-            security: 1_000,
-            defence: 106,
-            wall: 104,
+            population: over ? 1_200 : 1_051,
+            agriculture: over ? 1_100 : 1_000,
+            commerce: over ? 1_300 : 525,
+            security: over ? 1_150 : 1_000,
+            defence: over ? 1_400 : 106,
+            wall: over ? 1_500 : 104,
             meta: { trust: 100, trade: 100 },
         });
         expect(world.peekDirtyState().logs).toEqual([

@@ -226,6 +226,33 @@ describe('ProcessSemiAnnual monthly action', () => {
         });
     });
 
+    it('fills only remaining capacity at low tax and keeps the existing excess available for income', async () => {
+        const { world, handler } = buildHarness({
+            cities: [
+                buildCity(1, { population: 49_999, agriculture: 4_999, security: 2_001, defence: 5_400 }),
+                buildCity(2, { population: 81_000, commerce: 6_200, wall: 5_900 }),
+            ],
+            nations: [buildNation(1, { meta: { rate: 5 } })],
+        });
+        await handler(['gold'], environment, event);
+        expect(world.getCityById(1)).toMatchObject({
+            population: 50_000,
+            agriculture: 5_000,
+            security: 2_001,
+            defence: 5_400,
+        });
+        expect(world.getCityById(2)).toMatchObject({ population: 81_000, commerce: 6_200, wall: 5_900 });
+    });
+
+    it('still applies high-tax losses without clipping the remaining excess', async () => {
+        const { world, handler } = buildHarness({
+            cities: [buildCity(1, { population: 100_000, agriculture: 8_000, security: 2_400 })],
+            nations: [buildNation(1, { meta: { rate: 50 } })],
+        });
+        await handler(['gold'], environment, event);
+        expect(world.getCityById(1)).toMatchObject({ population: 96_200, agriculture: 6_800, security: 2_040 });
+    });
+
     it('uses the staged rate_tmp when the desired rate changes mid-period', async () => {
         const { world, handler } = buildHarness({
             cities: [buildCity(1)],

@@ -30,7 +30,6 @@ const DEVEL_INCREASE = 2000;
 const WALL_INCREASE = 2000;
 const DEFAULT_COST = 60000;
 const COST_COEF = 500;
-const MIN_POP = 30000;
 
 const requireCapitalCity = (reason: string): Constraint => ({
     name: 'requireCapitalCity',
@@ -154,12 +153,7 @@ export class ActionDefinition<
             createCityPatchEffect(
                 {
                     level: capitalCity.level - 1,
-                    population: Math.max(capitalCity.population - POP_INCREASE, MIN_POP),
-                    agriculture: Math.max(capitalCity.agriculture - DEVEL_INCREASE, 0),
-                    commerce: Math.max(capitalCity.commerce - DEVEL_INCREASE, 0),
-                    security: Math.max(capitalCity.security - DEVEL_INCREASE, 0),
-                    defence: Math.max(capitalCity.defence - WALL_INCREASE, 0),
-                    wall: Math.max(capitalCity.wall - WALL_INCREASE, 0),
+                    // 현재치는 보존하고 다음 반기 세수 지급 뒤 새 한도 초과분만 줄인다.
                     populationMax: capitalCity.populationMax - POP_INCREASE,
                     agricultureMax: capitalCity.agricultureMax - DEVEL_INCREASE,
                     commerceMax: capitalCity.commerceMax - DEVEL_INCREASE,

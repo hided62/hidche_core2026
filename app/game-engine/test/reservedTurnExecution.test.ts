@@ -507,10 +507,12 @@ describe('Reserved Turn Execution Integration', () => {
     });
 
     it.each([
-        { label: 'a directly entered turn', npcState: 0 },
-        { label: 'an NPC autonomous turn', npcState: 2 },
-    ])('should log a full-agriculture failure once for $label', async ({ npcState }) => {
-        const invalidSnapshot: TurnWorldSnapshot = {
+        { label: 'a directly entered turn', npcState: 0, supplied: true },
+        { label: 'an isolated player turn', npcState: 0, supplied: false },
+        { label: 'a queued NPC turn', npcState: 2, supplied: true },
+        { label: 'an isolated NPC turn', npcState: 2, supplied: false },
+    ])('checks supply at full agriculture for $label', async ({ npcState, supplied }) => {
+        const snapshot: TurnWorldSnapshot = {
             generals: [
                 {
                     id: 1,
@@ -561,7 +563,7 @@ describe('Reserved Turn Execution Integration', () => {
                     pop: 10000,
                     popMax: 50000,
                     trust: 50,
-                    supplyState: 1,
+                    supplyState: supplied ? 1 : 0,
                     frontState: 0,
                     tradepoint: 0,
                     meta: {},
@@ -623,7 +625,7 @@ describe('Reserved Turn Execution Integration', () => {
             unitSet: {} as any,
         };
 
-        const invalidState: TurnWorldState = {
+        const state: TurnWorldState = {
             id: 1,
             currentYear: 189,
             currentMonth: 1,
@@ -632,9 +634,9 @@ describe('Reserved Turn Execution Integration', () => {
             meta: { serverId: 'audit-execution' },
         };
 
-        const invalidRows = [{ generalId: 1, turnIdx: 0, actionCode: 'che_농지개간', arg: {} }];
+        const rows = [{ generalId: 1, turnIdx: 0, actionCode: 'che_농지개간', arg: {} }];
 
-        const mockPrisma = createMockPrisma(invalidRows);
+        const mockPrisma = createMockPrisma(rows);
         const reservedTurnStore = new InMemoryReservedTurnStore(mockPrisma as any, {
             maxGeneralTurns: 10,
             maxNationTurns: 10,
@@ -650,10 +652,10 @@ describe('Reserved Turn Execution Integration', () => {
         }> = [];
         const handler = await createReservedTurnHandler({
             reservedTurns: reservedTurnStore,
-            scenarioConfig: invalidSnapshot.scenarioConfig,
-            scenarioMeta: invalidSnapshot.scenarioMeta,
+            scenarioConfig: snapshot.scenarioConfig,
+            scenarioMeta: snapshot.scenarioMeta,
             map: MINIMAL_MAP,
-            unitSet: invalidSnapshot.unitSet,
+            unitSet: snapshot.unitSet,
             getWorld: () => wrapper.world,
             onActionResolved: (outcome) => {
                 if (outcome.kind === 'general') {
@@ -662,7 +664,7 @@ describe('Reserved Turn Execution Integration', () => {
             },
         });
 
-        const world = new InMemoryTurnWorld(invalidState, invalidSnapshot, {
+        const world = new InMemoryTurnWorld(state, snapshot, {
             schedule: { entries: [{ startMinute: 0, tickMinutes: 10 }] },
             generalTurnHandler: handler,
         });
@@ -676,15 +678,49 @@ describe('Reserved Turn Execution Integration', () => {
         });
 
         const dirty = world.consumeDirtyState();
+        expect(dirty.logs.some((log) => log.text.includes('충분합니다.'))).toBe(false);
+        if (supplied) {
+            const gain = world.getCityById(1)!.agriculture - 2_000;
+            expect(gain).toBeGreaterThan(0);
+            expect(dirty.logs.filter((log) => log.text.includes('농지 개간'))).toMatchObject([
+                { generalId: 1, text: expect.stringContaining(`<C>${gain}</> 상승`) },
+            ]);
+            expect(outcomes).toContainEqual(
+                expect.objectContaining({
+                    requestedAction: 'che_농지개간',
+                    actionKey: 'che_농지개간',
+                    usedFallback: false,
+                })
+            );
+            if (npcState === 2) {
+                const decision = dirty.pendingAuditDecisions.find((row) => row.phase === 'general');
+                expect(decision?.summary).toMatchObject({ executedAction: 'che_농지개간', usedFallback: false });
+            }
+            return;
+        }
         if (npcState === 2) {
-            const decision = dirty.pendingAuditDecisions.find(row => row.phase === 'general');
-            expect(decision?.summary).toMatchObject({ requestedAction: 'che_농지개간', executedAction: '휴식', usedFallback: true, executionCoverage: 'ATTEMPTS' });
-            expect(decision?.steps.at(-1)).toMatchObject({ kind: 'EXECUTION_ATTEMPT', attempt: 0, requestedAction: 'che_농지개간', executedAction: '휴식', usedFallback: true, checks: expect.arrayContaining([{ stage: 'CONSTRAINT', action: 'che_농지개간', result: 'deny', reason: '농지 개간이 충분합니다.' }]) });
+            const decision = dirty.pendingAuditDecisions.find((row) => row.phase === 'general');
+            expect(decision?.summary).toMatchObject({
+                requestedAction: 'che_농지개간',
+                executedAction: '휴식',
+                usedFallback: true,
+                executionCoverage: 'ATTEMPTS',
+            });
+            expect(decision?.steps.at(-1)).toMatchObject({
+                kind: 'EXECUTION_ATTEMPT',
+                attempt: 0,
+                requestedAction: 'che_농지개간',
+                executedAction: '휴식',
+                usedFallback: true,
+                checks: expect.arrayContaining([
+                    { stage: 'CONSTRAINT', action: 'che_농지개간', result: 'deny', reason: '고립된 도시입니다.' },
+                ]),
+            });
         } else expect(dirty.pendingAuditDecisions).toEqual([]);
         expect(world.getCityById(1)!.agriculture).toBe(2000);
-        const denyLog = dirty.logs.find((log) => log.text.includes('농지 개간이 충분합니다.'));
+        const denyLog = dirty.logs.find((log) => log.text.includes('고립된 도시입니다.'));
         expect(denyLog?.text).toContain('농지 개간 실패.');
-        expect(denyLog?.meta?.constraintName).toBe('remainCityCapacity');
+        expect(denyLog?.meta?.constraintName).toBe('suppliedCity');
         expect(denyLog?.generalId).toBe(1);
         expect(dirty.logs.some((log) => log.text.includes('아무것도 실행하지 않았습니다.'))).toBe(false);
         expect(outcomes).toContainEqual(

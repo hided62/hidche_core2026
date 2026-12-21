@@ -32,6 +32,8 @@ import {
 } from '../policies.js';
 import {
     asRecord,
+    calcCityDevRatio,
+    calcDevelopmentRatio,
     joinYearMonth,
     readMetaNumber,
     readNumber,
@@ -858,12 +860,12 @@ export class GeneralAI {
         const trust = readMetaNumber(asRecord(city.meta), 'trust', 0) / 100;
         return {
             trust: [trust, t통솔장],
-            pop: [city.populationMax > 0 ? city.population / city.populationMax : 0, t통솔장],
-            agri: [city.agricultureMax > 0 ? city.agriculture / city.agricultureMax : 0, t지장],
-            comm: [city.commerceMax > 0 ? city.commerce / city.commerceMax : 0, t지장],
-            secu: [city.securityMax > 0 ? city.security / city.securityMax : 0, t무장],
-            def: [city.defenceMax > 0 ? city.defence / city.defenceMax : 0, t무장],
-            wall: [city.wallMax > 0 ? city.wall / city.wallMax : 0, t무장],
+            pop: [calcDevelopmentRatio(city.population, city.populationMax), t통솔장],
+            agri: [calcDevelopmentRatio(city.agriculture, city.agricultureMax), t지장],
+            comm: [calcDevelopmentRatio(city.commerce, city.commerceMax), t지장],
+            secu: [calcDevelopmentRatio(city.security, city.securityMax), t무장],
+            def: [calcDevelopmentRatio(city.defence, city.defenceMax), t무장],
+            wall: [calcDevelopmentRatio(city.wall, city.wallMax), t무장],
         };
     }
 
@@ -910,9 +912,7 @@ export class GeneralAI {
             if (city.nationId !== nationId) {
                 continue;
             }
-            const max = city.agricultureMax + city.commerceMax + city.securityMax + city.defenceMax + city.wallMax;
-            const dev =
-                max > 0 ? (city.agriculture + city.commerce + city.security + city.defence + city.wall) / max : 0;
+            const dev = calcCityDevRatio(city);
             const entry = { ...city, dev, important: 1, generals: {} as Record<number, TurnGeneral> };
             nationCities[city.id] = entry;
             if (city.supplyState > 0) {
