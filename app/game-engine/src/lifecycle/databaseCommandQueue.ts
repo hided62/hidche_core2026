@@ -121,6 +121,7 @@ export class DatabaseTurnDaemonCommandQueue implements TurnDaemonControlQueue, T
             const world = await transaction.worldState.findFirst({
                 orderBy: { id: 'asc' },
                 select: {
+                    id: true,
                     clockPhase: true,
                     clockRevision: true,
                     deadlineGeneration: true,
@@ -137,7 +138,7 @@ export class DatabaseTurnDaemonCommandQueue implements TurnDaemonControlQueue, T
                 world.clockPhase === 'MANUAL';
             const suspendedTournamentBetCommand = world?.clockPhase === 'SUSPENDED';
             const worldMeta = asRecord(world?.meta);
-            const postUnificationSurvey =
+            const postUnification =
                 (world?.clockPhase === 'SUSPENDED' || world?.clockPhase === 'COMPLETED') &&
                 Number(worldMeta.isunited ?? worldMeta.isUnited ?? 0) >= 2;
             const currentRevision = world?.clockRevision ?? null;
@@ -187,7 +188,23 @@ export class DatabaseTurnDaemonCommandQueue implements TurnDaemonControlQueue, T
                               'selectPoolReserve', 'selectPoolCreate', 'selectPoolReselect'
                           )
                       )
-                      OR (${postUnificationSurvey} AND "event_type" = 'voteReward')
+                      OR (${postUnification} AND "event_type" = 'voteReward')
+                      OR (
+                          ${postUnification}
+                          AND "event_type" = 'setNationSetting'
+                          AND "payload" ->> 'type' = 'setNationSetting'
+                          AND "payload" #>> '{mutation,kind}' = 'notice'
+                          AND (
+                              ${world?.clockPhase === 'COMPLETED'}
+                              OR EXISTS (
+                                  SELECT 1 FROM "clock_suspension" AS unification_wait
+                                  WHERE unification_wait."world_state_id" = ${world?.id ?? null}
+                                    AND unification_wait."status" = 'SUSPENDED'
+                                    AND unification_wait."source" = 'UNIFICATION_WAIT'
+                                    AND unification_wait."source_revision" = ${currentRevision}
+                              )
+                          )
+                      )
                       OR (
                           ${suspendedTournamentBetCommand}
                           AND "event_type" IN ('adjustGeneralResources', 'adjustGeneralMeta', 'tournamentAdjustGeneral')

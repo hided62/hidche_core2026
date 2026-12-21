@@ -68,7 +68,7 @@ const auth: GameSessionTokenPayload = {
     sanctions: {},
 };
 
-const buildContext = (authenticated = true) => {
+const buildContext = (authenticated = true, officerLevel = general.officerLevel) => {
     const requestCommand = vi.fn(async (command: unknown) => {
         const kind = (command as { mutation?: { kind?: string } }).mutation?.kind;
         return {
@@ -85,7 +85,7 @@ const buildContext = (authenticated = true) => {
     const db = {
         $transaction: transaction,
         general: {
-            findFirst: vi.fn(async () => general),
+            findFirst: vi.fn(async () => ({ ...general, officerLevel })),
         },
         nation: {
             findUnique: vi.fn(async () => ({ meta: {} })),
@@ -114,6 +114,28 @@ const buildContext = (authenticated = true) => {
 };
 
 describe('nation setting router engine boundary', () => {
+    it('rejects notice edits by ordinary officers before enqueueing the command', async () => {
+        const { context, requestCommand } = buildContext(true, 1);
+        const caller = appRouter.createCaller(context);
+        await expect(caller.nation.setNotice({ msg: '고생하셨습니다' })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+        expect(requestCommand).not.toHaveBeenCalled();
+    });
+
+    it('keeps the notice length limit and sends only sanitized text to the engine', async () => {
+        const { context, requestCommand } = buildContext();
+        const caller = appRouter.createCaller(context);
+        await expect(caller.nation.setNotice({ msg: '가'.repeat(16_385) })).rejects.toMatchObject({
+            code: 'BAD_REQUEST',
+        });
+        expect(requestCommand).not.toHaveBeenCalled();
+        const msg = '<strong>고생하셨습니다</strong>';
+        await expect(caller.nation.setNotice({ msg: msg + '<script>discard()</script>' })).resolves.toEqual({
+            ok: true,
+            msg,
+        });
+        expect(requestCommand.mock.calls[0]?.[0]).toMatchObject({ mutation: { kind: 'notice', message: msg } });
+    });
+
     it('binds all semantic setting commands to the authenticated actor and a stable request id', async () => {
         const fixture = buildContext();
         const caller = appRouter.createCaller(fixture.context);
