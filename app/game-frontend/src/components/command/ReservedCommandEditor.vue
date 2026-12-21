@@ -8,7 +8,11 @@ import {
     isCommandTargetSearchField,
     useCommandTargetSearchEnabled,
 } from '../../composables/useCommandTargetSearchEnabled';
-import { STRATEGY_LABEL, type PersonalStrategy } from '@sammo-ts/common/game/personalStrategy';
+import {
+    formatPersonalStrategyName,
+    STRATEGY_LABEL,
+    type PersonalStrategy,
+} from '@sammo-ts/common/game/personalStrategy';
 import PersonalStrategyPicker from './PersonalStrategyPicker.vue';
 import DragSelect from './DragSelect.vue';
 import RecruitmentCommandForm from './RecruitmentCommandForm.vue';
@@ -83,7 +87,7 @@ const reservedCount = computed(() => (strategy.value ? props.rows.filter((row) =
 const strategyPending = ref(false);
 const strategyFailed = ref(false);
 const pickerRevision = ref(0);
-// 개인 전략은 현재 입력창에서만 선택한다. 다음 턴의 기본 분류는 마지막 일반 명령을 유지한다.
+// 비책은 현재 입력창에서만 선택한다. 다음 턴의 기본 분류는 마지막 일반 명령을 유지한다.
 const strategyOpen = ref(false);
 const storage = shallowRef<CommandStorage | null>(null);
 const editMode = ref(false);
@@ -402,7 +406,7 @@ const submitCommand = () => {
         pendingReservation.value = null;
         if (!success) return;
 
-        // 같은 명령을 다시 입력하면 서버가 기존 전략을 보존한다. 서로 다른 전략은 최근 명령도 나눈다.
+        // 같은 명령을 다시 입력하면 서버가 기존 비책을 보존한다. 서로 다른 비책은 최근 명령도 나눈다.
         const strategies = new Set(
             turnList.map((index) => {
                 const row = props.rows[index];
@@ -846,8 +850,8 @@ const clickOutsideMenu = (event: Event) => {
                                 class="strategy-badge"
                                 type="button"
                                 :data-strategy="row.personalStrategy"
-                                :aria-label="`${row.index + 1}턴 ${STRATEGY_LABEL[row.personalStrategy]} 전략 예약 · 변경 또는 취소`"
-                                :title="`${STRATEGY_LABEL[row.personalStrategy]} 전략 예약`"
+                                :aria-label="`${row.index + 1}턴 ${formatPersonalStrategyName(row.personalStrategy)} 예약 · 변경 또는 취소`"
+                                :title="`${formatPersonalStrategyName(row.personalStrategy)} 예약`"
                                 @click="togglePicker(row.index, true)"
                             >
                                 {{ STRATEGY_LABEL[row.personalStrategy] }}
@@ -903,7 +907,7 @@ const clickOutsideMenu = (event: Event) => {
                     <button class="legacy-button legacy-button--secondary" type="button" @click="expanded = !expanded">
                         {{ expanded ? '접기' : '펼치기' }}
                         <small v-if="hiddenStrategyCount" class="hidden-strategies"
-                            >전략 {{ hiddenStrategyCount }}</small
+                            >비책 {{ hiddenStrategyCount }}</small
                         >
                     </button>
                 </div>

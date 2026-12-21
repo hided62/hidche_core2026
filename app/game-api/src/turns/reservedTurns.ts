@@ -164,7 +164,7 @@ const loadGeneralTurns = async (db: DatabaseClient, generalId: number): Promise<
         orderBy: [{ turnIdx: 'asc' }],
     });
     const turns = buildTurnListFromRows(rows, MAX_GENERAL_TURNS);
-    // 비활성 월드로 복원한 저장본의 전략은 표시하거나 새 예약으로 복제하지 않는다.
+    // 비활성 월드로 복원한 저장본의 비책은 표시하거나 새 예약으로 복제하지 않는다.
     if (turns.some((turn) => turn.personalStrategy)) {
         const world = await db.worldState.findFirst({ select: { config: true } });
         if (!resolvePersonalStrategyRules(world?.config)) {
@@ -181,7 +181,7 @@ const loadGeneralAutorunLimit = async (db: DatabaseClient, generalId: number): P
 };
 
 export const getGeneralTurnSnapshot = async (db: DatabaseClient, generalId: number): Promise<ReservedTurnSnapshot> => {
-    // 순서가 바뀐 직후 옛 명령에 새 revision을 붙이면 전략만 편집할 때 다른 턴을 덮어쓴다.
+    // 순서가 바뀐 직후 옛 명령에 새 revision을 붙이면 비책만 편집할 때 다른 턴을 덮어쓴다.
     // 먼저 읽은 revision은 동시에 수정된 경우에도 CAS에서 안전하게 거절된다.
     const revisionRow = await db.generalTurnRevision.findUnique({ where: { generalId } });
     const [turns, autorunLimit] = await Promise.all([
@@ -376,12 +376,12 @@ export const setPersonalStrategy = async (
     for (const index of indices) {
         const turn = turns[index]!;
         if (personalStrategy && !canPairPersonalStrategy(turn.action, personalStrategy)) {
-            throw new InvalidStrategyPairError(`${index + 1}번째 명령과 함께 사용할 수 없는 전략입니다.`);
+            throw new InvalidStrategyPairError(`${index + 1}번째 명령과 함께 사용할 수 없는 비책입니다.`);
         }
         if (personalStrategy) turn.personalStrategy = personalStrategy;
         else delete turn.personalStrategy;
     }
-    // 선택한 열만 바꾸고 실제 명령·인자·입력 시각을 보존한다. 미입력 휴식은 수비 예약 시에만 만든다.
+    // 선택한 열만 바꾸고 실제 명령·인자·입력 시각을 보존한다. 미입력 휴식은 응전 예약 시에만 만든다.
     const updated = await db.generalTurn.updateMany({
         where: { generalId, turnIdx: { in: [...indices] } },
         data: { personalStrategy },

@@ -1,7 +1,13 @@
 export const PERSONAL_STRATEGIES = ['attack', 'guard', 'domestic'] as const;
 export type PersonalStrategy = (typeof PERSONAL_STRATEGIES)[number];
 
-export const STRATEGY_LABEL = { attack: '공격', guard: '수비', domestic: '내정' } as const;
+// 예약·보관함의 키는 유지하고 화면과 기록에서만 비책 이름으로 표시한다.
+export const STRATEGY_LABEL = { attack: '맹공', guard: '응전', domestic: '독려' } as const satisfies Record<
+    PersonalStrategy,
+    string
+>;
+export const formatPersonalStrategyName = (key: PersonalStrategy): string => `비책 「${STRATEGY_LABEL[key]}」`;
+
 export const GUARD_TURNS = 3;
 export const STRATEGY_DOMESTIC_ACTIONS = [
     'che_상업투자',

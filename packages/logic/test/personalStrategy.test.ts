@@ -133,6 +133,6 @@ describe('CHE 5 personal strategy', () => {
         const noTargets = new PersonalStrategyTurn(rules, 'attack', full, 'che_출병', false);
         const messages: string[] = [];
         expect(noTargets.settle(actor, true, (line) => messages.push(line))).toEqual(actor);
-        expect(messages).toEqual(['공격 전략 생략 · 전투가 발생하지 않았습니다.']);
+        expect(messages).toEqual(['비책 「맹공」 생략 · 전투가 발생하지 않았습니다.']);
     });
 });

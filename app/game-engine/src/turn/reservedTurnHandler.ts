@@ -54,7 +54,15 @@ import {
 } from '@sammo-ts/logic';
 import { buildLegacyDefaultUniqueItemPool } from '@sammo-ts/logic/rewards/legacyUniqueItemPool.js';
 import { LogCategory, LogFormat, LogScope } from '@sammo-ts/logic';
-import { asRecord, JosaUtil, LEGACY_RANK_DATA_TYPES, LiteHashDRBG, RandUtil } from '@sammo-ts/common';
+import {
+    asRecord,
+    formatPersonalStrategyName,
+    GUARD_TURNS,
+    JosaUtil,
+    LEGACY_RANK_DATA_TYPES,
+    LiteHashDRBG,
+    RandUtil,
+} from '@sammo-ts/common';
 import { isEqual } from 'es-toolkit';
 
 import type { ConstraintContext, StateView } from '@sammo-ts/logic';
@@ -1556,7 +1564,7 @@ export const createReservedTurnHandler = async (options: {
                 );
                 const resolution = resolveGeneralAction(
                     definition,
-                    // NPC 출병도 수비 전략에 막힐 수 있다. 대체 행동에는 예약 효과를 넘기지 않는다.
+                    // NPC 출병도 응전에 막힐 수 있다. 대체 행동에는 예약 효과를 넘기지 않는다.
                     kind === 'general' && personalStrategy && !usedFallback && alternativeDepth === 0
                         ? { ...actionContext, personalStrategy }
                         : actionContext,
@@ -2024,7 +2032,10 @@ export const createReservedTurnHandler = async (options: {
                     currentGeneral.meta.personalStrategy = state;
                     if (state.guardTurns === 0)
                         logs.push(
-                            createGeneralActionLog(currentGeneral.id, '수비 전략 만료 · 방어전 없이 3턴이 지났습니다.')
+                            createGeneralActionLog(
+                                currentGeneral.id,
+                                `${formatPersonalStrategyName('guard')} 만료 · 방어전 없이 ${GUARD_TURNS}턴이 지났습니다.`
+                            )
                         );
                     worldOverlay?.syncGeneral(currentGeneral);
                 }

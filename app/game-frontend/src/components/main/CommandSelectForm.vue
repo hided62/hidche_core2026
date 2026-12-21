@@ -139,7 +139,7 @@ const commandTitle = (command: CommandAvailability) =>
                     :aria-pressed="strategyOpen"
                     @click="strategyOpen = true"
                 >
-                    개인 전략
+                    비책
                 </button>
             </div>
             <slot v-if="$slots.strategy && strategyOpen" name="strategy" />

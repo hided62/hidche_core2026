@@ -1462,7 +1462,9 @@ integration('game API security over HTTP transport', () => {
             });
         expect((await mutate('auth', body, undefined)).response.status).toBe(401);
         expect((await mutate('sanction', body, restricted)).response.status).toBe(403);
-        expect((await mutate('off', body, accessToken)).response.status).toBe(403);
+        const disabled = await mutate('off', body, accessToken);
+        expect(disabled.response.status).toBe(403);
+        expect(disabled.body).toHaveProperty('error.message', '비책을 사용할 수 없습니다.');
         expect(
             (
                 await mutate(
@@ -1533,15 +1535,13 @@ integration('game API security over HTTP transport', () => {
             const before = await db.generalTurn.findMany({ where: { generalId }, orderBy: { turnIdx: 'asc' } });
             expect(before[0]).toMatchObject({ personalStrategy: 'attack', arg: { destCityId: 2 } });
             expect(before[1]?.personalStrategy).toBe('domestic');
-            expect(
-                (
-                    await mutate(
-                        'mixed',
-                        { ...body, expectedRevision: 1, turnList: [0, 1], personalStrategy: 'attack' },
-                        accessToken
-                    )
-                ).response.status
-            ).toBe(400);
+            const mixed = await mutate(
+                'mixed',
+                { ...body, expectedRevision: 1, turnList: [0, 1], personalStrategy: 'attack' },
+                accessToken
+            );
+            expect(mixed.response.status).toBe(400);
+            expect(mixed.body).toHaveProperty('error.message', '2번째 명령과 함께 사용할 수 없는 비책입니다.');
             expect(await db.generalTurn.findMany({ where: { generalId }, orderBy: { turnIdx: 'asc' } })).toEqual(
                 before
             );
@@ -1565,7 +1565,7 @@ integration('game API security over HTTP transport', () => {
             expect(first.body).toMatchObject({ result: { data: { revision: 4 } } });
             expect((await mutate('edit', edit, accessToken)).body).toEqual(first.body);
             expect((await mutate('stale', edit, accessToken)).response.status).toBe(409);
-            // 명령 입력·반복·이동·전략 예약 각각 한 번만 알려야 한다. 전략명과 잔량은 발행하지 않는다.
+            // 명령 입력·반복·이동·비책 예약 각각 한 번만 알려야 한다. 비책 이름과 기력은 발행하지 않는다.
             expect(await db.readModelOutbox.count()).toBe(4);
             expect(await db.readModelOutbox.findMany({ select: { payload: true } })).toContainEqual({
                 payload: {
@@ -1616,6 +1616,7 @@ integration('game API security over HTTP transport', () => {
                 setSingle
             );
             expect(wrong.response.status).toBe(400);
+            expect(wrong.body).toHaveProperty('error.message', '이 명령과 함께 사용할 수 없는 비책입니다.');
             const requestId = resolveScopedApiRequestId(`${mutationRequestPrefix}strategy-edit`, route, userId);
             expect(
                 await db.inputEvent.findMany({

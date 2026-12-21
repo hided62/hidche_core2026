@@ -240,11 +240,11 @@ describe('Reserved Turn Execution Integration', () => {
         ] as const) {
             const plain = await run(48, false, 100, action);
             const planned = await run(48, true, 100, action);
-            expect(plain.logs()).not.toContain('전략');
+            expect(plain.logs()).not.toContain('비책');
             expect(plain.city[field], action).toBe(100 + original);
             expect(planned.city[field], action).toBe(Math.round(100 + success * 1.7));
             expect(planned.logs(), action).toContain('<S>성공</>');
-            expect(planned.logs(), action).toContain('내정 전략 발동 · 성공 확정');
+            expect(planned.logs(), action).toContain('비책 「독려」 발동 · 성공 확정');
             const { gold, rice, turnTime } = plain.actor;
             const streak = 7 + success / 2;
             expect(planned.actor, action).toMatchObject({
@@ -259,7 +259,7 @@ describe('Reserved Turn Execution Integration', () => {
         }
         const insufficient = await run(47, true, 100, 'che_농지개간', 6);
         const failedRoll = await run(47, false, 100, 'che_농지개간', 6);
-        expect(insufficient.logs()).toContain('에너지 부족');
+        expect(insufficient.logs()).toContain('비책 「독려」 생략 · 기력 부족 (필요 48, 보유 47)');
         expect(insufficient.logs()).toContain('ev_failed');
         expect(insufficient.actor).toEqual(failedRoll.actor);
         expect(insufficient.city).toEqual(failedRoll.city);
@@ -279,8 +279,10 @@ describe('Reserved Turn Execution Integration', () => {
         expect(boosted.store.getGeneralTurn(1, 0)).toMatchObject({ action: '휴식', personalStrategy: 'guard' });
         for (const guardTurns of [3, 2, 1, 0])
             expect(boosted.step().meta.personalStrategy).toMatchObject({ energy: 96, guardTurns });
-        expect(boosted.logs()).toContain('수비 전략 만료');
-        expect(boosted.logs()).toContain('수비 전략 생략');
+        expect(boosted.logs()).toContain('비책 「응전」 발동 · 3턴 내 첫 방어전');
+        expect(boosted.logs()).toContain('기력 −48 (남은 기력 96)');
+        expect(boosted.logs()).toContain('비책 「응전」 만료 · 방어전 없이 3턴이 지났습니다.');
+        expect(boosted.logs()).toContain('비책 「응전」 생략 · 이미 응전 태세입니다.');
         // 상한까지 1만 남아도 성공 보장을 썼다면 차감한다. 원래도 성공한 2월에는 추가 이득이 없다.
         const forcedAtCap = await run(48, true, 999);
         expect(forcedAtCap.city.agriculture).toBe(1000);
@@ -297,10 +299,10 @@ describe('Reserved Turn Execution Integration', () => {
             experience: 0,
             meta: { personalStrategy: { energy: 48 } },
         });
-        expect(fullCity.logs()).toContain('내정 전략 생략');
+        expect(fullCity.logs()).toContain('비책 「독려」 생략');
         const failed = await run(48, true, 100, 'che_출병');
         expect(failed.actor.meta.personalStrategy).toMatchObject({ energy: 48 });
-        expect(failed.logs()).toContain('공격 전략 생략');
+        expect(failed.logs()).toContain('비책 「맹공」 생략');
     });
 
     it('should execute reserved turns and update world state', async () => {

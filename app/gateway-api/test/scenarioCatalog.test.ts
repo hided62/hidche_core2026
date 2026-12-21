@@ -55,7 +55,7 @@ describe('scenarioCatalog git ref support', () => {
         const base = previews.find((scenario) => scenario.id === 1)!;
         expect(base.title).toBe('【공백지】 소형');
         expect(previews.find((scenario) => scenario.id === 917)).toMatchObject({
-            title: '【이벤트】 체 5기 · 개인 전략',
+            title: '【이벤트】 체 5기 · 비책',
             year: base.year,
             defaultStatTotal: base.defaultStatTotal,
         });

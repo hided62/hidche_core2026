@@ -1,30 +1,33 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import { STRATEGY_LABEL } from '@sammo-ts/common/game/personalStrategy';
 import type { PersonalStrategyStatus } from './types';
 
 const props = defineProps<{ status: PersonalStrategyStatus }>();
 const remaining = computed(() => {
     const { energy, monthlyCharge, cost, capacity } = props.status;
-    if (energy === capacity) return '충전 완료';
-    if (!monthlyCharge) return '재야 · 충전 정지';
-    return `월 +${monthlyCharge} · 다음 1회분까지 ${Math.ceil((cost - (energy % cost)) / monthlyCharge)}개월`;
+    if (energy === capacity) return '기력 회복 완료';
+    if (!monthlyCharge) return '재야 · 회복 없음';
+    return `매월 +${monthlyCharge} · 다음 1회분까지 ${Math.ceil((cost - (energy % cost)) / monthlyCharge)}개월`;
 });
 </script>
 
 <template>
-    <section class="strategy-meter" aria-label="개인 전략 에너지">
+    <section class="strategy-meter" aria-label="비책과 기력">
         <div>
-            <strong>개인 전략</strong>
+            <strong>기력</strong>
             <b>{{ status.energy }} / {{ status.capacity }}</b>
-            <span>지금 {{ Math.floor(status.energy / status.cost) }}회분</span>
-            <span v-if="status.guardTurns" class="guard-active">수비 {{ status.guardTurns }}턴 남음</span>
+            <span>비책 {{ Math.floor(status.energy / status.cost) }}회분</span>
+            <span v-if="status.guardTurns" class="guard-active"
+                >{{ STRATEGY_LABEL.guard }} {{ status.guardTurns }}턴 남음</span
+            >
         </div>
-        <progress :value="status.energy" :max="status.capacity" aria-label="개인 전략 충전량" />
+        <progress :value="status.energy" :max="status.capacity" aria-label="현재 기력" />
         <div class="charge-info">
             <span>{{ remaining }}</span>
             <span>평시 +{{ status.peaceCharge }} · 선포/전쟁 +{{ status.warCharge }}</span>
         </div>
-        <small>턴 편집에서 예약 · 발동할 때마다 에너지 {{ status.cost }} 소모</small>
+        <small>턴 편집에서 예약 · 비책 발동 시 기력 {{ status.cost }} 소모</small>
     </section>
 </template>
 

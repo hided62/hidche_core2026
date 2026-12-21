@@ -1,8 +1,8 @@
 import {
     asRecord,
     canPairPersonalStrategy,
+    formatPersonalStrategyName,
     GUARD_TURNS,
-    STRATEGY_LABEL,
     type PersonalStrategy,
 } from '@sammo-ts/common';
 import { PersonalStrategyConfigSchema, type PersonalStrategyRules } from '../resources/scenarioSchema.js';
@@ -85,7 +85,7 @@ export class PersonalStrategyTurn {
         return `받는 피해 −${this.rules.guardPercent}% · 주는 피해 +${this.rules.guardPercent}%`;
     }
 
-    // 성벽은 공격 전략만 적용한다. 수비는 첫 교전에서 소진해도 같은 출병의 남은 페이즈까지 유지한다.
+    // 성벽에는 맹공만 적용한다. 응전은 첫 교전에서 소진해도 같은 출병의 남은 페이즈까지 유지한다.
     applyBattleDamage(
         deadDefender: number,
         deadAttacker: number,
@@ -114,13 +114,13 @@ export class PersonalStrategyTurn {
     settle(meta: GeneralMeta, completed: boolean, log: (message: string) => void): GeneralMeta {
         if (!this.reserved) return meta;
         const state = readPersonalStrategy(meta, this.rules);
-        const label = STRATEGY_LABEL[this.reserved];
+        const label = formatPersonalStrategyName(this.reserved);
         const skip = (reason: string): GeneralMeta => {
-            log(`${label} 전략 생략 · ${reason}`);
+            log(`${label} 생략 · ${reason}`);
             return meta;
         };
         if (!completed) return skip('예약한 명령이 실행되지 않았습니다.');
-        if (state.energy < this.rules.cost) return skip(`에너지 부족 (필요 ${this.rules.cost}, 보유 ${state.energy})`);
+        if (state.energy < this.rules.cost) return skip(`기력 부족 (필요 ${this.rules.cost}, 보유 ${state.energy})`);
         if (!this.active) return skip('적용할 수 없는 명령입니다.');
         let detail: string;
         switch (this.active) {
@@ -129,7 +129,7 @@ export class PersonalStrategyTurn {
                 detail = `장수·성벽 상대 피해 +${this.rules.attackPercent}%`;
                 break;
             case 'guard':
-                if (state.guardTurns > 0) return skip(`수비 전략이 ${state.guardTurns}턴 남았습니다.`);
+                if (state.guardTurns > 0) return skip(`이미 응전 태세입니다. 남은 기간 ${state.guardTurns}턴`);
                 state.guardTurns = GUARD_TURNS;
                 detail = `${GUARD_TURNS}턴 내 첫 방어전 ${this.guardEffect}`;
                 break;
@@ -141,7 +141,7 @@ export class PersonalStrategyTurn {
                 break;
         }
         state.energy -= this.rules.cost;
-        log(`${label} 전략 발동 · ${detail} · 에너지 −${this.rules.cost} (잔량 ${state.energy})`);
+        log(`${label} 발동 · ${detail} · 기력 −${this.rules.cost} (남은 기력 ${state.energy})`);
         return { ...meta, personalStrategy: state };
     }
 }

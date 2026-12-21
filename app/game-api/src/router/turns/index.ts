@@ -62,10 +62,10 @@ const assertPersonalStrategy = (
 ): void => {
     if (strategy === undefined) return;
     if (!resolvePersonalStrategyRules(world.config) || general.npcState >= 2) {
-        throw new TRPCError({ code: 'FORBIDDEN', message: '개인 전략을 사용할 수 없습니다.' });
+        throw new TRPCError({ code: 'FORBIDDEN', message: '비책을 사용할 수 없습니다.' });
     }
     if (strategy && action && !canPairPersonalStrategy(action, strategy)) {
-        throw new TRPCError({ code: 'BAD_REQUEST', message: '이 명령과 함께 사용할 수 없는 전략입니다.' });
+        throw new TRPCError({ code: 'BAD_REQUEST', message: '이 명령과 함께 사용할 수 없는 비책입니다.' });
     }
 };
 

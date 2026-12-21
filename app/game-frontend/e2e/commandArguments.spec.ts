@@ -5274,9 +5274,9 @@ for (const width of [1000, 500]) {
             const editor = page.locator('[data-command-scope="general"]:visible');
             const rows = editor.locator('.action-column > div');
             const picker = page.getByTestId('command-picker');
-            const meter = page.getByRole('region', { name: '개인 전략 에너지' });
-            const strategyTab = picker.getByRole('button', { name: '개인 전략', exact: true });
-            const strategy = picker.getByRole('group', { name: '개인 전략' });
+            const meter = page.getByRole('region', { name: '비책과 기력' });
+            const strategyTab = picker.getByRole('button', { name: '비책', exact: true });
+            const strategy = picker.getByRole('group', { name: '비책' });
             const commandGrid = picker.locator('.command-grid');
             await expect(rows).toHaveCount(15);
             await page.evaluate(async () => {
@@ -5355,8 +5355,12 @@ for (const width of [1000, 500]) {
             await expect(editor.locator('.strategy-badge')).toHaveCount(enabled ? 4 : 0);
             if (enabled) {
                 await expect(meter).toContainText('96 / 192');
-                await expect(meter).toContainText('수비 2턴 남음');
-                await expect(rows.nth(1)).toContainText('공격');
+                await expect(meter.getByRole('progressbar', { name: '현재 기력' })).toHaveAttribute('value', '96');
+                await expect(meter).toContainText('비책 발동 시 기력 48 소모');
+                await expect(meter).toContainText('응전 2턴 남음');
+                await expect(
+                    rows.nth(1).getByRole('button', { name: '2턴 비책 「맹공」 예약 · 변경 또는 취소' })
+                ).toHaveText('맹공');
                 await expect(rows.nth(1).locator('span')).toHaveText('허창 출병');
                 expect(
                     await rows
@@ -5364,10 +5368,10 @@ for (const width of [1000, 500]) {
                         .locator('span')
                         .evaluate((x) => x.scrollWidth <= x.clientWidth + 1)
                 ).toBe(true);
-                await expect(rows.nth(3)).toContainText('내정');
-                await expect(rows.nth(4)).toContainText('수비');
+                await expect(rows.nth(3)).toContainText('독려');
+                await expect(rows.nth(4)).toContainText('응전');
             }
-            // 전략 활성 여부와 무관하게 연필 → 군사 → 첩보 → 도시 → 입력으로 끝난다.
+            // 비책 활성 여부와 무관하게 연필 → 군사 → 첩보 → 도시 → 입력으로 끝난다.
             await editor.getByRole('button', { name: '11턴 명령 입력', exact: true }).click();
             await expect(strategy).toHaveCount(0);
             await expect(strategyTab).toHaveCount(enabled ? 1 : 0);
@@ -5390,7 +5394,7 @@ for (const width of [1000, 500]) {
                 await expect(domestic).toHaveAttribute('aria-pressed', 'true');
                 await expect(strategyTab).toHaveAttribute('aria-pressed', 'false');
                 const categories = picker.locator('.category-list button');
-                await expect(categories).toHaveText(['개인', '내정', '군사', '인사', '계략', '국가', '개인 전략']);
+                await expect(categories).toHaveText(['개인', '내정', '군사', '인사', '계략', '국가', '비책']);
                 const rects = await categories.evaluateAll((buttons) =>
                     buttons.map((button) => {
                         const { top, bottom, right, left } = button.getBoundingClientRect();
@@ -5410,35 +5414,37 @@ for (const width of [1000, 500]) {
                 await expect(commandGrid).toBeVisible();
                 await strategyTab.click();
                 expect(requests.filter((v) => JSON.stringify(v).includes('personalStrategy'))).toHaveLength(0);
-                await expect(strategy).toContainText('장수·성벽 피해 +25% (돌격 중첩)');
-                await expect(strategy).toContainText('3턴 내 첫 방어전');
+                await expect(strategy).toContainText('기력 96 / 192 · 1회 48');
+                await expect(strategy.getByRole('button')).toHaveText(['맹공', '응전', '독려', '비책만 취소']);
+                await expect(strategy).toContainText('맹공 · 장수·성벽 피해 +25% (돌격 중첩)');
+                await expect(strategy).toContainText('응전 · 3턴 내 첫 방어전');
                 await expect(strategy).toContainText('받는 피해 −20% · 주는 피해 +20%');
-                const attack = strategy.getByRole('button', { name: '공격 전략', exact: true });
-                await expect(strategy.getByRole('button', { name: '내정 전략', exact: true })).toBeDisabled();
+                const attack = strategy.getByRole('button', { name: '맹공', exact: true });
+                await expect(strategy.getByRole('button', { name: '독려', exact: true })).toBeDisabled();
                 await editor.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
                 await attack.hover();
                 await attack.focus();
                 await expect(attack).toBeFocused();
                 await editor.screenshot({ path: info.outputPath('picker.png') });
                 await attack.press('Enter');
-                await expect(rows.nth(2)).toContainText('공격');
+                await expect(rows.nth(2)).toContainText('맹공');
                 await page.reload();
-                await expect(rows.nth(2)).toContainText('공격');
+                await expect(rows.nth(2)).toContainText('맹공');
                 await editor.getByRole('button', { name: '3턴 명령 입력', exact: true }).click();
                 await expect(domestic).toHaveAttribute('aria-pressed', 'true');
                 await expect(strategy).toHaveCount(0);
                 await rows.nth(2).getByRole('button').click();
                 await expect(strategyTab).toHaveAttribute('aria-pressed', 'true');
-                await expect(strategy.getByRole('button', { name: '공격 전략', exact: true })).toHaveAttribute(
+                await expect(strategy.getByRole('button', { name: '맹공', exact: true })).toHaveAttribute(
                     'aria-pressed',
                     'true'
                 );
-                await strategy.getByRole('button', { name: '전략만 취소' }).click();
+                await strategy.getByRole('button', { name: '비책만 취소' }).click();
                 await expect(rows.nth(2).locator('.strategy-badge')).toHaveCount(0);
                 await expect(rows.nth(2)).toContainText('허창');
                 await rows.nth(3).getByRole('button').click();
-                await expect(strategy).toContainText('내정 · 성공 확정, 개발량 +70%');
-                await expect(strategy.getByRole('button', { name: '내정 전략' })).toHaveAttribute(
+                await expect(strategy).toContainText('독려 · 성공 확정, 개발량 +70%');
+                await expect(strategy.getByRole('button', { name: '독려' })).toHaveAttribute(
                     'title',
                     /보상·연속 성공 포함/
                 );
@@ -5456,28 +5462,28 @@ for (const width of [1000, 500]) {
             await expect(strategy).toContainText('2칸');
             await editor.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
             await editor.screenshot({ path: info.outputPath('group.png') });
-            await strategy.getByRole('button', { name: '공격 전략', exact: true }).click();
-            await expect(rows.nth(2)).toContainText('공격');
+            await strategy.getByRole('button', { name: '맹공', exact: true }).click();
+            await expect(rows.nth(2)).toContainText('맹공');
             expect(requests.at(-1)).toMatchObject({ turnList: [1, 2], personalStrategy: 'attack' });
             await editor.locator('.index-column button').nth(2).click();
             await editor.locator('.index-column button').nth(3).click();
             await select.click();
             await strategyTab.click();
-            await expect(strategy.getByRole('button', { name: '공격 전략' })).toBeDisabled();
-            await expect(strategy.getByRole('button', { name: '내정 전략' })).toBeDisabled();
-            await expect(strategy.getByRole('button', { name: '수비 전략' })).toBeEnabled();
+            await expect(strategy.getByRole('button', { name: '맹공' })).toBeDisabled();
+            await expect(strategy.getByRole('button', { name: '독려' })).toBeDisabled();
+            await expect(strategy.getByRole('button', { name: '응전' })).toBeEnabled();
             await picker.getByRole('button', { name: '명령 입력 닫기' }).click();
             await editor.getByRole('button', { name: '일반 모드', exact: true }).click();
             await editor.getByRole('button', { name: '펼치기', exact: true }).click();
             await editor.getByRole('button', { name: '30턴 명령 입력', exact: true }).click();
             await strategyTab.click();
-            await strategy.getByRole('button', { name: '수비 전략', exact: true }).click();
-            await expect(rows.nth(29)).toContainText('수비');
+            await strategy.getByRole('button', { name: '응전', exact: true }).click();
+            await expect(rows.nth(29)).toContainText('응전');
             expect(requests.at(-1)).toMatchObject({ turnList: [29], personalStrategy: 'guard' });
             await editor.getByRole('button', { name: '접기', exact: true }).click();
-            await expect(editor.getByRole('button', { name: /펼치기.*전략 1/ })).toBeVisible();
+            await expect(editor.getByRole('button', { name: /펼치기.*비책 1/ })).toBeVisible();
             await page.goto(gamePath('/my-page'));
-            await expect(meter).toContainText('지금 2회분');
+            await expect(meter).toContainText('비책 2회분');
             await expect(meter).toContainText('월 +1');
             const panel = page.locator('[data-general-information-panel]').first();
             await expect(panel).not.toContainText('undefined');
@@ -5518,18 +5524,15 @@ test('personal strategy · a shifted queue never retries the same slot', async (
     const editor = page.locator('[data-command-scope="general"]:visible');
     await editor.getByRole('button', { name: '3턴 명령 입력', exact: true }).click();
     const picker = page.getByTestId('command-picker');
-    await picker.getByRole('button', { name: '개인 전략', exact: true }).click();
-    await expect(picker).toContainText('부족하면 전략만 생략');
-    await picker
-        .getByRole('group', { name: '개인 전략' })
-        .getByRole('button', { name: '공격 전략', exact: true })
-        .click();
+    await picker.getByRole('button', { name: '비책', exact: true }).click();
+    await expect(picker).toContainText('기력 부족 시 비책만 생략');
+    await picker.getByRole('group', { name: '비책' }).getByRole('button', { name: '맹공', exact: true }).click();
     await expect(picker).toContainText('저장 실패');
     await picker.getByRole('button', { name: '군사', exact: true }).click();
-    await picker.getByRole('button', { name: '개인 전략', exact: true }).click();
+    await picker.getByRole('button', { name: '비책', exact: true }).click();
     await expect(picker).toContainText('턴이 변경되었습니다');
-    await expect(picker.getByRole('button', { name: '내정 전략', exact: true })).toBeDisabled();
-    await expect(editor.locator('.action-column > div').nth(2)).toContainText('내정');
+    await expect(picker.getByRole('button', { name: '독려', exact: true })).toBeDisabled();
+    await expect(editor.locator('.action-column > div').nth(2)).toContainText('독려');
     expect(requests.filter((v) => JSON.stringify(v).includes('personalStrategy'))).toHaveLength(1);
 });
 
@@ -5562,7 +5565,7 @@ test('personal strategy · grouped copy, saved orders and mobile taps keep the r
         await action('복사하기');
         await cells.nth(7).tap();
         await action('붙여넣기');
-        await expect(rows.nth(7)).toContainText('공격');
+        await expect(rows.nth(7)).toContainText('맹공');
         await expect(rows.nth(8)).toContainText('허창');
         await expect(rows.nth(8).locator('.strategy-badge')).toHaveCount(0);
         await cells.nth(7).tap();
@@ -5573,9 +5576,9 @@ test('personal strategy · grouped copy, saved orders and mobile taps keep the r
         await cells.nth(10).tap();
         await editor.locator('summary').filter({ hasText: '보관함' }).tap();
         await editor.getByRole('button', { name: '출병 두 번' }).tap();
-        await expect(rows.nth(10)).toContainText('공격');
+        await expect(rows.nth(10)).toContainText('맹공');
         await expect(rows.nth(11).locator('.strategy-badge')).toHaveCount(0);
-        // 화면 하단의 예약을 눌러도 빠른 메뉴가 전략 선택과 부족 안내를 가리지 않는다.
+        // 화면 하단의 예약을 눌러도 빠른 메뉴가 비책 선택과 부족 안내를 가리지 않는다.
         const badge = rows.nth(10).getByRole('button');
         const bottomBar = page.getByLabel('모바일 빠른 메뉴', { exact: true });
         const barTop = await bottomBar.evaluate((bar) => bar.getBoundingClientRect().top);
@@ -5585,27 +5588,24 @@ test('personal strategy · grouped copy, saved orders and mobile taps keep the r
         );
         await badge.tap();
         const picker = page.getByTestId('command-picker');
-        await expect(picker).toContainText('부족하면 전략만 생략');
-        await expect(picker.getByRole('button', { name: '개인 전략', exact: true })).toHaveAttribute(
-            'aria-pressed',
-            'true'
-        );
+        await expect(picker).toContainText('기력 부족 시 비책만 생략');
+        await expect(picker.getByRole('button', { name: '비책', exact: true })).toHaveAttribute('aria-pressed', 'true');
         const popup = await picker.evaluate((el) => el.getBoundingClientRect().toJSON());
         expect(popup.top).toBeGreaterThanOrEqual(0);
         expect(popup.bottom).toBeLessThanOrEqual(barTop);
         const buttons = picker.locator('.strategy-buttons');
         expect(await buttons.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
         await picker.screenshot({ path: info.outputPath('mobile-picker.png') });
-        await picker.getByRole('button', { name: '전략만 취소' }).tap();
+        await picker.getByRole('button', { name: '비책만 취소' }).tap();
         await expect(rows.nth(10).locator('.strategy-badge')).toHaveCount(0);
         await expect(rows.nth(10)).toContainText('허창');
         await cells.nth(10).tap();
         await editor.getByRole('button', { name: /명령 선택/ }).tap();
-        const tab = picker.getByRole('button', { name: '개인 전략', exact: true });
+        const tab = picker.getByRole('button', { name: '비책', exact: true });
         await expect(tab).toHaveAttribute('aria-pressed', 'false');
         await tab.tap();
-        await picker.getByRole('button', { name: '공격 전략', exact: true }).tap();
-        await expect(rows.nth(10)).toContainText('공격');
+        await picker.getByRole('button', { name: '맹공', exact: true }).tap();
+        await expect(rows.nth(10)).toContainText('맹공');
     } finally {
         await context.close();
     }

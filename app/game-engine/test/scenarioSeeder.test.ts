@@ -959,11 +959,11 @@ describeDb('scenario database seed', () => {
             world.executeGeneralTurn(world.getGeneralById(1)!);
             const logs = world.peekDirtyState().logs.map((log) => log.text);
             expect(
-                logs.filter((text) => text.includes('공격 전략 발동')),
+                logs.filter((text) => text.includes('비책 「맹공」 발동')),
                 logs.join('\n')
             ).toHaveLength(1);
             expect(logs).toContainEqual(expect.stringContaining('장수·성벽 상대 피해 +25%'));
-            expect(logs.filter((text) => text.includes('수비 전략 소진'))).toEqual([
+            expect(logs.filter((text) => text.includes('비책 「응전」 소진'))).toEqual([
                 expect.stringContaining('이번 방어전 받는 피해 −20% · 주는 피해 +20%'),
             ]);
             expect(world.getGeneralById(1)?.meta.personalStrategy).toMatchObject({ energy: 48 });
@@ -1011,7 +1011,7 @@ describeDb('scenario database seed', () => {
             await store.loadAll();
             expect(store.getGeneralTurn(1, 0)).toMatchObject({ action: 'che_농지개간', personalStrategy: 'domestic' });
             expect(store.getGeneralTurn(1, 29)).toEqual({ action: '휴식', args: {} });
-            expect(await db.logEntry.count({ where: { text: { contains: '공격 전략 발동' } } })).toBe(1);
+            expect(await db.logEntry.count({ where: { text: { contains: '비책 「맹공」 발동' } } })).toBe(1);
         } finally {
             await connector.disconnect();
         }
