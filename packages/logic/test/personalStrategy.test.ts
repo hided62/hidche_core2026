@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { canPairPersonalStrategy } from '@sammo-ts/common';
+import { developCityValue } from '../src/economy/cityDevelopment.js';
 import { PersonalStrategyConfigSchema } from '../src/resources/scenarioSchema.js';
 import {
     PersonalStrategyTurn,
@@ -74,7 +75,7 @@ describe('Bichaek personal strategy', () => {
     });
     it('spends four times at capacity but never for a substituted order or ineffective development', () => {
         let meta: GeneralMeta = { killturn: 100, personalStrategy: full };
-        const execute = (replaced = false, current = 990) => {
+        const execute = (replaced = false, current = 990, gain = 8) => {
             const turn = new PersonalStrategyTurn(
                 rules,
                 'domestic',
@@ -82,13 +83,13 @@ describe('Bichaek personal strategy', () => {
                 'che_상업투자',
                 replaced
             );
-            const value = turn.develop(current, 8, 1000, Math.min(1000, current + 8));
+            const value = turn.develop(current, gain, 1000, developCityValue(current, 1000, gain));
             meta = turn.settle(meta, true, () => {});
             return [value, readPersonalStrategy(meta, rules).energy];
         };
         expect(execute(true)).toEqual([998, 192]);
-        expect(execute(false, 992)).toEqual([1000, 192]);
-        for (const remaining of [144, 96, 48, 0]) expect(execute()).toEqual([1000, remaining]);
+        expect(execute(false, 1000, 1)).toEqual([1000, 192]);
+        for (const remaining of [144, 96, 48, 0]) expect(execute()).toEqual([1001, remaining]);
         expect(execute()).toEqual([998, 0]);
     });
     it('protects every phase of the first battle only and charges once across multiple defenders', () => {

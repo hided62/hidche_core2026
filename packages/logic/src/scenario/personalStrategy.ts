@@ -7,6 +7,7 @@ import {
 } from '@sammo-ts/common';
 import { PersonalStrategyConfigSchema, type PersonalStrategyRules } from '../resources/scenarioSchema.js';
 import { DIPLOMACY_STATE } from '../diplomacy/constants.js';
+import { developCityValue } from '../economy/cityDevelopment.js';
 import type { GeneralMeta } from '../domain/entities.js';
 
 export type { PersonalStrategyRules } from '../resources/scenarioSchema.js';
@@ -74,9 +75,9 @@ export class PersonalStrategyTurn {
 
     develop(current: number, appliedScore: number, maximum: number, base: number, forcedSuccess = false): number {
         if (this.active !== 'domestic') return base;
-        // 도시 상한에 걸려도 실패·보통을 성공으로 바꾸면 장수 보상과 연속 기록에 이득이 생긴다.
+        // 독려를 합한 전선 보정 후 점수에서 한도 초과분을 한 번만 줄인다. 기력 판정에는 실제 증가량 차이를 쓴다.
         this.forcedSuccess = forcedSuccess;
-        const boosted = Math.min(maximum, Math.round(current + appliedScore * (1 + this.rules.domesticPercent / 100)));
+        const boosted = developCityValue(current, maximum, appliedScore * (1 + this.rules.domesticPercent / 100));
         this.extraDevelopment = Math.max(0, boosted - base);
         return base + this.extraDevelopment;
     }
@@ -135,9 +136,7 @@ export class PersonalStrategyTurn {
                 break;
             case 'domestic':
                 if (!this.forcedSuccess && !this.extraDevelopment) return skip('이미 성공했고 추가 개발량이 없습니다.');
-                detail = this.extraDevelopment
-                    ? `성공 확정 · 개발량 추가 +${this.extraDevelopment}`
-                    : '성공 확정 · 개발 상한 도달';
+                detail = this.extraDevelopment ? `성공 확정 · 개발량 추가 +${this.extraDevelopment}` : '성공 확정';
                 break;
         }
         state.energy -= this.rules.cost;
