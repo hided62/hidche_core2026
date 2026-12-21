@@ -107,7 +107,8 @@ export const createRaiseDisasterHandler = (options: {
             if (city.securityMax <= 0) {
                 throw new Error(`RaiseDisaster requires positive securityMax (cityId=${city.id})`);
             }
-            const securityRatio = city.security / city.securityMax;
+            // 초과 치안으로 재난이 면제되거나 풍년 확률이 계속 높아지지 않도록 선정 확률만 제한한다.
+            const securityRatio = Math.min(1, city.security / city.securityMax);
             const probability = isGood ? 0.02 + securityRatio * 0.05 : 0.06 - securityRatio * 0.05;
             return rng.nextBool(probability);
         });
