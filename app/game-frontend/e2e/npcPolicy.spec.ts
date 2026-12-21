@@ -242,6 +242,13 @@ const gotoPolicy = async (page: Page) => {
     await page.goto('npc-control');
 };
 
+// 웹 글꼴이 늦게 적용되면 끌기 도중 행 높이가 바뀌어 Sortable 판정이 흔들릴 수 있다.
+const waitForWebFonts = async (page: Page) => {
+    await page.evaluate(async () => {
+        await document.fonts.ready;
+    });
+};
+
 const screenshot = async (page: Page, name: string) => {
     if (!artifactRoot) return;
     await mkdir(artifactRoot, { recursive: true });
@@ -314,6 +321,7 @@ test('발령 비활성화와 징병 우선순위를 저장한 뒤 새로고침�
     const history = page.getByRole('region', { name: 'NPC 정책 변경 이력', exact: true });
     await expect(history.getByRole('button', { name: '버전 2', exact: true })).toBeVisible();
     const nationPanel = page.locator('.priority-panel').first();
+    await waitForWebFonts(page);
     await nationPanel
         .locator('.priority-column')
         .nth(1)
@@ -328,6 +336,7 @@ test('발령 비활성화와 징병 우선순위를 저장한 뒤 새로고침�
     await active
         .locator('.priority-list')
         .evaluate((element) => element.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    await waitForWebFonts(page);
     await touchDrag(page, active.getByText('징병', { exact: true }), active.getByText('출병', { exact: true }), {
         targetYRatio: 0.1,
     });
@@ -426,6 +435,7 @@ test('desktop geometry, typography, textures, drag, focus, tooltip, and successf
     await expect.poll(() => help.evaluate((element) => getComputedStyle(element, '::after').opacity)).toBe('1');
 
     const active = page.locator('.priority-panel').first().locator('.priority-column').nth(1).getByText('불가침제의');
+    await waitForWebFonts(page);
     await active.dragTo(
         page.locator('.priority-panel').first().locator('.priority-column').first().locator('.priority-list')
     );
@@ -523,6 +533,7 @@ test('physical mobile touch reorders NPC priority across active and inactive lis
         const nationPanel = mobilePage.locator('.priority-panel').first();
         const activeList = nationPanel.locator('.priority-column').nth(1).locator('.priority-list');
         const activeRows = activeList.locator('.priority-item');
+        await waitForWebFonts(mobilePage);
         await touchDrag(mobilePage, activeRows.nth(0), activeRows.nth(3), { targetYRatio: 0.9 });
         await expect
             .poll(() => activeList.locator('.priority-item .priority_info > span:nth-child(2)').first().textContent())
@@ -530,6 +541,7 @@ test('physical mobile touch reorders NPC priority across active and inactive lis
 
         const activeItem = activeList.getByText('불가침제의', { exact: true });
         const inactiveList = nationPanel.locator('.priority-column').first().locator('.priority-list');
+        await waitForWebFonts(mobilePage);
         await touchDrag(mobilePage, activeItem, inactiveList.locator('.inactive-header'));
 
         await expect(inactiveList.getByText('불가침제의', { exact: true })).toBeVisible();
@@ -552,6 +564,7 @@ test('a read-level user may edit drafts but cannot reset, revert, or submit them
     const nationPanel = page.locator('.priority-panel').first();
     const activePriority = nationPanel.locator('.priority-column').nth(1).getByText('불가침제의');
     const inactivePriorityList = nationPanel.locator('.priority-column').first().locator('.priority-list');
+    await waitForWebFonts(page);
     await activePriority.dragTo(inactivePriorityList);
     await expect(inactivePriorityList.getByText('불가침제의')).toBeVisible();
 

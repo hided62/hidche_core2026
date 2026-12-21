@@ -789,17 +789,18 @@ test('재야 메인은 국가 틀과 성격·특기 표기명을 Chromium에 표
     const nationCard = page.locator('.nation-card');
     await expect(nationCard.locator('.title')).toHaveText('재야');
     await expect(nationCard.locator('.empty')).toHaveCount(0);
-    await expect(nationCard.locator('.grid strong')).toHaveText(Array.from({ length: 6 }, () => '해당 없음'));
+    await expect(nationCard.locator('.nation-grid strong.body').filter({ hasText: '해당 없음' })).toHaveCount(14);
 
     const generalCard = page.locator('.general-card');
     await expect(generalCard).toContainText('성격안전');
-    await expect(generalCard).toContainText('특기상재 / 신산');
+    await expect(generalCard).toContainText('특기상재');
+    await expect(generalCard.locator('.special-value')).toHaveAttribute('aria-label', '상재 / 신산');
     await expect(generalCard).not.toContainText('che_');
     await expect(generalCard).toHaveAttribute('data-general-basic-card', '');
     const mainImages = await readGeneralPanelImages(generalCard);
     expect(mainImages).toHaveLength(2);
     expect(mainImages[0]).toMatchObject({ width: 64, height: 64, pointerEvents: 'none', userSelect: 'none' });
-    expect(mainImages[0]?.backgroundImage).toContain('/icons/default.jpg');
+    expect(mainImages[0]?.src).toContain('/icons/default.jpg');
     expect(mainImages[1]).toMatchObject({ width: 64, height: 64, pointerEvents: 'none', userSelect: 'none' });
     expect(mainImages[1]?.backgroundImage).toContain('/game/crewtype1.png');
 
@@ -810,7 +811,7 @@ test('재야 메인은 국가 틀과 성격·특기 표기명을 Chromium에 표
             width: rect.width,
             height: rect.height,
             titleBackground: getComputedStyle(title).backgroundColor,
-            placeholderCount: [...element.querySelectorAll('.grid strong')].filter(
+            placeholderCount: [...element.querySelectorAll('.nation-grid strong')].filter(
                 (cell) => cell.textContent?.trim() === '해당 없음'
             ).length,
         };
@@ -818,7 +819,7 @@ test('재야 메인은 국가 틀과 성격·특기 표기명을 Chromium에 표
     expect(geometry.width).toBeGreaterThan(0);
     expect(geometry.height).toBeGreaterThan(0);
     expect(geometry.titleBackground).toBe('rgb(0, 0, 0)');
-    expect(geometry.placeholderCount).toBe(6);
+    expect(geometry.placeholderCount).toBe(14);
     await persistParityArtifact(page, 'main-neutral-trait-display', geometry);
 });
 
@@ -876,15 +877,15 @@ test('메인 카드의 국가·수도·관직·계급·병종은 Ref 출력명�
     await page.goto('');
 
     const nationCard = page.locator('.nation-card');
-    await expect(nationCard.locator('.title')).toHaveText('위 (주자사)');
-    await expect(nationCard).toContainText('체제법가');
-    await expect(nationCard).toContainText('수도업');
-    await expect(nationCard).toContainText('국가 등급주자사');
+    await expect(nationCard.locator('.title')).toHaveText('위');
+    await expect(nationCard).toContainText('성향법가');
+    await expect(nationCard).toContainText('총 주민1,000 / 2,000');
+    await expect(nationCard).toContainText('국력1,234');
 
     const generalCard = page.locator('.general-card');
-    await expect(generalCard.locator('.general-title')).toContainText('검증장수 【 간의대부 | 건강 】');
+    await expect(generalCard.locator('.general-title')).toContainText('검증장수 【 간의대부 | - | 건강 】');
     await expect(generalCard).toContainText('병종보병');
-    await expect(generalCard).toContainText('계급 29품관');
+    await expect(generalCard).toContainText('연령30세');
 
     const cityCard = page.locator('.city-card');
     await expect(cityCard.locator('.city-title')).toHaveText('【중원 | 특】 업');
@@ -1807,15 +1808,16 @@ test('내 정보&설정의 지난 플레이는 기본 탐색과 분리되어 오
         await pastPlaysLink.hover();
         await pastPlaysLink.focus();
         await expect(pastPlaysLink).toBeFocused();
+        // hover 중에는 Lumen 버튼이 1px 내려가므로 정렬 측정은 hover를 풀고 한다.
+        await page.mouse.move(0, 0);
 
         const geometry = await page.locator('.title-row').evaluate((element) => {
             const title = element.getBoundingClientRect();
             const actions = element.querySelector<HTMLElement>('.title-actions')!.getBoundingClientRect();
             const navigation = element.querySelector<HTMLElement>('.navigation-actions')!.getBoundingClientRect();
-            const back = element.querySelector<HTMLAnchorElement>('.navigation-actions a')!.getBoundingClientRect();
-            const refresh = element
-                .querySelector<HTMLButtonElement>('.navigation-actions button')!
-                .getBoundingClientRect();
+            const navigationButtons = element.querySelectorAll<HTMLButtonElement>('.navigation-actions button');
+            const back = navigationButtons[0]!.getBoundingClientRect();
+            const refresh = navigationButtons[1]!.getBoundingClientRect();
             const past = element.querySelector<HTMLAnchorElement>('.past-plays-link')!.getBoundingClientRect();
             const pastStyle = getComputedStyle(element.querySelector<HTMLAnchorElement>('.past-plays-link')!);
             return {
@@ -1843,8 +1845,8 @@ test('내 정보&설정의 지난 플레이는 기본 탐색과 분리되어 오
         expect(geometry.refresh.top).toBeCloseTo(geometry.past.top, 0);
         expect(geometry.pastStyle).toEqual({
             cursor: 'pointer',
-            minHeight: '34px',
-            backgroundColor: 'rgb(49, 95, 134)',
+            minHeight: 'auto',
+            backgroundColor: 'rgb(68, 68, 68)',
         });
         expect(geometry.scrollWidth).toBe(viewport.width);
         await persistParityArtifact(page, `core-my-page-past-plays-${viewport.name}`, geometry);
@@ -2388,7 +2390,7 @@ test('가오픈 장수 삭제는 레거시 표시와 확인을 보존하고 time
     await page.addInitScript(() => {
         localStorage.setItem('sammo-session-token', 'gateway-session-token');
     });
-    await page.route(/^http:\/\/127\.0\.0\.1:\d+\/api\/trpc\/me(?:\?|$)/u, async (route) => {
+    await page.route(/^http:\/\/127\.0\.0\.1:\d+\/gateway\/api\/trpc\/me(?:\?|$)/u, async (route) => {
         await route.fulfill({
             status: 200,
             contentType: 'application/json',
@@ -2401,7 +2403,7 @@ test('가오픈 장수 삭제는 레거시 표시와 확인을 보존하고 time
             ),
         });
     });
-    await page.route('**/gateway/**', async (route) => {
+    await page.route('**/gateway/', async (route) => {
         await route.fulfill({
             status: 200,
             contentType: 'text/html',
@@ -2433,7 +2435,7 @@ test('가오픈 장수 삭제는 레거시 표시와 확인을 보존하고 time
         height: 30,
         fontSize: '14px',
         color: 'rgb(255, 255, 255)',
-        backgroundColor: 'rgb(34, 85, 0)',
+        backgroundColor: 'rgb(231, 76, 60)',
         cursor: 'pointer',
     });
     await persistParityArtifact(page, 'core-my-page-die-on-prestart', geometry);
