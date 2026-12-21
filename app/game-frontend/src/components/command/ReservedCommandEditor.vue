@@ -83,7 +83,8 @@ const reservedCount = computed(() => (strategy.value ? props.rows.filter((row) =
 const strategyPending = ref(false);
 const strategyFailed = ref(false);
 const pickerRevision = ref(0);
-const strategyMenu = ref<HTMLDetailsElement | null>(null);
+// 개인 전략은 현재 입력창에서만 선택한다. 다음 턴의 기본 분류는 마지막 일반 명령을 유지한다.
+const strategyOpen = ref(false);
 const storage = shallowRef<CommandStorage | null>(null);
 const editMode = ref(false);
 const activeCategory = ref('');
@@ -126,12 +127,13 @@ watch(
     }
 );
 
-watch([editMode, activeCategory], () => {
+watch([editMode, activeCategory], ([editing], [wasEditing]) => {
     if (!storage.value) return;
     storage.value.editMode = editMode.value;
     storage.value.activeCategory = activeCategory.value;
     storage.value.saveState();
-    if (editMode.value) quickTarget.value = null;
+    if (editing !== wasEditing && strategyOpen.value) closePicker();
+    else if (editing && !wasEditing) quickTarget.value = null;
 });
 
 const scopedTable = computed<CommandTable | null>(() => {
@@ -218,7 +220,8 @@ const anchoredPickerStyle = (turnIndex?: number): Record<string, string> | undef
     const queue = editor.querySelector<HTMLElement>('.queue-area');
     return queue ? { top: 'auto', bottom: `${editorRect.bottom - queue.getBoundingClientRect().bottom}px` } : undefined;
 };
-const openPicker = (turnIndex?: number) => {
+const openPicker = (turnIndex: number | undefined, showStrategy: boolean) => {
+    strategyOpen.value = showStrategy;
     pickerRevision.value = props.revision;
     strategyFailed.value = false;
     quickPickerStyle.value = anchoredPickerStyle(turnIndex);
@@ -231,6 +234,7 @@ const openPicker = (turnIndex?: number) => {
 };
 const closePicker = () => {
     pickerOpen.value = false;
+    strategyOpen.value = false;
     quickTarget.value = null;
     selectedCommand.value = null;
     commandInputSnapshot.value = null;
@@ -313,29 +317,34 @@ const trapOverlayFocus = (event: KeyboardEvent) => {
         first.focus();
     }
 };
-const togglePicker = (turnIndex?: number) => {
-    const target = turnIndex ?? null;
-    if (pickerOpen.value && quickTarget.value === target) {
-        closePicker();
+const togglePicker = (turnIndex?: number, showStrategy = false) => {
+    if (pickerOpen.value && quickTarget.value === (turnIndex ?? null)) {
+        // 같은 턴의 연필과 배지를 오갈 때도 처음 읽은 예약 버전으로 충돌을 검사한다.
+        if (strategyOpen.value !== showStrategy) strategyOpen.value = showStrategy;
+        else closePicker();
         return;
     }
-    openPicker(turnIndex);
+    openPicker(turnIndex, showStrategy);
 };
+// 행 바로 아래의 위치를 유지한 채 화면 밖이나 모바일 빠른 메뉴에 가려진 부분만 드러낸다.
+watch(
+    [strategyOpen, quickTarget],
+    ([open]) => {
+        if (open) pickerElement.value?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+    },
+    { flush: 'post' }
+);
+
 const hiddenStrategyCount = computed(() =>
     strategy.value && !expanded.value
         ? props.rows.slice(collapsedRowCount).filter((row) => row.personalStrategy).length
         : 0
 );
-const strategyRows = (single: number | null) =>
-    (single === null ? selectedIndices() : [single]).flatMap((index) => props.rows[index] ?? []);
-const captureMenuRevision = () => {
-    if (strategyMenu.value?.open) {
-        pickerRevision.value = props.revision;
-        strategyFailed.value = false;
-    }
-};
-const saveStrategy = (personalStrategy: PersonalStrategy | null, single: number | null) => {
-    const rows = strategyRows(single);
+const strategyRows = computed(() =>
+    (quickTarget.value === null ? selectedIndices() : [quickTarget.value]).flatMap((index) => props.rows[index] ?? [])
+);
+const saveStrategy = (personalStrategy: PersonalStrategy | null) => {
+    const rows = strategyRows.value;
     if (strategyPending.value || !strategy.value || !rows.length || props.revision !== pickerRevision.value) return;
     const turnList = rows.map((row) => row.index);
     const recent = extractPattern(props.rows, turnList);
@@ -353,7 +362,6 @@ const saveStrategy = (personalStrategy: PersonalStrategy | null, single: number 
             }
             for (const entry of recent) storage.value?.pushRecent({ ...entry, personalStrategy, turnList: [0] });
             touchMenus();
-            if (strategyMenu.value) strategyMenu.value.open = false;
             releaseSelection();
             closePicker();
         },
@@ -673,9 +681,9 @@ const clickOutsideMenu = (event: Event) => {
             </aside>
 
             <div v-if="editMode" class="advanced-actions">
-                <details ref="strategyMenu" class="legacy-menu selected-menu" @toggle="captureMenuRevision">
+                <details class="legacy-menu selected-menu">
                     <summary>선택한 턴을</summary>
-                    <div class="menu-items" :class="{ 'with-strategy': strategy }">
+                    <div class="menu-items">
                         <button
                             @click="
                                 cut();
@@ -751,16 +759,6 @@ const clickOutsideMenu = (event: Event) => {
                         >
                             뒤로 밀기
                         </button>
-                        <PersonalStrategyPicker
-                            v-if="strategy"
-                            :status="strategy"
-                            :reserved-count="reservedCount"
-                            :rows="strategyRows(null)"
-                            :pending="strategyPending"
-                            :failed="strategyFailed"
-                            :stale="pickerRevision !== revision"
-                            @choose="saveStrategy($event, null)"
-                        />
                     </div>
                 </details>
                 <button
@@ -773,7 +771,7 @@ const clickOutsideMenu = (event: Event) => {
             </div>
 
             <div class="queue-area">
-                <div class="queue-grid" :class="{ advanced: editMode }">
+                <div class="queue-grid" :class="{ advanced: editMode, 'with-strategy': strategy }">
                     <DragSelect
                         v-if="editMode"
                         v-slot="{ selected: draggingSelection }"
@@ -850,7 +848,7 @@ const clickOutsideMenu = (event: Event) => {
                                 :data-strategy="row.personalStrategy"
                                 :aria-label="`${row.index + 1}턴 ${STRATEGY_LABEL[row.personalStrategy]} 전략 예약 · 변경 또는 취소`"
                                 :title="`${STRATEGY_LABEL[row.personalStrategy]} 전략 예약`"
-                                @click="togglePicker(row.index)"
+                                @click="togglePicker(row.index, true)"
                             >
                                 {{ STRATEGY_LABEL[row.personalStrategy] }}
                             </button>
@@ -964,6 +962,7 @@ const clickOutsideMenu = (event: Event) => {
                 </header>
                 <template v-if="!selectedCommand">
                     <CommandSelectForm
+                        v-model:strategy-open="strategyOpen"
                         :command-table="scopedTable"
                         :loading="props.loading"
                         :scope="props.scope"
@@ -971,17 +970,19 @@ const clickOutsideMenu = (event: Event) => {
                         :allow-blocked="true"
                         @update:active-category="activeCategory = $event"
                         @select="selectCommand"
-                    />
-                    <PersonalStrategyPicker
-                        v-if="strategy"
-                        :status="strategy"
-                        :reserved-count="reservedCount"
-                        :rows="strategyRows(quickTarget)"
-                        :pending="strategyPending"
-                        :failed="strategyFailed"
-                        :stale="pickerRevision !== revision"
-                        @choose="saveStrategy($event, quickTarget)"
-                    />
+                    >
+                        <template v-if="strategy" #strategy>
+                            <PersonalStrategyPicker
+                                :status="strategy"
+                                :reserved-count="reservedCount"
+                                :rows="strategyRows"
+                                :pending="strategyPending"
+                                :failed="strategyFailed"
+                                :stale="pickerRevision !== revision"
+                                @choose="saveStrategy"
+                            />
+                        </template>
+                    </CommandSelectForm>
                 </template>
                 <template v-else>
                     <div v-if="!isArgumentOverlay || selectedCommand.reason" class="selected-command">
@@ -1181,6 +1182,13 @@ const clickOutsideMenu = (event: Event) => {
 .queue-grid.advanced {
     grid-template-columns: 34px 75px 40px minmax(0, 1fr);
 }
+/* 체 5기에서는 날짜와 HH:mm의 양쪽 여백을 확보하고 모드 전환 시 명령 열 폭을 유지한다. */
+.queue-grid.with-strategy {
+    grid-template-columns: 77px 46px minmax(0, 1fr) 34px;
+}
+.queue-grid.with-strategy.advanced {
+    grid-template-columns: 34px 77px 46px minmax(0, 1fr);
+}
 .index-column,
 .date-column,
 .time-column,
@@ -1251,14 +1259,30 @@ const clickOutsideMenu = (event: Event) => {
 }
 .action-column > div.has-strategy {
     grid-template-columns: minmax(0, 1fr) 36px;
-    column-gap: 2px;
+    column-gap: 1px;
 }
-.action-column > div.has-strategy > span {
+/* 긴 명령은 배지와 시각을 침범하지 않고 기존 행 안에서 두 줄까지 읽을 수 있다. */
+.queue-grid.with-strategy .action-column > div:not(:has(small)) {
+    padding-block: 0;
+}
+.queue-grid.with-strategy .action-column > div:not(:has(small)) > span {
     min-width: 0;
     max-width: 100%;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
     overflow: hidden;
-    text-overflow: ellipsis;
-    font-size: var(--sammo-font-size-normal);
+    white-space: normal;
+    text-align: center;
+    text-wrap: balance;
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+    line-height: 14px;
+    padding-block: 1px;
+}
+.queue-grid.with-strategy.advanced .action-column > div:not(:has(small)) > span {
+    line-height: 13px;
+    padding-block: 2px 1px;
 }
 .action-column > div.has-strategy > span.recruitment {
     font-size: var(--sammo-font-size-small);
@@ -1308,10 +1332,6 @@ const clickOutsideMenu = (event: Event) => {
 }
 .strategy-badge:active {
     filter: brightness(0.85);
-}
-.menu-items.with-strategy {
-    width: 258px;
-    max-height: min(475px, 78dvh);
 }
 .action-column > div.autonomous {
     color: #aaffff;
@@ -1428,6 +1448,9 @@ const clickOutsideMenu = (event: Event) => {
 .reserved-command-editor:not(.compact) .command-picker {
     max-height: none;
     overflow: visible;
+}
+.mobile .command-picker {
+    scroll-margin-block-end: calc(61px + env(safe-area-inset-bottom));
 }
 .command-picker > header {
     display: flex;
