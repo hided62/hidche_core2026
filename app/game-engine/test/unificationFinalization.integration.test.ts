@@ -545,15 +545,19 @@ integration('unification finalization transaction', () => {
             });
             expect((await db.auction.findUniqueOrThrow({ where: { id: resourceAuction.id } })).status).toBe('OPEN');
             expect(await db.auctionBid.count({ where: { auctionId: uniqueAuction.id } })).toBe(2);
-            const cancellationMessage = await db.message.findFirstOrThrow({ where: { mailbox: fixtureId } });
-            expect(cancellationMessage).toMatchObject({
+            // 같은 우편함에 이민족 소환 제안도 저장된다. 반환 순서에 관계없이 해당 경매 취소가 한 건인지 확인한다.
+            const cancellationMessages = await db.message.findMany({
+                where: {
+                    mailbox: fixtureId,
+                    message: { path: ['text'], equals: `${uniqueAuction.id}번 논어 경매가 취소되었습니다.` },
+                },
+            });
+            expect(cancellationMessages).toHaveLength(1);
+            expect(cancellationMessages[0]).toMatchObject({
                 mailbox: fixtureId,
                 src: 0,
                 dest: fixtureId,
                 time: new Date('0190-07-01T00:00:00.000Z'),
-            });
-            expect(cancellationMessage.message).toMatchObject({
-                text: `${uniqueAuction.id}번 논어 경매가 취소되었습니다.`,
             });
             expect(await db.event.count({ where: { id: fixtureId } })).toBe(1);
             expect(
