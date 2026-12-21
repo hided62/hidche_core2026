@@ -956,6 +956,8 @@ const install = async (
         });
     });
     await page.route('**/game/**', async (route) => {
+        // Vite의 /@fs/.../dist/game/personalStrategy.js도 이 패턴에 걸린다.
+        if (route.request().resourceType() !== 'image') return route.fallback();
         const relativePath = decodeURIComponent(new URL(route.request().url()).pathname.split('/game/')[1] ?? '');
         try {
             await route.fulfill({
@@ -998,7 +1000,14 @@ const install = async (
                         : { kind: 'unchanged', revision: 'CCCCCCCCCCCCCCCCCCCCCC' },
                 });
             }
-            if (name === 'world.getState') return response({ currentYear: 200, currentMonth: 1, meta: {} });
+            if (name === 'world.getState')
+                return response({
+                    currentYear: 200,
+                    currentMonth: 1,
+                    tickSeconds: recoveryClock ? 3600 : 600,
+                    config: { npcMode: 0, environment: {} },
+                    meta: {},
+                });
             if (name === 'general.ensureDieOnPrestartStatus') return response({ allowed: false });
             if (name === 'general.getMyLog') return response([]);
             if (name === 'general.me') return response(currentGeneralContext);
@@ -1015,7 +1024,16 @@ const install = async (
             if (name === 'auth.status') return response({ ok: true });
             if (name === 'lobby.info')
                 return response({
+                    ...(strategyFixture
+                        ? {
+                              profile: gameProfile.split(':')[0],
+                              gameIdx: 7,
+                              scenarioTitle: '비책',
+                              otherTextInfo: '랜덤 임관',
+                          }
+                        : {}),
                     myGeneral: { id: generalId, name: '장수' },
+                    autorunUser: null,
                     year: 200,
                     month: 1,
                     turnTerm: recoveryClock ? 60 : 10,
@@ -5279,6 +5297,10 @@ for (const width of [1000, 500]) {
             const strategy = picker.getByRole('group', { name: '비책' });
             const commandGrid = picker.locator('.command-grid');
             await expect(rows).toHaveCount(15);
+            if (enabled) {
+                await expect(page.locator('h1.game-shell__title')).toHaveText(/^비책 \S+섭 7기$/u);
+                await expect(page.getByRole('region', { name: '게임 진행 정보' })).toContainText('랜덤 임관');
+            }
             await page.evaluate(async () => {
                 await document.fonts.ready;
                 await Promise.all([...document.images].map((img) => img.decode().catch(() => {})));
