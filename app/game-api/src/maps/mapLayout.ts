@@ -1,6 +1,8 @@
+import { asRecord } from '@sammo-ts/common';
 import { loadScenarioDefinitionById } from '@sammo-ts/game-engine/scenario/scenarioLoader.js';
 import type { ScenarioDefinition } from '@sammo-ts/logic';
 
+import type { GameApiContext, WorldStateRow } from '../context.js';
 import { loadMapDefinitionByName, loadRegionDisplayMapByName } from './mapDefinition.js';
 
 export interface MapLayoutCity {
@@ -104,4 +106,24 @@ export const loadMapLayoutByName = async (
 export const loadMapLayout = async (scenario: string, options: MapLayoutLoaderOptions = {}): Promise<MapLayout> => {
     const mapName = await resolveMapName(scenario, options.loadScenario ?? loadScenarioDefinitionById);
     return loadMapLayoutByName(mapName, options);
+};
+
+// 서버별 배포에서는 현재 기수의 시나리오 파일이 Gateway 리소스에 없을 수 있다.
+// 턴 엔진과 같은 설치 당시의 지도를 우선하고, 지도명이 없는 이전 월드만 파일을 조회한다.
+export const loadWorldMapLayout = async (
+    world: Pick<WorldStateRow, 'config' | 'scenarioCode'> | null,
+    profileScenario: string
+): Promise<MapLayout> => {
+    const config = asRecord(world?.config);
+    for (const mapName of [asRecord(config.environment).mapName, asRecord(config.map).mapName]) {
+        if (typeof mapName === 'string' && mapName.trim()) {
+            return loadMapLayoutByName(mapName.trim());
+        }
+    }
+    return loadMapLayout(world?.scenarioCode?.trim() || profileScenario);
+};
+
+export const loadCurrentMapLayout = async (ctx: Pick<GameApiContext, 'db' | 'profile'>): Promise<MapLayout> => {
+    const world = await ctx.db.worldState.findFirst({ select: { config: true, scenarioCode: true } });
+    return loadWorldMapLayout(world, ctx.profile.scenario);
 };

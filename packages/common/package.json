@@ -26,6 +26,10 @@
             "types": "./dist/auth/gameSessionTransfer.d.ts",
             "default": "./dist/auth/gameSessionTransfer.js"
         },
+        "./game/personalStrategy": {
+            "types": "./dist/game/personalStrategy.d.ts",
+            "default": "./dist/game/personalStrategy.js"
+        },
         "./gateway/profileStatus": {
             "types": "./dist/gateway/profileStatus.d.ts",
             "default": "./dist/gateway/profileStatus.js"

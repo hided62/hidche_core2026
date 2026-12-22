@@ -32,13 +32,19 @@ export const extractPattern = (rows: ReservedCommandRow[], selection: number[]):
         const row = rows[index];
         if (!row) continue;
         const args = cloneArgs(row.args);
-        const key = JSON.stringify([row.action, args]);
+        const key = JSON.stringify([row.action, args, row.personalStrategy]);
         const relative = index - first;
         const existing = grouped.get(key);
         if (existing) {
             existing.turnList.push(relative);
         } else {
-            grouped.set(key, { turnList: [relative], action: row.action, args, label: row.label });
+            grouped.set(key, {
+                turnList: [relative],
+                action: row.action,
+                args,
+                label: row.label,
+                ...(row.personalStrategy ? { personalStrategy: row.personalStrategy } : {}),
+            });
         }
     }
     return [...grouped.values()];
@@ -80,7 +86,12 @@ export const moveQueueRange = (
     const first = selection[0] ?? 0;
     const last = selection.at(-1) ?? first;
     const width = last - first + 1;
-    const next = rows.map((row) => ({ action: row.action, args: cloneArgs(row.args), label: row.label }));
+    const next = rows.map((row) => ({
+        action: row.action,
+        args: cloneArgs(row.args),
+        label: row.label,
+        ...(row.personalStrategy ? { personalStrategy: row.personalStrategy } : {}),
+    }));
     if (direction === 'pull') {
         for (let index = first; index < rows.length - width; index += 1) next[index] = next[index + width]!;
         for (let index = Math.max(first, rows.length - width); index < rows.length; index += 1) {
@@ -94,6 +105,12 @@ export const moveQueueRange = (
     }
     return next.map((entry, index) => ({ turnList: [index], ...entry }));
 };
+
+// 패턴의 빈 전략은 대상 칸도 비운다. 일반 명령 편집은 필드를 생략해 해당 칸의 비책을 유지한다.
+export const prepareCommandPattern = (entries: CommandPatternEntry[], enabled: boolean): CommandPatternEntry[] =>
+    entries.map(({ personalStrategy, ...entry }) =>
+        enabled ? { ...entry, personalStrategy: personalStrategy ?? null } : entry
+    );
 
 export const generalTurnEditorModeStorageKey = (profile: string | undefined, appBasePath: string): string => {
     const runtimeProfile = profile?.trim().split(':', 1)[0];
@@ -134,7 +151,7 @@ export class CommandStorage {
 
     private load(): void {
         for (const entry of this.read<CommandPatternEntry[]>('recent', [])) {
-            this.recent.set(JSON.stringify([entry.action, entry.args]), entry);
+            this.recent.set(JSON.stringify([entry.action, entry.args, entry.personalStrategy]), entry);
         }
         for (const [name, entries] of this.read<Array<[string, CommandPatternEntry[]]>>('templates', [])) {
             this.templates.set(name, entries);
@@ -161,7 +178,7 @@ export class CommandStorage {
     }
 
     pushRecent(entry: CommandPatternEntry): void {
-        const key = JSON.stringify([entry.action, entry.args]);
+        const key = JSON.stringify([entry.action, entry.args, entry.personalStrategy]);
         this.recent.delete(key);
         this.recent.set(key, jsonClone(entry));
         while (this.recent.size > this.maxRecent) this.recent.delete(this.recent.keys().next().value as string);

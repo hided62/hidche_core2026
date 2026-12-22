@@ -11,6 +11,7 @@ const props = withDefaults(
         placement?: Placement;
         maxWidth?: number;
         testId?: string;
+        openOnClick?: boolean;
     }>(),
     {
         title: '',
@@ -53,14 +54,15 @@ const installTooltip = async () => {
         maxWidth: props.maxWidth,
         placement: props.placement,
         theme: 'sammo-rich',
-        trigger: 'mouseenter focus',
+        // 터치 직후 발생하는 mouseleave에도 탭으로 연 설명은 유지한다.
+        trigger: props.openOnClick ? 'mouseenter focus click' : 'mouseenter focus',
     });
 };
 
 onMounted(() => void installTooltip());
 onBeforeUnmount(destroyTooltip);
 watch(
-    () => [props.title, props.description, props.placement, props.maxWidth],
+    () => [props.title, props.description, props.placement, props.maxWidth, props.openOnClick],
     () => void installTooltip(),
     { deep: true }
 );

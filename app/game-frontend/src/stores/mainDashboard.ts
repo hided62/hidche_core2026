@@ -1,3 +1,4 @@
+import type { CommandPatternEntry, StrategyRequest } from '../components/command/types';
 import { createAuthenticatedEventSource, type AuthenticatedEventSource } from '../utils/authenticatedEventSource';
 import { receiveClockEngineState } from '../composables/useClockDisplay';
 import { computed, ref, toRaw, watch } from 'vue';
@@ -1090,17 +1091,13 @@ export const useMainDashboardStore = defineStore('mainDashboard', () => {
         }
     };
 
-    const setGeneralTurns = async (
-        entries: Array<{ turnList: number[]; action: string; args: Record<string, unknown> }>
+    const updateGeneralTurns = async (
+        update: (generalId: number) => Promise<Awaited<ReturnType<typeof trpc.turns.reserved.setGeneralBulk.mutate>>>
     ): Promise<boolean> => {
         const id = generalId.value;
-        if (!id || !entries.length) return false;
+        if (!id) return false;
         try {
-            const result = await trpc.turns.reserved.setGeneralBulk.mutate({
-                generalId: id,
-                entries,
-                expectedRevision: reservedGeneralRevision.value,
-            });
+            const result = await update(id);
             reservedGeneralTurns.value = result.turns;
             reservedGeneralRevision.value = result.revision;
             reservedGeneralAutorunLimit.value = result.autorunLimit ?? null;
@@ -1115,6 +1112,28 @@ export const useMainDashboardStore = defineStore('mainDashboard', () => {
             }
             return false;
         }
+    };
+
+    const setGeneralTurns = async (entries: CommandPatternEntry[]): Promise<boolean> =>
+        entries.length > 0 &&
+        updateGeneralTurns((id) =>
+            trpc.turns.reserved.setGeneralBulk.mutate({
+                generalId: id,
+                entries,
+                expectedRevision: reservedGeneralRevision.value,
+            })
+        );
+
+    const setPersonalStrategy = async ({ turnList, personalStrategy, expectedRevision, complete }: StrategyRequest) => {
+        const success = await updateGeneralTurns((id) =>
+            trpc.turns.reserved.setPersonalStrategy.mutate({
+                generalId: id,
+                turnList,
+                personalStrategy,
+                expectedRevision,
+            })
+        );
+        complete(success);
     };
 
     const repeatGeneralTurns = async (amount: number) => {
@@ -1447,6 +1466,7 @@ export const useMainDashboardStore = defineStore('mainDashboard', () => {
         messageContacts,
         boardAccess,
         reservedGeneralTurns,
+        reservedGeneralRevision,
         reservedGeneralAutorunLimit,
         globalRecords,
         generalRecords,
@@ -1479,6 +1499,7 @@ export const useMainDashboardStore = defineStore('mainDashboard', () => {
         deleteMessage,
         setGeneralTurn,
         setGeneralTurns,
+        setPersonalStrategy,
         shiftGeneralTurns,
         repeatGeneralTurns,
     };

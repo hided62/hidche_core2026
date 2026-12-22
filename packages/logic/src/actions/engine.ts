@@ -1,3 +1,4 @@
+import type { PersonalStrategyTurn } from '../scenario/personalStrategy.js';
 import type { RandomGenerator } from '@sammo-ts/common';
 import { enablePatches, produceWithPatches, castDraft, type Draft, type Patch } from 'immer';
 import type {
@@ -25,6 +26,7 @@ export interface WorldState<TriggerState extends GeneralTriggerState = GeneralTr
 export interface GeneralActionResolveContext<
     TriggerState extends GeneralTriggerState = GeneralTriggerState,
 > extends GeneralActionContext<TriggerState> {
+    personalStrategy?: PersonalStrategyTurn;
     rng: RandomGenerator;
     city?: City;
     nation?: Nation | null;

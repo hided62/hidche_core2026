@@ -602,9 +602,13 @@ const installFixture = async (page: Page | BrowserContext, state: NavigationFixt
         await page.route('**/image/**', handleImageRoute);
         await page.route('https://sam-image.hided.net/game/**', handleImageRoute);
     }
-    await page.route('**/events**', async (route) => {
-        await route.abort();
-    });
+    // Vite의 eventsource.js 모듈은 로드하고 실제 이벤트 스트림만 차단한다.
+    await page.route(
+        (url) => url.pathname === `${basePath}/api/events`,
+        async (route) => {
+            await route.abort();
+        }
+    );
     await page.route('**/gateway/api/navigation', async (route) => {
         await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(runtimeNavigation) });
     });
@@ -2475,7 +2479,10 @@ test('main general card uses local turn time and command clock tracks corrected 
         currentMonth: 8,
     };
     await installFixture(page, state);
-    await page.clock.install({ time: new Date('2026-08-13T00:00:00.000Z') });
+    // 초기 API와 화면을 기다리는 실시간을 서버 시각의 경과분에 더하지 않는다.
+    const wall = new Date('2026-08-13T00:00:00.000Z');
+    await page.clock.install({ time: wall });
+    await page.clock.setFixedTime(wall);
     const cdp = await page.context().newCDPSession(page);
     await cdp.send('Emulation.setTimezoneOverride', { timezoneId: 'Asia/Seoul' });
     await page.setViewportSize({ width: 1200, height: 900 });
@@ -2489,6 +2496,8 @@ test('main general card uses local turn time and command clock tracks corrected 
     const commandClock = page.locator('[data-main-target="commands"] [data-command-current-time]').first();
     await expect(commandClock).toHaveText('09:07:06');
     await expect(commandClock).not.toHaveText('00:07');
+    await page.clock.pauseAt(wall);
+    await page.clock.setSystemTime(wall);
     await page.clock.runFor(1_000);
     await expect(commandClock).toHaveText('09:07:07');
     const generalCard = page.locator('[data-main-target="general"] [data-general-basic-card]').first();
@@ -2592,6 +2601,7 @@ test('main general card uses local turn time and command clock tracks corrected 
     state.clockMode = 'manual';
     state.clockRunning = false;
     state.serverTime = '2026-08-13T00:08:30.000Z';
+    await page.clock.resume();
     await page.reload();
     const frozenClock = page.locator('[data-main-target="commands"] [data-command-current-time]').first();
     await expect(frozenClock).toHaveText('09:08:30');
@@ -2603,9 +2613,15 @@ test('main general card uses local turn time and command clock tracks corrected 
     state.serverTime = '2026-08-13T00:10:00.000Z';
     state.serverWallTime = '2026-08-21T10:00:00.000Z';
     state.clockStartsAt = '2026-08-21T10:00:02.000Z';
+    await page.clock.setFixedTime(wall);
+    // 시계가 예약 목록보다 먼저 그려져도 첫 조회를 개장 경계의 추가 요청으로 세지 않는다.
+    const initialQueue = page.waitForResponse((response) => response.url().includes('turns.reserved.getGeneral'));
     await page.reload();
+    expect((await initialQueue).ok()).toBe(true);
     const preopenClock = page.locator('[data-main-target="commands"] [data-command-current-time]').first();
     await expect(preopenClock).toHaveText('09:10:00');
+    await page.clock.pauseAt(wall);
+    await page.clock.setSystemTime(wall);
     const operationsBeforePreopenBoundary = state.operations.length;
     await page.clock.runFor(1_500);
     await expect(preopenClock).toHaveText('09:10:00');
@@ -2629,7 +2645,8 @@ test('main general card uses local turn time and command clock tracks corrected 
             ),
         ]);
     }
-    await page.clock.runFor(1_500);
+    // 개장 1초 후부터 250ms 간격의 표시 갱신을 한 차례 더 진행한다.
+    await page.clock.runFor(1_500 + 250);
     await expect(preopenClock).toHaveText('09:10:01');
     expect(state.operations).toHaveLength(operationsBeforePreopenBoundary);
 });

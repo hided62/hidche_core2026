@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { loadScenarioDefinitionById } from '@sammo-ts/game-engine/scenario/scenarioLoader.js';
 import type { DatabaseClient, GameApiContext } from '../src/context.js';
 import { appRouter } from '../src/router.js';
 
@@ -15,6 +16,7 @@ const buildContext = (
 ): GameApiContext =>
     ({
         auth: null,
+        redis: { get: vi.fn(async () => null), set: vi.fn(async () => 'OK') },
         profile: { id: 'che', scenario: 'default', name: 'che:default' },
         db: {
             worldState: {
@@ -50,6 +52,32 @@ const buildContext = (
 describe('lobby season state', () => {
     afterEach(() => {
         vi.useRealTimers();
+    });
+
+    it('keeps the event title independent of the server and reports the actual random-only rule', async () => {
+        const scenario = await loadScenarioDefinitionById(917);
+        const config = { ...scenario.config, joinMode: 'onlyRandom' };
+        const meta = { serverName: '훼', gameIdx: 5, scenarioMeta: { title: scenario.title } };
+        const caller = appRouter.createCaller(buildContext(meta, {}, config));
+        await expect(caller.lobby.info()).resolves.toMatchObject({
+            scenarioTitle: '【공백지】 비책',
+            gameIdx: 5,
+            otherTextInfo: '랜덤 임관',
+        });
+        await expect(caller.public.getWorldTrend()).resolves.toMatchObject({ otherTextInfo: '랜덤 임관' });
+    });
+
+    it('preserves existing notices and all non-event lobby text', async () => {
+        const scenario = await loadScenarioDefinitionById(917);
+        const event = { ...scenario.config, joinMode: 'onlyRandom' };
+        const read = async (config: Record<string, unknown>, otherTextInfo: string) =>
+            (await appRouter.createCaller(buildContext({ otherTextInfo }, {}, config)).lobby.info()).otherTextInfo;
+        expect(await read(event, '빙의 불가')).toBe('랜덤 임관, 빙의 불가');
+        expect(await read(event, '랜덤 임관 전용')).toBe('랜덤 임관 전용');
+        expect(await read({ ...event, join_mode: 'full' }, '')).toBe('');
+        expect(await read({ ...event, joinMode: 'full' }, '기존 공지')).toBe('기존 공지');
+        expect(await read({ ...event, const: { personalStrategy: { enabled: false } } }, '')).toBe('');
+        expect(await read({ joinMode: 'onlyRandom' }, '기존 공지')).toBe('기존 공지');
     });
 
     it.each([0, 1, 2, 3])('returns legacy isunited state %i', async (isunited) => {

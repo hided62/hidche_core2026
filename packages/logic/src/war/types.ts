@@ -7,6 +7,7 @@ import type { LogEntryDraft } from '@sammo-ts/logic/logging/types.js';
 import type { MessageDraft } from '@sammo-ts/logic/messages/message.js';
 import type { TracePort } from '@sammo-ts/logic/ports/trace.js';
 import type { MapDefinition, UnitSetDefinition } from '@sammo-ts/logic/world/types.js';
+import type { PersonalStrategyTurn } from '../scenario/personalStrategy.js';
 import type { WarActionModule } from './actions.js';
 import type { WarTriggerRegistry } from './triggers.js';
 import type { LegacyWarLogFlushSequence } from './legacyFlushSequence.js';
@@ -49,6 +50,7 @@ export interface WarGeneralInput<TriggerState extends GeneralTriggerState = Gene
 }
 
 export interface WarBattleInput<TriggerState extends GeneralTriggerState = GeneralTriggerState> {
+    personalStrategy?: PersonalStrategyTurn;
     seed?: string;
     rng?: RandUtil;
     unitSet: UnitSetDefinition;
