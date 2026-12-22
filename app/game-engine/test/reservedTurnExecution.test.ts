@@ -106,7 +106,7 @@ describe('Reserved Turn Execution Integration', () => {
             initial = 100,
             action = 'che_농지개간',
             month = 1,
-            autorun?: PersonalStrategy
+            { autorun, front = false }: { autorun?: PersonalStrategy; front?: boolean } = {}
         ) => {
             const scenarioConfig = enabled ? event.config : base.config;
             const general: TurnGeneral = {
@@ -174,7 +174,7 @@ describe('Reserved Turn Execution Integration', () => {
                         wall: initial,
                         wallMax: 1000,
                         supplyState: 1,
-                        frontState: 0,
+                        frontState: front ? 1 : 0,
                         meta: { trust: 50 },
                     },
                 ],
@@ -183,7 +183,7 @@ describe('Reserved Turn Execution Integration', () => {
                         id: 1,
                         name: '나라',
                         color: '#000000',
-                        capitalCityId: 1,
+                        capitalCityId: front ? null : 1,
                         chiefGeneralId: null,
                         gold: 10000,
                         rice: 10000,
@@ -254,7 +254,7 @@ describe('Reserved Turn Execution Integration', () => {
             expect(plain.logs()).not.toContain('비책');
             expect(plain.city[field], action).toBe(100 + original);
             expect(planned.city[field], action).toBe(Math.round(100 + success * 1.7));
-            expect(planned.logs(), action).toContain('<S>성공</>');
+            expect(planned.logs(), action).toContain(`<S>성공</>하여 <C>${planned.city[field] - 100}</> 상승`);
             expect(planned.logs(), action).toMatch(/비책 「독려」 발동$/m);
             const { gold, rice, turnTime } = plain.actor;
             const streak = 7 + success / 2;
@@ -277,6 +277,17 @@ describe('Reserved Turn Execution Integration', () => {
             expect(over.logs(), action).toMatch(/비책 「독려」 발동$/m);
             expect(over.actor, action).toEqual(planned.actor);
             expect(unfunded.actor.meta.personalStrategy, action).toMatchObject({ energy: 47 });
+        }
+        // 수도가 아닌 전선은 농업 증가량만 절반으로 줄인다. 보상은 원래 성공 점수 132를 유지한다.
+        const front = await run(48, true, 100, 'che_농지개간', 1, { front: true });
+        expect(front.city.agriculture).toBe(212);
+        expect(front.logs()).toContain('<C>112</> 상승');
+        expect(front.actor).toMatchObject({ experience: 92, dedication: 132, meta: { max_domestic_critical: 73 } });
+        // 독려가 발동하지 않으면 전선 보정 전 점수를 쓰는 기존 기록을 유지한다.
+        for (const enabled of [false, true]) {
+            const plainFront = await run(47, enabled, 100, 'che_농지개간', 1, { front: true });
+            expect(plainFront.city.agriculture).toBe(127);
+            expect(plainFront.logs()).toContain('<C>53</> 상승');
         }
         const insufficient = await run(47, true, 100, 'che_농지개간', 6);
         const failedRoll = await run(47, false, 100, 'che_농지개간', 6);
@@ -306,6 +317,7 @@ describe('Reserved Turn Execution Integration', () => {
         // 성공 점수 132에 독려를 더한 224.4에서 한도까지 남은 양만 온전히 반영한다.
         const crossedByBonus = await run(48, true, 800);
         expect(crossedByBonus.city.agriculture).toBe(1006);
+        expect(crossedByBonus.actor).toMatchObject({ experience: 92, dedication: 132 });
         expect(crossedByBonus.logs()).toContain('<C>206</> 상승');
         expect(crossedByBonus.logs()).toMatch(/비책 「독려」 발동$/m);
         const forcedAtCap = await run(48, true, 999);
@@ -336,23 +348,24 @@ describe('Reserved Turn Execution Integration', () => {
         const rest = await run(48, true, 100, '휴식');
         expect(rest.actor.meta.personalStrategy).toMatchObject({ energy: 48 });
         expect(rest.logs()).toContain('비책 「독려」 생략 · 「휴식」 실행');
-        const auto = await run(48, true, 100, '휴식', 1, 'domestic');
+        const auto = await run(48, true, 100, '휴식', 1, { autorun: 'domestic' });
         expect(auto.logs()).toMatch(/비책 「독려」 발동$/m);
         expect(auto.actor.dedication).toBeGreaterThan(0);
         expect(auto.store.getGeneralTurn(1, 0)).toMatchObject({ action: '휴식', personalStrategy: 'guard' });
         expect(auto.actor.meta.personalStrategy).toMatchObject({ energy: 0 });
         expect(auto.city.agriculture).toBe(Math.round(100 + auto.actor.dedication * 1.7));
-        const insufficientAuto = await run(47, true, 100, '휴식', 1, 'domestic');
-        const disabledAuto = await run(47, false, 100, '휴식', 1, 'domestic');
+        expect(auto.logs()).toContain(`<C>${auto.city.agriculture - 100}</> 상승`);
+        const insufficientAuto = await run(47, true, 100, '휴식', 1, { autorun: 'domestic' });
+        const disabledAuto = await run(47, false, 100, '휴식', 1, { autorun: 'domestic' });
         expect(insufficientAuto.logs()).toContain('비책 「독려」 생략 · 기력 부족');
         expect(disabledAuto.logs()).not.toContain('비책');
         expect(insufficientAuto.actor).toEqual(disabledAuto.actor);
         expect(insufficientAuto.city).toEqual(disabledAuto.city);
-        const missed = await run(48, true, 100, '휴식', 1, 'attack');
+        const missed = await run(48, true, 100, '휴식', 1, { autorun: 'attack' });
         expect(missed.logs()).toContain('비책 「맹공」 생략 · 「농지개간」 실행');
         expect(missed.actor.meta.personalStrategy).toMatchObject({ energy: 48 });
         expect(missed.city).toEqual(disabledAuto.city);
-        const guard = await run(48, true, 100, '휴식', 1, 'guard');
+        const guard = await run(48, true, 100, '휴식', 1, { autorun: 'guard' });
         expect(guard.actor.meta.personalStrategy).toMatchObject({ energy: 0, guardTurns: 3 });
         expect(guard.city).toEqual(disabledAuto.city);
     });

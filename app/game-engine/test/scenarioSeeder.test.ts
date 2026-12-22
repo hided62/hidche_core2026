@@ -1076,6 +1076,14 @@ describeDb('scenario database seed', () => {
             expect(store.getGeneralTurn(1, 29)).toEqual({ action: '휴식', args: {} });
             expect(await db.logEntry.count({ where: { text: { contains: '비책 「맹공」 발동' } } })).toBe(1);
             expect(await db.logEntry.count({ where: { text: { contains: '비책 「독려」 발동' } } })).toBe(1);
+            expect(
+                await db.logEntry.count({
+                    where: {
+                        generalId: 3,
+                        text: { contains: `농지 개간을 <S>성공</>하여 <C>${farmAfter - 100}</> 상승` },
+                    },
+                })
+            ).toBe(1);
             expect(reloaded.snapshot.generals.find((row) => row.id === 3)?.meta.personalStrategy).toMatchObject({
                 energy: 0,
             });
