@@ -1,80 +1,65 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { STRATEGY_LABEL } from '@sammo-ts/common/game/personalStrategy';
+import RichTooltip from '../ui/RichTooltip.vue';
 import type { PersonalStrategyStatus } from './types';
 
 const props = defineProps<{ status: PersonalStrategyStatus }>();
+const uses = computed(() => Math.floor(props.status.energy / props.status.cost));
+const guard = computed(() => (props.status.guardTurns ? `${STRATEGY_LABEL.guard} ${props.status.guardTurns}턴` : ''));
+const summary = computed(() => `기력 ${props.status.energy}/${props.status.capacity} · 비책 ${uses.value}회분`);
 const remaining = computed(() => {
     const { energy, monthlyCharge, cost, capacity } = props.status;
     if (energy === capacity) return '기력 회복 완료';
     if (!monthlyCharge) return '재야 · 회복 없음';
     return `매월 +${monthlyCharge} · 다음 1회분까지 ${Math.ceil((cost - (energy % cost)) / monthlyCharge)}개월`;
 });
+const details = computed(() => {
+    const { peaceCharge, warCharge, cost } = props.status;
+    return [
+        ...(guard.value ? [`${guard.value} 남음`] : []),
+        remaining.value,
+        `평시 +${peaceCharge} · 선포/전쟁 +${warCharge}`,
+        `턴 편집에서 예약 · 비책 발동 시 기력 ${cost} 소모`,
+    ];
+});
 </script>
 
 <template>
-    <section class="strategy-meter" aria-label="비책과 기력">
-        <div>
-            <strong>기력</strong>
-            <b>{{ status.energy }} / {{ status.capacity }}</b>
-            <span>비책 {{ Math.floor(status.energy / status.cost) }}회분</span>
-            <span v-if="status.guardTurns" class="guard-active"
-                >{{ STRATEGY_LABEL.guard }} {{ status.guardTurns }}턴 남음</span
+    <span class="strategy-meter" role="region" aria-label="비책과 기력">
+        <RichTooltip :title="summary" :description="details" test-id="personal-strategy" open-on-click>
+            <span
+                role="meter"
+                aria-label="현재 기력"
+                aria-valuemin="0"
+                :aria-valuenow="status.energy"
+                :aria-valuemax="status.capacity"
+                :aria-valuetext="summary"
             >
-        </div>
-        <progress :value="status.energy" :max="status.capacity" aria-label="현재 기력" />
-        <div class="charge-info">
-            <span>{{ remaining }}</span>
-            <span>평시 +{{ status.peaceCharge }} · 선포/전쟁 +{{ status.warCharge }}</span>
-        </div>
-        <small>턴 편집에서 예약 · 비책 발동 시 기력 {{ status.cost }} 소모</small>
-    </section>
+                {{ status.energy }}<span v-if="!guard" class="capacity">/{{ status.capacity }}</span>
+            </span>
+            <span class="uses">({{ uses }}회)</span>
+            <span v-if="guard" class="guard-active">{{ guard }}</span>
+        </RichTooltip>
+    </span>
 </template>
 
 <style scoped>
-.strategy-meter {
-    display: grid;
-    gap: 4px;
-    padding: 6px 8px;
-    background: #0c1a41;
-    color: #fff;
-    font-variant-numeric: tabular-nums;
-}
-.strategy-meter > div {
+.strategy-meter :deep(.rich-tooltip-trigger) {
     display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
     align-items: center;
-    gap: 3px 8px;
+    justify-content: center;
+    gap: 3px;
 }
-.strategy-meter b {
-    color: #7bf1d6;
-}
+
 .guard-active {
     color: #a8ddff;
 }
-.strategy-meter progress {
-    width: 100%;
-    height: 6px;
-    border: 0;
-    appearance: none;
-    background: #33486a;
-}
-.strategy-meter progress::-webkit-progress-bar {
-    background: #33486a;
-}
-.strategy-meter progress::-webkit-progress-value {
-    background: #55d4b8;
-}
-.strategy-meter progress::-moz-progress-bar {
-    background: #55d4b8;
-}
-.charge-info,
-.strategy-meter small {
-    font-size: var(--sammo-font-size-small);
-    color: #cedbec;
-}
-.strategy-meter small {
-    text-align: start;
+
+@container (width < 84px) {
+    .capacity,
+    .uses:has(+ .guard-active) {
+        display: none;
+    }
 }
 </style>

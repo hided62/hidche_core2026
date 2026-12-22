@@ -4,6 +4,8 @@ const { projectTime } = useClockDisplay();
 import { computed } from 'vue';
 
 import GeneralBar, { type GeneralBarData } from './GeneralBar.vue';
+import PersonalStrategyMeter from '../command/PersonalStrategyMeter.vue';
+import type { PersonalStrategyStatus } from '../command/types';
 import SkeletonLines from '../ui/SkeletonLines.vue';
 import LegacyProgressBar from '../ui/LegacyProgressBar.vue';
 import RichTooltip from '../ui/RichTooltip.vue';
@@ -107,6 +109,7 @@ export interface GeneralBasicCardData {
     troopId?: number;
     troop?: GeneralTroopDisplay | null;
     refreshScore?: GeneralRefreshScore;
+    personalStrategy?: PersonalStrategyStatus;
     crewTypeId?: number;
     crewTypeName?: string;
     crewTypeInfo?: CrewTypeDisplayInfo | null;
@@ -216,13 +219,15 @@ const displayTroop = computed<GeneralTroopDisplay | null>(() => {
     }
     return null;
 });
-const displayPenalty = computed(() => {
-    const refreshScore = props.general?.refreshScore;
-    if (refreshScore) {
-        return `${refreshScore.text} ${refreshScore.total.toLocaleString('ko-KR')}점(${refreshScore.current})`;
-    }
-    const penalty = props.penaltyText ?? '-';
-    return String(penalty);
+const penalty = computed(() => {
+    const score = props.general?.refreshScore;
+    if (!score) return null;
+    const total = score.total.toLocaleString('ko-KR');
+    return {
+        text: score.text,
+        points: `${total}점(${score.current})`,
+        description: `누적 ${total}점 · 현재 ${score.current}점`,
+    };
 });
 const displayDefence = computed(() => {
     if (props.general?.defenceTrain !== undefined) {
@@ -479,7 +484,29 @@ const specialText = computed(() => {
                     <span v-else>{{ displayTroop?.name ?? '-' }}</span>
                 </strong>
                 <span class="cell-label penalty-label">벌점</span>
-                <strong class="penalty-value">{{ displayPenalty }}</strong>
+                <strong class="penalty-value" :class="{ 'penalty-value--split': props.general.personalStrategy }">
+                    <RichTooltip
+                        v-if="props.general.personalStrategy && penalty"
+                        :title="`벌점 · ${penalty.text}`"
+                        :description="penalty.description"
+                        test-id="penalty"
+                        open-on-click
+                    >
+                        <span class="penalty-score">
+                            <span>{{ penalty.text }}</span>
+                            <span>{{ penalty.points }}</span>
+                        </span>
+                    </RichTooltip>
+                    <template v-else>{{
+                        penalty ? `${penalty.text} ${penalty.points}` : (props.penaltyText ?? '-')
+                    }}</template>
+                </strong>
+                <template v-if="props.general.personalStrategy">
+                    <span class="cell-label strategy-label">기력</span>
+                    <strong class="strategy-value">
+                        <PersonalStrategyMeter :status="props.general.personalStrategy" />
+                    </strong>
+                </template>
             </div>
             <slot name="details" />
         </template>
@@ -675,6 +702,42 @@ const specialText = computed(() => {
 .penalty-value {
     grid-column: 5 / 8;
     grid-row: 9;
+}
+
+.penalty-value--split {
+    grid-column: 5;
+}
+
+.penalty-value--split :deep(.rich-tooltip-trigger) {
+    display: block;
+}
+
+.penalty-score {
+    display: inline-flex;
+    max-width: 100%;
+    gap: 3px;
+    vertical-align: middle;
+    letter-spacing: -0.03em;
+}
+
+.penalty-score > :first-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.penalty-score > :last-child {
+    flex-shrink: 0;
+}
+
+.strategy-label {
+    grid-column: 6;
+    grid-row: 9;
+}
+
+.strategy-value {
+    grid-column: 7;
+    grid-row: 9;
+    container-type: inline-size;
 }
 
 .defence-value--active {

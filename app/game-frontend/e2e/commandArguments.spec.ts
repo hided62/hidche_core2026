@@ -858,7 +858,13 @@ const install = async (
     },
     decoratedNpcChiefs = false,
     chiefOfficerLevel = 5,
-    strategyFixture?: { energy: number; conflict?: boolean }
+    strategyFixture?: {
+        energy: number;
+        conflict?: boolean;
+        guardTurns?: number;
+        monthlyCharge?: number;
+        refreshScore?: { text: string; total: number; current: number };
+    }
 ) => {
     const requests: unknown[] = [];
     const currentGeneralContext = {
@@ -890,14 +896,15 @@ const install = async (
                           statUpgradeLimit: 30,
                           dex: [0, 0, 0, 0, 0],
                       },
+                      refreshScore: strategyFixture.refreshScore ?? { text: '보통', total: 120, current: 3 },
                       personalStrategy: {
                           energy: strategyFixture.energy,
                           capacity: 192,
                           cost: 48,
-                          monthlyCharge: 1,
+                          monthlyCharge: strategyFixture.monthlyCharge ?? 1,
                           peaceCharge: 4,
                           warCharge: 1,
-                          guardTurns: 2,
+                          guardTurns: strategyFixture.guardTurns ?? 2,
                           attackPercent: 25,
                           guardPercent: 20,
                           domesticPercent: 70,
@@ -5375,11 +5382,33 @@ for (const width of [1000, 500]) {
             await editor.getByRole('button', { name: '일반 모드', exact: true }).click();
             await expect(meter).toHaveCount(enabled ? 1 : 0);
             await expect(editor.locator('.strategy-badge')).toHaveCount(enabled ? 4 : 0);
+            const card = page.locator('[data-general-information-panel]:visible').first();
+            const grid = card.locator('.general-basic-grid');
+            await expect(grid.locator('.penalty-label')).toHaveText('벌점');
+            await expect(grid.locator('.penalty-value')).toHaveCSS('grid-column-end', enabled ? 'auto' : '8');
+            await expect(grid.locator('.strategy-label')).toHaveCount(enabled ? 1 : 0);
+            expect((await card.boundingBox())!.height).toBeCloseTo((await grid.boundingBox())!.height, 1);
+            await card.screenshot({ path: info.outputPath('basic-card.png'), animations: 'disabled' });
             if (enabled) {
-                await expect(meter).toContainText('96 / 192');
-                await expect(meter.getByRole('progressbar', { name: '현재 기력' })).toHaveAttribute('value', '96');
-                await expect(meter).toContainText('비책 발동 시 기력 48 소모');
-                await expect(meter).toContainText('응전 2턴 남음');
+                await expect(grid.locator('.strategy-label')).toHaveText('기력');
+                await expect(grid.locator('.penalty-score')).toContainText('120점(3)');
+                await expect(meter.getByRole('meter', { name: '현재 기력' })).toHaveAttribute('aria-valuenow', '96');
+                await expect(meter.locator('.guard-active')).toHaveText('응전 2턴');
+                await expect(meter.locator('.uses')).toHaveText('(2회)');
+                const trigger = meter.locator('[data-rich-tooltip="personal-strategy"]');
+                await trigger.hover();
+                const tip = page.locator('.tippy-box[data-theme~="sammo-rich"][data-state="visible"]:visible');
+                await expect(tip).toContainText('비책 발동 시 기력 48 소모');
+                await expect(tip).toContainText('응전 2턴 남음');
+                await expect(tip).toContainText('매월 +1');
+                await page.mouse.move(0, 0);
+                await expect(tip).toHaveCount(0);
+                await trigger.focus();
+                await expect(tip).toContainText('비책 2회분');
+                await trigger.press('Shift+Tab');
+                await expect(tip).toContainText('누적 120점 · 현재 3점');
+                await grid.locator('[data-rich-tooltip="penalty"]').blur();
+                await expect(tip).toHaveCount(0);
                 await expect(
                     rows.nth(1).getByRole('button', { name: '2턴 비책 「맹공」 예약 · 변경 또는 취소' })
                 ).toHaveText('맹공');
@@ -5483,7 +5512,7 @@ for (const width of [1000, 500]) {
             await strategyTab.click();
             await expect(strategy).toContainText('2칸');
             await editor.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
-            await editor.screenshot({ path: info.outputPath('group.png') });
+            await editor.screenshot({ path: info.outputPath('group.png'), animations: 'disabled' });
             await strategy.getByRole('button', { name: '맹공', exact: true }).click();
             await expect(rows.nth(2)).toContainText('맹공');
             expect(requests.at(-1)).toMatchObject({ turnList: [1, 2], personalStrategy: 'attack' });
@@ -5505,9 +5534,12 @@ for (const width of [1000, 500]) {
             await editor.getByRole('button', { name: '접기', exact: true }).click();
             await expect(editor.getByRole('button', { name: /펼치기.*비책 1/ })).toBeVisible();
             await page.goto(gamePath('/my-page'));
-            await expect(meter).toContainText('비책 2회분');
-            await expect(meter).toContainText('월 +1');
             const panel = page.locator('[data-general-information-panel]').first();
+            const personalGrid = panel.locator('.general-basic-grid');
+            await expect(personalGrid.locator('.strategy-value [data-rich-tooltip="personal-strategy"]')).toHaveText(
+                '96(2회)응전 2턴'
+            );
+            await expect(personalGrid.getByRole('meter')).toHaveAttribute('aria-valuetext', '기력 96/192 · 비책 2회분');
             await expect(panel).not.toContainText('undefined');
             await page.evaluate(async () => {
                 await document.fonts.ready;
@@ -5539,6 +5571,86 @@ for (const width of [1000, 500]) {
         });
     }
 }
+
+test.describe('personal strategy · mobile card', () => {
+    test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+    for (const [energy, monthlyCharge, guardTurns, recovery] of [
+        [0, 0, 0, '재야 · 회복 없음'],
+        [47, 1, 0, '다음 1회분까지 1개월'],
+        [48, 4, 0, '다음 1회분까지 12개월'],
+        [191, 1, 3, '응전 3턴 남음'],
+        [192, 4, 0, '기력 회복 완료'],
+    ] as const) {
+        test(`기력 ${energy}`, async ({ page }, info) => {
+            await install(page, false, commandTable, 1, undefined, false, 5, {
+                energy,
+                guardTurns,
+                monthlyCharge,
+                refreshScore: { text: '헐...', total: 12800, current: 123 },
+            });
+            await page.goto(gamePath('/'));
+            const grid = page.locator('[data-general-information-panel]:visible .general-basic-grid').first();
+            const trigger = grid.locator('[data-rich-tooltip="personal-strategy"]');
+            await expect(trigger).toHaveText(
+                `${energy}${guardTurns ? '' : '/192'}(${Math.floor(energy / 48)}회)${guardTurns ? '응전 3턴' : ''}`
+            );
+            await page.evaluate(async () => {
+                await document.fonts.ready;
+                await Promise.all([...document.images].map((img) => img.decode().catch(() => {})));
+            });
+            await grid.screenshot({ path: info.outputPath('card.png'), animations: 'disabled' });
+            await writeFile(info.outputPath('card.html'), await grid.evaluate((el) => el.outerHTML));
+            const cells = await grid
+                .locator('.kill-value, .execute-value, .troop-value, .penalty-value, .strategy-value')
+                .evaluateAll((els) =>
+                    els.map((el) => {
+                        const { x, y, width, height } = el.getBoundingClientRect();
+                        const { fontSize, color, textAlign, alignContent } = getComputedStyle(el);
+                        const range = document.createRange();
+                        range.selectNodeContents(
+                            el.querySelector('.penalty-score > :last-child, [data-rich-tooltip="personal-strategy"]') ??
+                                el
+                        );
+                        const text = range.getBoundingClientRect();
+                        return {
+                            x,
+                            y,
+                            width,
+                            height,
+                            fontSize,
+                            color,
+                            textAlign,
+                            alignContent,
+                            margin: Math.min(text.left - x, x + width - text.right),
+                        };
+                    })
+                );
+            await writeFile(info.outputPath('card.json'), JSON.stringify(cells));
+            const [kill, execution, troop, penalty, strategy] = cells;
+            expect(penalty!.x).toBe(kill!.x);
+            expect(strategy!.x).toBe(execution!.x);
+            expect(penalty!.y).toBe(troop!.y);
+            expect(strategy!.y).toBe(troop!.y);
+            expect(Math.min(penalty!.margin, strategy!.margin)).toBeGreaterThanOrEqual(2);
+            expect(
+                await grid.locator('.penalty-score > :first-child').evaluate((el) => el.scrollWidth - el.clientWidth)
+            ).toBeLessThanOrEqual(1);
+            await trigger.tap();
+            const tip = page.locator('.tippy-box[data-theme~="sammo-rich"][data-state="visible"]:visible');
+            await expect(tip).toContainText(`기력 ${energy}/192`);
+            await expect(tip).toContainText(recovery);
+            await expect(tip).toContainText('비책 발동 시 기력 48 소모');
+            await expect(tip).toHaveCSS('opacity', '1');
+            await tip.screenshot({ path: info.outputPath('strategy-details.png') });
+            await grid.locator('[data-rich-tooltip="penalty"]').tap();
+            await expect(tip).toContainText('누적 12,800점 · 현재 123점');
+            await expect(tip).toHaveCSS('opacity', '1');
+            await grid.locator('.troop-label').tap();
+            await expect(tip).toHaveCount(0);
+        });
+    }
+});
 
 test('personal strategy · a shifted queue never retries the same slot', async ({ page }) => {
     const requests = await install(page, false, commandTable, 1, undefined, false, 5, { energy: 47, conflict: true });
