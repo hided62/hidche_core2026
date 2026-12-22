@@ -5,7 +5,7 @@ import { z } from 'zod';
 
 import type { GameApiContext } from '../../context.js';
 import { zWorldStateConfig, zWorldStateMeta } from '../../context.js';
-import { loadMapLayout } from '../../maps/mapLayout.js';
+import { loadCurrentMapLayout } from '../../maps/mapLayout.js';
 import { loadPublicMap } from '../../maps/worldMap.js';
 import {
     accessPages,
@@ -268,7 +268,7 @@ export const publicRouter = router({
             return { recorded };
         }),
     getMapLayout: procedure.query(async ({ ctx }) => {
-        return loadMapLayout(ctx.profile.scenario);
+        return loadCurrentMapLayout(ctx);
     }),
     getCachedMap: procedure.query(async ({ ctx }) => {
         const cacheKey = buildPublicCacheKey(ctx, 'cachedMapWithHistory');

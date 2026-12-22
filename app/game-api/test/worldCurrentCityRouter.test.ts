@@ -8,15 +8,6 @@ import { InMemoryFlushStore } from '../src/auth/flushStore.js';
 import type { DatabaseClient, GameApiContext, GeneralRow } from '../src/context.js';
 import { appRouter } from '../src/router.js';
 
-vi.mock('../src/maps/mapLayout.js', () => ({
-    loadMapLayout: vi.fn(async () => ({
-        mapName: 'che',
-        cityList: [{ id: 1, name: '업', level: 8, region: 1, x: 0, y: 0, path: [] }],
-        regionMap: { 1: '하북' },
-        levelMap: { 8: '특' },
-    })),
-}));
-
 vi.mock('@sammo-ts/game-engine/scenario/unitSetLoader.js', () => ({
     loadUnitSetDefinitionByName: vi.fn(async () => ({ crewTypes: [{ id: 1, name: '보병' }] })),
 }));
@@ -145,10 +136,45 @@ const fixture = (authenticated = true) => {
         flushStore: new InMemoryFlushStore(),
         gameTokenSecret: 'secret',
     };
-    return { caller: appRouter.createCaller(context), db };
+    return { caller: appRouter.createCaller(context), db, city };
 };
 
 describe('world current-city command projection', () => {
+    it('uses the installed map for both public and in-game layouts when the profile is default', async () => {
+        const { caller, db } = fixture(false);
+        db.worldState.findFirst.mockResolvedValue({
+            config: { environment: { mapName: 'miniche' } },
+            meta: { turntime: '' },
+        });
+        const layout = await caller.public.getMapLayout();
+        expect(layout.mapName).toBe('miniche');
+        expect(layout.cityList).toHaveLength(78);
+        expect(layout.cityList.find((c) => c.id === 46)).toMatchObject({ name: '강하', path: [7, 78, 54] });
+        expect(await caller.world.getMapLayout()).toEqual(layout);
+        db.worldState.findFirst.mockResolvedValue({ config: {}, meta: { turntime: '' } });
+        expect((await caller.world.getMapLayout()).mapName).toBe('che');
+    });
+
+    it('only reveals adjacent details along the roads of the installed map', async () => {
+        const { caller, db, city } = fixture();
+        db.worldState.findFirst.mockResolvedValue({
+            config: { environment: { mapName: 'miniche' } },
+            meta: { turntime: '' },
+        });
+        db.city.findMany.mockResolvedValue([
+            city,
+            { ...city, id: 46, name: '강하' },
+            { ...city, id: 7, name: '양양', nationId: 2 },
+            { ...city, id: 27, name: '계', nationId: 2 },
+        ]);
+        const adjacent = await caller.world.getCurrentCity({ cityId: 7 });
+        expect(adjacent.visibility).toEqual({ full: false, detailed: true });
+        expect(adjacent.city.population).toBeNull();
+        const distant = await caller.world.getCurrentCity({ cityId: 27 });
+        expect(distant.visibility).toEqual({ full: false, detailed: false });
+        expect(distant.generals).toEqual([]);
+    });
+
     it('returns the first five own-user turns as canonical action and args while redacting NPC turns', async () => {
         const { caller, db } = fixture();
 
