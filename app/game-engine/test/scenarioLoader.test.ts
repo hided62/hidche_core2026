@@ -65,7 +65,7 @@ describe('tracked scenario resources', () => {
         const { personalStrategy, ...rest } = event.config.const;
         expect({ ...event.config, const: rest }).toEqual(base.config);
         expect(event.events).toEqual(base.events);
-        expect(event.title).toBe('비책');
+        expect(event.title).toBe('【공백지】 비책');
         expect(personalStrategy).toEqual({
             enabled: true,
             capacity: 192,

@@ -60,7 +60,7 @@ describe('lobby season state', () => {
         const meta = { serverName: '훼', gameIdx: 5, scenarioMeta: { title: scenario.title } };
         const caller = appRouter.createCaller(buildContext(meta, {}, config));
         await expect(caller.lobby.info()).resolves.toMatchObject({
-            scenarioTitle: '비책',
+            scenarioTitle: '【공백지】 비책',
             gameIdx: 5,
             otherTextInfo: '랜덤 임관',
         });

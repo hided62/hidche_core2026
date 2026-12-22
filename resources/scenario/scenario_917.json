@@ -1,5 +1,5 @@
 {
-    "title": "비책",
+    "title": "【공백지】 비책",
     "extends": ["scenario_1.json"],
     "const": {
         "personalStrategy": {

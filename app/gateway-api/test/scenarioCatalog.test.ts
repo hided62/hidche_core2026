@@ -55,7 +55,7 @@ describe('scenarioCatalog git ref support', () => {
         const base = previews.find((scenario) => scenario.id === 1)!;
         expect(base.title).toBe('【공백지】 소형');
         expect(previews.find((scenario) => scenario.id === 917)).toMatchObject({
-            title: '비책',
+            title: '【공백지】 비책',
             year: base.year,
             defaultStatTotal: base.defaultStatTotal,
         });

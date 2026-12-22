@@ -1035,7 +1035,7 @@ const install = async (
                         ? {
                               profile: gameProfile.split(':')[0],
                               gameIdx: 7,
-                              scenarioTitle: '비책',
+                              scenarioTitle: '【공백지】 비책',
                               otherTextInfo: '랜덤 임관',
                           }
                         : {}),
@@ -5305,7 +5305,7 @@ for (const width of [1000, 500]) {
             const commandGrid = picker.locator('.command-grid');
             await expect(rows).toHaveCount(15);
             if (enabled) {
-                await expect(page.locator('h1.game-shell__title')).toHaveText(/^비책 \S+섭 7기$/u);
+                await expect(page.locator('h1.game-shell__title')).toHaveText(/^【공백지】 비책 \S+섭 7기$/u);
                 await expect(page.getByRole('region', { name: '게임 진행 정보' })).toContainText('랜덤 임관');
             }
             await page.evaluate(async () => {
