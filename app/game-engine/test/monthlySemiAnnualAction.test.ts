@@ -226,6 +226,57 @@ describe('ProcessSemiAnnual monthly action', () => {
         });
     });
 
+    it('fills only remaining capacity at low tax and keeps the existing excess available for income', async () => {
+        const { world, handler } = buildHarness({
+            cities: [
+                buildCity(1, { population: 49_999, agriculture: 4_999, security: 2_001, defence: 5_400 }),
+                buildCity(2, { population: 81_000, commerce: 6_200, wall: 5_900 }),
+            ],
+            nations: [buildNation(1, { meta: { rate: 5 } })],
+        });
+        await handler(['gold'], environment, event);
+        expect(world.getCityById(1)).toMatchObject({
+            population: 50_000,
+            agriculture: 5_000,
+            security: 2_001,
+            defence: 5_400,
+        });
+        expect(world.getCityById(2)).toMatchObject({ population: 81_000, commerce: 6_200, wall: 5_900 });
+    });
+
+    it('still applies high-tax losses without clipping the remaining excess', async () => {
+        const { world, handler } = buildHarness({
+            cities: [buildCity(1, { population: 100_000, agriculture: 8_000, security: 2_400 })],
+            nations: [buildNation(1, { meta: { rate: 50 } })],
+        });
+        await handler(['gold'], environment, event);
+        expect(world.getCityById(1)).toMatchObject({ population: 96_200, agriculture: 6_800, security: 2_040 });
+    });
+
+    it.each([
+        // 치안 한도의 10배 전후에서 반올림 후에도 인구 1명 차이가 드러나도록 4씩 비교한다.
+        { security: 39_996, rate: 50, expected: 104_999 },
+        { security: 40_000, rate: 50, expected: 105_000 },
+        { security: 40_004, rate: 50, expected: 105_000 },
+        { security: 44_000, rate: 50, expected: 105_000 },
+        { security: 39_996, rate: 30, expected: 105_000 },
+        { security: 40_000, rate: 30, expected: 105_000 },
+        { security: 40_004, rate: 30, expected: 105_000 },
+        { security: 44_000, rate: 20, expected: 115_500 },
+    ])(
+        'limits only population loss mitigation at security $security and tax $rate%',
+        async ({ security, rate, expected }) => {
+            const { world, handler } = buildHarness({
+                cities: [buildCity(1, { population: 100_000, populationMax: 200_000, security, securityMax: 4_000 })],
+                nations: [buildNation(1, { meta: { rate } })],
+            });
+
+            await handler(['gold'], environment, event);
+
+            expect(world.getCityById(1)?.population).toBe(expected);
+        }
+    );
+
     it('uses the staged rate_tmp when the desired rate changes mid-period', async () => {
         const { world, handler } = buildHarness({
             cities: [buildCity(1)],

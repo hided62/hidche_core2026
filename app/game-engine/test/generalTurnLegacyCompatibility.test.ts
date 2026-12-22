@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { PendingAuditDecision } from '../src/playAudit/decision.js';
 import { ConstantRNG, RandUtil } from '@sammo-ts/common';
 import {
+    DEFAULT_TURN_COMMAND_PROFILE,
     LogFormat,
     equipNewItem,
     getEquippedItemInstance,
@@ -11,7 +12,9 @@ import type { TurnSchedule } from '@sammo-ts/logic/turn/calendar.js';
 import type { TurnGeneral, TurnWorldSnapshot, TurnWorldState } from '../src/turn/types.js';
 import { createTurnTestHarness } from './helpers/turnTestHarness.js';
 import { applyLegacyGeneralProgression } from '../src/turn/reservedTurnHandler.js';
-import { buildCommandEnv } from '../src/turn/reservedTurnCommands.js';
+import { GeneralAI } from '../src/turn/ai/generalAi.js';
+import { do일반내정 } from '../src/turn/ai/generalAi/general/devActions.js';
+import { buildCommandEnv, buildReservedTurnDefinitions } from '../src/turn/reservedTurnCommands.js';
 
 const start = new Date('0200-01-01T00:00:00.000Z');
 const schedule: TurnSchedule = { entries: [{ startMinute: 0, tickMinutes: 10 }] };
@@ -588,5 +591,160 @@ describe('legacy general-turn execution contract', () => {
         expect(harness.world.getGeneralById(2)?.troopId).toBe(0);
         expect(harness.world.getTroopById(1)).toBeNull();
         expect(harness.world.consumeDirtyState().deletedTroops).toEqual([1]);
+    });
+});
+
+describe('city development beyond capacity', () => {
+    it('can buy a 6000-security weapon for about a year after two years of small-city development', async () => {
+        const generals = Array.from({ length: 5 }, (_, i) =>
+            makeGeneral({
+                id: i + 1,
+                officerLevel: i === 0 ? 12 : 1,
+                stats: { leadership: 70, strength: 80, intelligence: 15 },
+                gold: 30_000,
+                rice: 10_000,
+                meta: { killturn: 800, belong: 10 },
+            })
+        );
+        const snapshot = makeSnapshot(generals[0]!, { generals: generals.slice(1) });
+        const city = snapshot.cities[0]!;
+        snapshot.cities[0] = {
+            ...city,
+            level: 5,
+            security: 4_000,
+            securityMax: 4_000,
+            meta: { ...city.meta, trust: 100 },
+        };
+        snapshot.nations[0] = { ...snapshot.nations[0]!, chiefGeneralId: 1, meta: { rate: 20, gennum: 5 } };
+        const state = makeState();
+        state.meta.hiddenSeed = 'city-overcap-v1-0';
+        const h = await createTurnTestHarness({ snapshot, state, schedule, map });
+        const readings: number[] = [];
+        for (let month = 1; month <= 36; month++) {
+            for (const general of generals) {
+                const turns = h.reservedTurnStore.getGeneralTurns(general.id);
+                turns[0] = { action: month <= 24 ? 'che_치안강화' : '휴식', args: {} };
+                if ((month === 25 && general.id === 1) || (month === 36 && general.id === 2)) {
+                    turns[0] = { action: 'che_장비매매', args: { itemType: 'weapon', itemCode: 'che_무기_06_소부' } };
+                }
+            }
+            await h.runOneTick();
+            if (month % 6 === 0) readings.push(h.world.getCityById(1)!.security);
+        }
+        expect(readings).toEqual([4_612, 5_278, 5_772, 6_375, 6_087, 5_828]);
+        expect(h.world.getGeneralById(1)?.role.items.weapon).toBe('che_무기_06_소부');
+        expect(h.world.getGeneralById(2)?.role.items.weapon).toBe('che_무기_06_소부');
+        h.reservedTurnStore.getGeneralTurns(3)[0] = {
+            action: 'che_장비매매',
+            args: { itemType: 'weapon', itemCode: 'che_무기_06_소부' },
+        };
+        await h.runOneTick();
+        expect(h.world.getGeneralById(3)?.role.items.weapon).toBeNull();
+        expect(h.world.peekDirtyState().logs.some((log) => log.text.includes('치안 수치가 부족합니다.'))).toBe(true);
+    });
+
+    it('keeps NPC development focused on actual shortages', async () => {
+        const general = makeGeneral({ npcState: 2, stats: { leadership: 15, strength: 80, intelligence: 15 } });
+        const snapshot = makeSnapshot(general);
+        const city = { ...snapshot.cities[0]!, security: 3_000, wall: 1_100 };
+        snapshot.cities[0] = city;
+        const state = makeState();
+        const h = await createTurnTestHarness({ snapshot, state, schedule, map });
+        const commandEnv = buildCommandEnv(snapshot.scenarioConfig);
+        const definitions = await buildReservedTurnDefinitions({
+            env: commandEnv,
+            commandProfile: DEFAULT_TURN_COMMAND_PROFILE,
+            defaultActionKey: '휴식',
+        });
+        const ai = new GeneralAI({
+            general,
+            city,
+            world: state,
+            worldRef: h.world,
+            reservedTurnProvider: h.reservedTurnStore,
+            scenarioConfig: snapshot.scenarioConfig,
+            commandEnv,
+            generalDefinitions: definitions.general,
+            nationDefinitions: definitions.nation,
+            generalFallback: definitions.general.get('휴식')!,
+            nationFallback: definitions.nation.get('휴식')!,
+        });
+        ai.genType = 1;
+        expect(ai.calcCityDevelRate(city).secu[0]).toBe(1);
+        expect(ai.calcNationDevelopedRate().def).toBe(0.5);
+        expect(do일반내정(ai)?.action).toBe('che_수비강화');
+        ai.city = { ...city, defence: 1_100 };
+        expect(do일반내정(ai)).toBeNull();
+    });
+
+    it.each([
+        ['che_농지개간', 'agriculture'],
+        ['che_상업투자', 'commerce'],
+        ['che_치안강화', 'security'],
+        ['che_수비강화', 'defence'],
+        ['che_성벽보수', 'wall'],
+        ['che_정착장려', 'population'],
+    ] as const)(
+        '%s discounts only new excess and preserves the roll, cost and general rewards',
+        async (action, key) => {
+            const execute = async (remaining: number) => {
+                const snapshot = makeSnapshot(makeGeneral());
+                const city = snapshot.cities[0]!;
+                const current = city[`${key}Max`] - remaining;
+                city[key] = current;
+                const draws: number[] = [];
+                const harness = await createTurnTestHarness({
+                    snapshot,
+                    state: makeState(),
+                    schedule,
+                    map,
+                    commandRngFactory: () => {
+                        const rng = new RandUtil(new ConstantRNG(1));
+                        rng.nextFloat1 = () => {
+                            const roll = draws.length === 1 ? 0.5 : 0.75;
+                            draws.push(roll);
+                            return roll;
+                        };
+                        return rng;
+                    },
+                });
+                harness.reservedTurnStore.getGeneralTurns(1)[0] = { action, args: {} };
+                await harness.runOneTick();
+                const gain = harness.world.getCityById(1)![key] - current;
+                const logs = harness.world.peekDirtyState().logs;
+                expect(logs.some((log) => log.text.includes(`<C>${gain.toLocaleString()}</>`))).toBe(true);
+                expect(logs.some((log) => log.text.includes('충분합니다.'))).toBe(false);
+                const { gold, rice, experience, dedication, meta } = harness.world.getGeneralById(1)!;
+                return { gain, draws, gold, rice, experience, dedication, meta };
+            };
+            const normal = await execute(key === 'population' ? 10_000 : 1_000);
+            expect(normal.gain).toBeGreaterThan(10);
+            expect(normal.dedication).toBeGreaterThan(0);
+            expect(normal.draws.length).toBeGreaterThanOrEqual(2);
+            expect(normal.gold).toBe(key === 'population' ? 2_000 : 1_900);
+            expect(normal.rice).toBe(key === 'population' ? 1_800 : 2_000);
+            for (const remaining of [10, 0, -2_000]) {
+                const full = Math.max(0, remaining);
+                expect(await execute(remaining)).toEqual({
+                    ...normal,
+                    gain: full + Math.round((normal.gain - full) / 4),
+                });
+            }
+        }
+    );
+
+    it.each([
+        ['che_치안강화', '자금이 모자랍니다.'],
+        ['che_정착장려', '군량이 모자랍니다.'],
+    ])('keeps the resource requirement for %s', async (action, message) => {
+        const snapshot = makeSnapshot(makeGeneral({ gold: 0, rice: 0 }));
+        const city = snapshot.cities[0]!;
+        city.security = 1_200;
+        city.population = 55_000;
+        const h = await createTurnTestHarness({ snapshot, state: makeState(), schedule, map });
+        h.reservedTurnStore.getGeneralTurns(1)[0] = { action, args: {} };
+        await h.runOneTick();
+        expect(h.world.getCityById(1)).toMatchObject({ security: 1_200, population: 55_000 });
+        expect(h.world.peekDirtyState().logs.some((log) => log.text.includes(message))).toBe(true);
     });
 });
