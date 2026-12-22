@@ -104,10 +104,11 @@ export const createProcessSemiAnnualHandler = (options: {
                     throw new Error(`ProcessSemiAnnual requires positive securityMax (cityId=${city.id}).`);
                 }
                 const securityRatio = city.security / city.securityMax / 10;
+                // 치안이 한도의 10배를 넘어도 인구 감소분만 상쇄하고 추가 증가로 바꾸지 않는다.
                 const populationFactor =
                     populationRatio >= 0
                         ? 1 + populationRatio * (1 + securityRatio)
-                        : 1 + populationRatio * (1 - securityRatio);
+                        : 1 + populationRatio * Math.max(0, 1 - securityRatio);
                 const trust = asNumber(city.meta.trust, 50);
                 world.updateCity(city.id, {
                     population: resolvePassiveCityValue(
