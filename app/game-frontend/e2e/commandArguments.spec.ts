@@ -861,6 +861,7 @@ const install = async (
     strategyFixture?: {
         energy: number;
         conflict?: boolean;
+        autonomousRest?: boolean;
         guardTurns?: number;
         monthlyCharge?: number;
         refreshScore?: { text: string; total: number; current: number };
@@ -918,7 +919,8 @@ const install = async (
     const generalTurns: Array<{ index: number; action: string; args: unknown; personalStrategy?: PersonalStrategy }> =
         turns(30);
     if (strategyFixture) {
-        generalTurns[0] = { index: 0, action: 'che_모병', args: { crewType: 1100, amount: 1000 } };
+        if (!strategyFixture.autonomousRest)
+            generalTurns[0] = { index: 0, action: 'che_모병', args: { crewType: 1100, amount: 1000 } };
         generalTurns[1] = { index: 1, action: 'che_출병', args: { destCityId: 2 }, personalStrategy: 'attack' };
         generalTurns[2] = { index: 2, action: 'che_출병', args: { destCityId: 2 } };
         generalTurns[3] = { index: 3, action: 'che_상업투자', args: {}, personalStrategy: 'domestic' };
@@ -1196,9 +1198,7 @@ const install = async (
                     for (const index of entry.turnList) {
                         const old = generalTurns[index];
                         const strategy =
-                            entry.personalStrategy === undefined && old?.action === entry.action
-                                ? old.personalStrategy
-                                : entry.personalStrategy;
+                            entry.personalStrategy === undefined ? old?.personalStrategy : entry.personalStrategy;
                         generalTurns[index] = {
                             index,
                             action: entry.action,
@@ -5467,11 +5467,13 @@ for (const width of [1000, 500]) {
                 expect(requests.filter((v) => JSON.stringify(v).includes('personalStrategy'))).toHaveLength(0);
                 await expect(strategy).toContainText('기력 96 / 192 · 1회 48');
                 await expect(strategy.getByRole('button')).toHaveText(['맹공', '응전', '독려', '비책만 취소']);
-                await expect(strategy).toContainText('맹공 · 장수·성벽 피해 +25% (돌격 중첩)');
+                await expect(strategy).toContainText('맹공 · 출병 시 장수·성벽 피해 +25% (돌격 중첩)');
                 await expect(strategy).toContainText('응전 · 3턴 내 첫 방어전');
                 await expect(strategy).toContainText('받는 피해 −20% · 주는 피해 +20%');
                 const attack = strategy.getByRole('button', { name: '맹공', exact: true });
-                await expect(strategy.getByRole('button', { name: '독려', exact: true })).toBeDisabled();
+                await expect(strategy.getByRole('button', { name: '독려', exact: true })).toBeEnabled();
+                await expect(strategy).toContainText('자율행동 포함');
+                await expect(strategy).toContainText('농지 개간·상업 투자·치안 강화·수비 강화·성벽 보수');
                 await editor.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
                 await attack.hover();
                 await attack.focus();
@@ -5494,7 +5496,7 @@ for (const width of [1000, 500]) {
                 await expect(rows.nth(2).locator('.strategy-badge')).toHaveCount(0);
                 await expect(rows.nth(2)).toContainText('허창');
                 await rows.nth(3).getByRole('button').click();
-                await expect(strategy).toContainText('독려 · 성공 확정, 개발량 +70%');
+                await expect(strategy).toContainText('독려 · 도시 개발 성공 확정, 개발량 +70%');
                 await expect(strategy.getByRole('button', { name: '독려' })).toHaveAttribute(
                     'title',
                     /보상·연속 성공 포함/
@@ -5520,10 +5522,13 @@ for (const width of [1000, 500]) {
             await editor.locator('.index-column button').nth(3).click();
             await select.click();
             await strategyTab.click();
-            await expect(strategy.getByRole('button', { name: '맹공' })).toBeDisabled();
-            await expect(strategy.getByRole('button', { name: '독려' })).toBeDisabled();
+            await expect(strategy.getByRole('button', { name: '맹공' })).toBeEnabled();
             await expect(strategy.getByRole('button', { name: '응전' })).toBeEnabled();
-            await picker.getByRole('button', { name: '명령 입력 닫기' }).click();
+            await strategy.getByRole('button', { name: '독려' }).click();
+            await expect(rows.nth(2)).toContainText('허창 출병');
+            await expect(rows.nth(2).locator('.strategy-badge')).toHaveText('독려');
+            await expect(rows.nth(3).locator('.strategy-badge')).toHaveText('독려');
+            expect(requests.at(-1)).toMatchObject({ turnList: [2, 3], personalStrategy: 'domestic' });
             await editor.getByRole('button', { name: '일반 모드', exact: true }).click();
             await editor.getByRole('button', { name: '펼치기', exact: true }).click();
             await editor.getByRole('button', { name: '30턴 명령 입력', exact: true }).click();
@@ -5574,6 +5579,42 @@ for (const width of [1000, 500]) {
 
 test.describe('personal strategy · mobile card', () => {
     test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+    test('reserves encouragement on autonomous rest before the command is chosen', async ({ page }, info) => {
+        const requests = await install(page, false, commandTable, 1, undefined, false, 5, {
+            energy: 0,
+            autonomousRest: true,
+        });
+        await page.goto(gamePath('/'));
+        const editor = page.locator('[data-command-scope="general"]:visible');
+        const row = editor.locator('.action-column > div').first();
+        const picker = page.getByTestId('command-picker');
+        const edit = editor.getByRole('button', { name: '1턴 명령 입력', exact: true });
+        await expect(row).toContainText('자율 행동');
+        await edit.tap();
+        await picker.getByRole('button', { name: '비책', exact: true }).tap();
+        for (const name of ['맹공', '응전', '독려'])
+            await expect(picker.getByRole('button', { name, exact: true })).toBeEnabled();
+        await picker.getByRole('button', { name: '독려', exact: true }).tap();
+        await expect(row.locator('.strategy-badge')).toHaveText('독려');
+        expect(requests.at(-1)).toMatchObject({ turnList: [0], personalStrategy: 'domestic' });
+        await page.reload();
+        await expect(row).toContainText('휴식');
+        await expect(row).toContainText('자율 행동');
+        await expect(row.locator('.strategy-badge')).toHaveText('독려');
+        await row.screenshot({ path: info.outputPath('auto-rest.png') });
+        await edit.tap();
+        await picker.getByRole('button', { name: '군사', exact: true }).tap();
+        await picker.getByRole('button', { name: '첩보', exact: true }).tap();
+        await picker.getByTestId('command-argument-form').locator('select').selectOption('2');
+        await picker.getByRole('button', { name: / 입력$/ }).tap();
+        await expect(row).toContainText('첩보');
+        await expect(row.locator('.strategy-badge')).toHaveText('독려');
+        await row.locator('.strategy-badge').tap();
+        await picker.getByRole('button', { name: '비책만 취소' }).tap();
+        await expect(row.locator('.strategy-badge')).toHaveCount(0);
+        await expect(row).toContainText('첩보');
+    });
 
     for (const [energy, monthlyCharge, guardTurns, recovery] of [
         [0, 0, 0, '재야 · 회복 없음'],

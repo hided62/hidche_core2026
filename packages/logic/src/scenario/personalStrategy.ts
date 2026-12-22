@@ -1,6 +1,6 @@
 import {
     asRecord,
-    canPairPersonalStrategy,
+    canActivatePersonalStrategy,
     formatPersonalStrategyName,
     GUARD_TURNS,
     type PersonalStrategy,
@@ -64,10 +64,9 @@ export class PersonalStrategyTurn {
         readonly rules: PersonalStrategyRules,
         private readonly reserved: PersonalStrategy | undefined,
         state: PersonalStrategyState,
-        action: string,
-        replaced: boolean
+        private readonly action: string
     ) {
-        if (reserved && !replaced && state.energy >= rules.cost && canPairPersonalStrategy(action, reserved)) {
+        if (reserved && state.energy >= rules.cost && canActivatePersonalStrategy(action, reserved)) {
             this.active = reserved;
         }
     }
@@ -119,9 +118,15 @@ export class PersonalStrategyTurn {
             log(`${label} 생략 · ${reason}`);
             return meta;
         };
-        if (!completed) return skip('예약한 명령이 실행되지 않았습니다.');
+        if (!completed) return skip('장수 명령을 완료하지 못했습니다.');
         if (state.energy < this.rules.cost) return skip(`기력 부족 (필요 ${this.rules.cost}, 보유 ${state.energy})`);
-        if (!this.active) return skip('적용할 수 없는 명령입니다.');
+        if (!this.active) {
+            const action = this.action.replace(/^(?:che|cr)_/u, '');
+            if (this.reserved === 'attack') return skip(`「${action}」 실행 · 출병이 필요합니다.`);
+            if (this.reserved === 'domestic')
+                return skip(`「${action}」 실행 · 농업·상업·치안·수비·성벽 개발이 필요합니다.`);
+            return skip('은퇴 시에는 응전할 수 없습니다.');
+        }
         let detail: string;
         switch (this.active) {
             case 'attack':

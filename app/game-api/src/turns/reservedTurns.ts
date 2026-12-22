@@ -1,5 +1,5 @@
 import type { DatabaseClient, GeneralTurnRow, NationTurnRow, InputJsonValue } from '../context.js';
-import { canPairPersonalStrategy, isPersonalStrategy, isRecord, type PersonalStrategy } from '@sammo-ts/common';
+import { isPersonalStrategy, isRecord, type PersonalStrategy } from '@sammo-ts/common';
 import { resolvePersonalStrategyRules } from '@sammo-ts/logic';
 
 const DEFAULT_TURN_ACTION = '휴식';
@@ -361,8 +361,6 @@ const assertNationRevision = async (
     return snapshot;
 };
 
-export class InvalidStrategyPairError extends Error {}
-
 export const setPersonalStrategy = async (
     db: DatabaseClient,
     generalId: number,
@@ -375,13 +373,10 @@ export const setPersonalStrategy = async (
     const turns = await loadGeneralTurns(db, generalId);
     for (const index of indices) {
         const turn = turns[index]!;
-        if (personalStrategy && !canPairPersonalStrategy(turn.action, personalStrategy)) {
-            throw new InvalidStrategyPairError(`${index + 1}번째 명령과 함께 사용할 수 없는 비책입니다.`);
-        }
         if (personalStrategy) turn.personalStrategy = personalStrategy;
         else delete turn.personalStrategy;
     }
-    // 선택한 열만 바꾸고 실제 명령·인자·입력 시각을 보존한다. 미입력 휴식은 응전 예약 시에만 만든다.
+    // 휴식도 자율행동이 결정된 뒤에야 발동 여부를 안다. 명령·인자·입력 시각은 보존한다.
     const updated = await db.generalTurn.updateMany({
         where: { generalId, turnIdx: { in: [...indices] } },
         data: { personalStrategy },
@@ -412,11 +407,9 @@ export const setGeneralTurns = async (
     for (const update of updates) {
         for (const turnIndex of update.turnIndices) {
             const action = normalizeAction(update.action);
-            const previous = turns[turnIndex];
+            // 명령보다 비책을 먼저 예약할 수 있다. 생략은 유지, 명시적인 null은 취소다.
             const strategy =
-                update.personalStrategy === undefined && previous?.action === action
-                    ? previous.personalStrategy
-                    : update.personalStrategy;
+                update.personalStrategy === undefined ? turns[turnIndex]?.personalStrategy : update.personalStrategy;
             turns[turnIndex] = {
                 action,
                 args: normalizeArgs(update.args),

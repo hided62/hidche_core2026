@@ -1,3 +1,4 @@
+import type { PersonalStrategy } from '@sammo-ts/common';
 import { loadScenarioDefinitionById } from '../src/scenario/scenarioLoader.js';
 import { describe, expect, it, vi } from 'vitest';
 import { finalizeLogEntry, type TurnSchedule } from '@sammo-ts/logic';
@@ -99,7 +100,14 @@ describe('Reserved Turn Execution Integration', () => {
     it('guarantees development successes and rewards, expires guard on T+3 and skips unfunded or invalid orders', async () => {
         const event = await loadScenarioDefinitionById(917);
         const base = await loadScenarioDefinitionById(1);
-        const run = async (energy: number, enabled = true, agriculture = 100, action = 'che_농지개간', month = 1) => {
+        const run = async (
+            energy: number,
+            enabled = true,
+            agriculture = 100,
+            action = 'che_농지개간',
+            month = 1,
+            autorun?: PersonalStrategy
+        ) => {
             const scenarioConfig = enabled ? event.config : base.config;
             const general: TurnGeneral = {
                 id: 1,
@@ -108,7 +116,9 @@ describe('Reserved Turn Execution Integration', () => {
                 nationId: 1,
                 cityId: 1,
                 troopId: 0,
-                stats: { leadership: 80, strength: 80, intelligence: 80 },
+                stats: autorun
+                    ? { leadership: 20, strength: 20, intelligence: 80 }
+                    : { leadership: 80, strength: 80, intelligence: 80 },
                 turnTime: mockDate,
                 role: {
                     items: { horse: null, weapon: null, book: null, item: null },
@@ -120,6 +130,7 @@ describe('Reserved Turn Execution Integration', () => {
                 meta: {
                     killturn: 800,
                     max_domestic_critical: 7,
+                    ...(autorun ? { autorun_limit: 9999 } : {}),
                     personalStrategy: { energy, guardTurns: 0, lastMonth: 2000 },
                 },
                 officerLevel: 1,
@@ -154,7 +165,7 @@ describe('Reserved Turn Execution Integration', () => {
                         populationMax: 20000,
                         agriculture,
                         agricultureMax: 1000,
-                        commerce: 100,
+                        commerce: autorun ? 1000 : 100,
                         commerceMax: 1000,
                         security: 100,
                         securityMax: 1000,
@@ -179,7 +190,7 @@ describe('Reserved Turn Execution Integration', () => {
                         power: 0,
                         level: 1,
                         typeCode: 'che_중립',
-                        meta: {},
+                        meta: autorun ? { tech: 99999 } : {},
                     },
                 ],
             };
@@ -190,7 +201,7 @@ describe('Reserved Turn Execution Integration', () => {
             store.setGeneralTurn(1, 0, {
                 action,
                 args: {},
-                personalStrategy: action === 'che_출병' ? 'attack' : 'domestic',
+                personalStrategy: autorun ?? (action === 'che_출병' ? 'attack' : 'domestic'),
             });
             store.setGeneralTurn(1, 1, { action: '휴식', args: {}, personalStrategy: 'guard' });
             store.setGeneralTurn(1, 2, { action: '휴식', args: {}, personalStrategy: 'guard' });
@@ -200,7 +211,7 @@ describe('Reserved Turn Execution Integration', () => {
                 currentMonth: month,
                 tickSeconds: 600,
                 lastTurnTime: mockDate,
-                meta: { develcost: 20 },
+                meta: { develcost: 20, ...(autorun ? { autorun_user: { options: { develop: true } } } : {}) },
             };
             let world: InMemoryTurnWorld | null = null;
             const handler = await createReservedTurnHandler({
@@ -303,6 +314,30 @@ describe('Reserved Turn Execution Integration', () => {
         const failed = await run(48, true, 100, 'che_출병');
         expect(failed.actor.meta.personalStrategy).toMatchObject({ energy: 48 });
         expect(failed.logs()).toContain('비책 「맹공」 생략');
+
+        // 같은 휴식 칸의 독려를 자율행동이 선택한 실제 명령으로 판정한다.
+        const rest = await run(48, true, 100, '휴식');
+        expect(rest.actor.meta.personalStrategy).toMatchObject({ energy: 48 });
+        expect(rest.logs()).toContain('비책 「독려」 생략 · 「휴식」 실행');
+        const auto = await run(48, true, 100, '휴식', 1, 'domestic');
+        expect(auto.logs()).toContain('비책 「독려」 발동 · 성공 확정');
+        expect(auto.actor.dedication).toBeGreaterThan(0);
+        expect(auto.store.getGeneralTurn(1, 0)).toMatchObject({ action: '휴식', personalStrategy: 'guard' });
+        expect(auto.actor.meta.personalStrategy).toMatchObject({ energy: 0 });
+        expect(auto.city.agriculture).toBe(Math.round(100 + auto.actor.dedication * 1.7));
+        const insufficientAuto = await run(47, true, 100, '휴식', 1, 'domestic');
+        const disabledAuto = await run(47, false, 100, '휴식', 1, 'domestic');
+        expect(insufficientAuto.logs()).toContain('비책 「독려」 생략 · 기력 부족');
+        expect(disabledAuto.logs()).not.toContain('비책');
+        expect(insufficientAuto.actor).toEqual(disabledAuto.actor);
+        expect(insufficientAuto.city).toEqual(disabledAuto.city);
+        const missed = await run(48, true, 100, '휴식', 1, 'attack');
+        expect(missed.logs()).toContain('비책 「맹공」 생략 · 「농지개간」 실행');
+        expect(missed.actor.meta.personalStrategy).toMatchObject({ energy: 48 });
+        expect(missed.city).toEqual(disabledAuto.city);
+        const guard = await run(48, true, 100, '휴식', 1, 'guard');
+        expect(guard.actor.meta.personalStrategy).toMatchObject({ energy: 0, guardTurns: 3 });
+        expect(guard.city).toEqual(disabledAuto.city);
     });
 
     it('should execute reserved turns and update world state', async () => {

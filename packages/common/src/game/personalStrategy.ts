@@ -20,7 +20,8 @@ export const STRATEGY_DOMESTIC_ACTIONS = [
 export const isPersonalStrategy = (value: unknown): value is PersonalStrategy =>
     PERSONAL_STRATEGIES.some((key) => key === value);
 
-export const canPairPersonalStrategy = (action: string, strategy: PersonalStrategy): boolean => {
+// 자율행동을 선택한 뒤의 실제 명령에 적용한다. 예약할 때의 명령은 발동 조건이 아니다.
+export const canActivatePersonalStrategy = (action: string, strategy: PersonalStrategy): boolean => {
     switch (strategy) {
         case 'attack':
             return action === 'che_출병';

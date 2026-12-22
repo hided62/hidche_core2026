@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import {
-    canPairPersonalStrategy,
     GUARD_TURNS,
     PERSONAL_STRATEGIES,
     STRATEGY_LABEL,
@@ -18,7 +17,6 @@ const props = defineProps<{
     stale: boolean;
 }>();
 const emit = defineEmits<{ choose: [strategy: PersonalStrategy | null] }>();
-const compatible = (key: PersonalStrategy) => props.rows.every((row) => canPairPersonalStrategy(row.action, key));
 const selected = (key: PersonalStrategy) => props.rows.every((row) => row.personalStrategy === key);
 const count = computed(() => props.rows.filter((row) => row.personalStrategy).length);
 // 회복량이나 전투 성공 여부는 확정할 수 없어 현재 기력을 기준으로만 안내한다.
@@ -27,15 +25,7 @@ const hint = computed(() => {
     if (props.pending) return '비책 저장 중…';
     if (props.stale) return `${props.failed ? '저장 실패 · ' : ''}턴이 변경되었습니다. 다시 열어 주세요.`;
     if (props.failed) return '저장 실패 · 최신 턴 목록을 확인해 주세요.';
-    if (!compatible('guard')) return '은퇴에는 비책을 쓸 수 없습니다.';
-    if (props.rows.length > 1 && !compatible('attack') && !compatible('domestic')) {
-        return '맹공은 출병만, 독려는 도시 개발만 선택하세요.';
-    }
-    if (compatible('attack'))
-        return `${STRATEGY_LABEL.attack} · 장수·성벽 피해 +${props.status.attackPercent}% (돌격 중첩)`;
-    if (compatible('domestic'))
-        return `${STRATEGY_LABEL.domestic} · 성공 확정, 개발량 +${props.status.domesticPercent}%`;
-    return '맹공은 출병에, 독려는 도시 개발에 쓸 수 있습니다.';
+    return '자율행동 포함, 실행 조건이 맞을 때만 기력 소모';
 });
 const guardEffect = computed(
     () => `받는 피해 −${props.status.guardPercent}% · 주는 피해 +${props.status.guardPercent}%`
@@ -68,7 +58,7 @@ const description = (key: PersonalStrategy): string => {
                 type="button"
                 :aria-pressed="selected(key)"
                 :title="description(key)"
-                :disabled="pending || stale || !compatible(key) || selected(key)"
+                :disabled="pending || stale || selected(key)"
                 @click="emit('choose', key)"
             >
                 {{ STRATEGY_LABEL[key] }}
@@ -79,8 +69,13 @@ const description = (key: PersonalStrategy): string => {
         </div>
         <div role="status" :class="{ warning: failed || stale }">{{ hint }}</div>
         <template v-if="!pending && !failed && !stale">
-            <div v-if="compatible('guard')">
-                {{ STRATEGY_LABEL.guard }} · {{ GUARD_TURNS }}턴 내 첫 방어전<br />{{ guardEffect }}
+            <div class="strategy-effects">
+                <div>{{ STRATEGY_LABEL.attack }} · 출병 시 장수·성벽 피해 +{{ status.attackPercent }}% (돌격 중첩)</div>
+                <div>{{ STRATEGY_LABEL.guard }} · {{ GUARD_TURNS }}턴 내 첫 방어전<br />{{ guardEffect }}</div>
+                <div>
+                    {{ STRATEGY_LABEL.domestic }} · 도시 개발 성공 확정, 개발량 +{{ status.domesticPercent }}%<br />농지
+                    개간·상업 투자·치안 강화·수비 강화·성벽 보수
+                </div>
             </div>
             <div v-if="status.energy < plannedCount * status.cost" class="warning">
                 예약 후 {{ plannedCount }}칸 · 기력 부족 시 비책만 생략
@@ -159,6 +154,11 @@ const description = (key: PersonalStrategy): string => {
     outline: 2px solid #ffe396;
     outline-offset: 1px;
 }
+.strategy-effects {
+    display: grid;
+    gap: 3px;
+}
+
 .warning {
     color: #ffcd80;
 }

@@ -106,7 +106,7 @@ export const moveQueueRange = (
     return next.map((entry, index) => ({ turnList: [index], ...entry }));
 };
 
-// 패턴의 빈 전략은 대상 칸도 비운다. 일반 명령 편집은 필드를 생략해 같은 명령의 예약을 유지한다.
+// 패턴의 빈 전략은 대상 칸도 비운다. 일반 명령 편집은 필드를 생략해 해당 칸의 비책을 유지한다.
 export const prepareCommandPattern = (entries: CommandPatternEntry[], enabled: boolean): CommandPatternEntry[] =>
     entries.map(({ personalStrategy, ...entry }) =>
         enabled ? { ...entry, personalStrategy: personalStrategy ?? null } : entry

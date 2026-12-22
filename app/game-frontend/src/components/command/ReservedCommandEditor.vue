@@ -406,12 +406,9 @@ const submitCommand = () => {
         pendingReservation.value = null;
         if (!success) return;
 
-        // 같은 명령을 다시 입력하면 서버가 기존 비책을 보존한다. 서로 다른 비책은 최근 명령도 나눈다.
+        // 명령만 입력하면 서버가 그 칸의 비책을 보존한다. 서로 다른 비책은 최근 명령도 나눈다.
         const strategies = new Set(
-            turnList.map((index) => {
-                const row = props.rows[index];
-                return strategy.value && row?.action === entry.action ? row.personalStrategy : undefined;
-            })
+            turnList.map((index) => (strategy.value ? props.rows[index]?.personalStrategy : undefined))
         );
         for (const personalStrategy of strategies) {
             storage.value?.pushRecent({ ...entry, ...(personalStrategy ? { personalStrategy } : {}), turnList: [0] });

@@ -1564,7 +1564,7 @@ export const createReservedTurnHandler = async (options: {
                 );
                 const resolution = resolveGeneralAction(
                     definition,
-                    // NPC 출병도 응전에 막힐 수 있다. 대체 행동에는 예약 효과를 넘기지 않는다.
+                    // 자율행동은 이 시점에 이미 선택됐다. 명령 실패로 실행한 휴식이나 후속 대체 명령은 제외한다.
                     kind === 'general' && personalStrategy && !usedFallback && alternativeDepth === 0
                         ? { ...actionContext, personalStrategy }
                         : actionContext,
@@ -2410,12 +2410,12 @@ export const createReservedTurnHandler = async (options: {
             // settle Hall/inheritance before observing that reset.
             const explicitRetirementSnapshot = cloneTurnGeneral(currentGeneral);
             if (strategyRules) {
+                // 비책은 예약 칸에서 가져오고 발동 여부는 자율행동이 고른 실제 명령으로 판단한다.
                 personalStrategy = new PersonalStrategyTurn(
                     strategyRules,
                     currentGeneral.npcState < 2 ? reserved.personalStrategy : undefined,
                     readPersonalStrategy(currentGeneral.meta, strategyRules),
-                    reserved.action,
-                    generalAutorunMode || isBlocked
+                    generalCommand.action
                 );
             }
             const generalActionStartedAt = options.onActionProfiled ? process.hrtime.bigint() : 0n;
@@ -2446,8 +2446,7 @@ export const createReservedTurnHandler = async (options: {
                 const completed =
                     generalResult.completed &&
                     !generalResult.usedFallback &&
-                    !generalAutorunMode &&
-                    generalResult.actionKey === reserved.action;
+                    generalResult.actionKey === generalCommand.action;
                 const meta = personalStrategy.settle(currentGeneral.meta, completed, (message) =>
                     logs.push(createGeneralActionLog(currentGeneral.id, message))
                 );

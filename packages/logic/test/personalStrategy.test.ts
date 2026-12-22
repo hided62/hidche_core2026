@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canPairPersonalStrategy } from '@sammo-ts/common';
+import { canActivatePersonalStrategy } from '@sammo-ts/common';
 import { PersonalStrategyConfigSchema } from '../src/resources/scenarioSchema.js';
 import {
     PersonalStrategyTurn,
@@ -49,9 +49,9 @@ describe('Bichaek personal strategy', () => {
             energy: 192,
             guardTurns: 0,
         });
-        expect(canPairPersonalStrategy('che_기술연구', 'domestic')).toBe(false);
-        expect(canPairPersonalStrategy('che_은퇴', 'guard')).toBe(false);
-        expect(canPairPersonalStrategy('휴식', 'guard')).toBe(true);
+        expect(canActivatePersonalStrategy('che_기술연구', 'domestic')).toBe(false);
+        expect(canActivatePersonalStrategy('che_은퇴', 'guard')).toBe(false);
+        expect(canActivatePersonalStrategy('휴식', 'guard')).toBe(true);
     });
     it('settles a month only once, including full and unaffiliated months, with no catch-up bonus', () => {
         let meta: GeneralMeta = { killturn: 100 };
@@ -72,29 +72,23 @@ describe('Bichaek personal strategy', () => {
         expect(tick(19, 1, true)).toBe(192);
         expect(meta.personalStrategy).toMatchObject({ lastMonth: 19 });
     });
-    it('spends four times at capacity but never for a substituted order or ineffective development', () => {
+    it('checks the executed command and spends at most four times at capacity', () => {
         let meta: GeneralMeta = { killturn: 100, personalStrategy: full };
-        const execute = (replaced = false, current = 990) => {
-            const turn = new PersonalStrategyTurn(
-                rules,
-                'domestic',
-                readPersonalStrategy(meta, rules),
-                'che_상업투자',
-                replaced
-            );
+        const execute = (action = 'che_상업투자', current = 990) => {
+            const turn = new PersonalStrategyTurn(rules, 'domestic', readPersonalStrategy(meta, rules), action);
             const value = turn.develop(current, 8, 1000, Math.min(1000, current + 8));
             meta = turn.settle(meta, true, () => {});
             return [value, readPersonalStrategy(meta, rules).energy];
         };
-        expect(execute(true)).toEqual([998, 192]);
-        expect(execute(false, 992)).toEqual([1000, 192]);
+        expect(execute('휴식')).toEqual([998, 192]);
+        expect(execute('che_상업투자', 992)).toEqual([1000, 192]);
         for (const remaining of [144, 96, 48, 0]) expect(execute()).toEqual([1000, remaining]);
         expect(execute()).toEqual([998, 0]);
     });
     it('protects every phase of the first battle only and charges once across multiple defenders', () => {
         const defender = { id: 2, meta: { killturn: 100, personalStrategy: { ...full, guardTurns: 1 } } };
         const actor = { killturn: 100, personalStrategy: full };
-        const attack = new PersonalStrategyTurn(rules, 'attack', full, 'che_출병', false);
+        const attack = new PersonalStrategyTurn(rules, 'attack', full, 'che_출병');
         let count = 0;
         const onGuard = () => count++;
         for (let n = 0; n < 5; n++) {
@@ -110,7 +104,7 @@ describe('Bichaek personal strategy', () => {
             expect(attack.applyBattleDamage(100, 90, target, onGuard)).toEqual({ deadDefender: 125, deadAttacker: 90 });
         }
         expect(attack.settle(actor, true, () => {}).personalStrategy).toMatchObject({ energy: 144 });
-        const next = new PersonalStrategyTurn(rules, undefined, full, 'che_출병', false);
+        const next = new PersonalStrategyTurn(rules, undefined, full, 'che_출병');
         expect(next.applyBattleDamage(100, 90, defender, onGuard)).toEqual({ deadDefender: 100, deadAttacker: 90 });
         const original = 7 / 7.19;
         expect(next.applyBattleDamage(original, original, defender, onGuard)).toEqual({
@@ -126,11 +120,10 @@ describe('Bichaek personal strategy', () => {
             { ...rules, attackPercent: 10, guardPercent: 30 },
             'attack',
             full,
-            'che_출병',
-            false
+            'che_출병'
         );
         expect(attack.applyBattleDamage(100, 90, defender, () => {})).toEqual({ deadDefender: 77, deadAttacker: 117 });
-        const noTargets = new PersonalStrategyTurn(rules, 'attack', full, 'che_출병', false);
+        const noTargets = new PersonalStrategyTurn(rules, 'attack', full, 'che_출병');
         const messages: string[] = [];
         expect(noTargets.settle(actor, true, (line) => messages.push(line))).toEqual(actor);
         expect(messages).toEqual(['비책 「맹공」 생략 · 전투가 발생하지 않았습니다.']);

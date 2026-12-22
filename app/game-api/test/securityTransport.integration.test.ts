@@ -1535,16 +1535,6 @@ integration('game API security over HTTP transport', () => {
             const before = await db.generalTurn.findMany({ where: { generalId }, orderBy: { turnIdx: 'asc' } });
             expect(before[0]).toMatchObject({ personalStrategy: 'attack', arg: { destCityId: 2 } });
             expect(before[1]?.personalStrategy).toBe('domestic');
-            const mixed = await mutate(
-                'mixed',
-                { ...body, expectedRevision: 1, turnList: [0, 1], personalStrategy: 'attack' },
-                accessToken
-            );
-            expect(mixed.response.status).toBe(400);
-            expect(mixed.body).toHaveProperty('error.message', '2번째 명령과 함께 사용할 수 없는 비책입니다.');
-            expect(await db.generalTurn.findMany({ where: { generalId }, orderBy: { turnIdx: 'asc' } })).toEqual(
-                before
-            );
             const repeat = await mutate(
                 'repeat',
                 { generalId, amount: 2, expectedRevision: 1 },
@@ -1608,15 +1598,41 @@ integration('game API security over HTTP transport', () => {
                 setSingle
             );
             expect(changed.body).toHaveProperty('result.data.turns.3.action', '휴식');
-            expect(changed.body).not.toHaveProperty('result.data.turns.3.personalStrategy');
-            const wrong = await mutate(
-                'mismatch',
+            expect(changed.body).toHaveProperty('result.data.turns.3.personalStrategy', 'attack');
+            const deferred = await mutate(
+                'deferred',
                 { ...single, expectedRevision: 7, personalStrategy: 'domestic' },
                 accessToken,
                 setSingle
             );
-            expect(wrong.response.status).toBe(400);
-            expect(wrong.body).toHaveProperty('error.message', '이 명령과 함께 사용할 수 없는 비책입니다.');
+            expect(deferred.body).toHaveProperty('result.data.turns.3.personalStrategy', 'domestic');
+            const beforeMixed = await db.generalTurn.findMany({ where: { generalId }, orderBy: { turnIdx: 'asc' } });
+            const mixed = await mutate(
+                'mixed',
+                { ...body, expectedRevision: 8, turnList: [0, 1, 2], personalStrategy: 'domestic' },
+                accessToken
+            );
+            expect(mixed.body).toMatchObject({ result: { data: { revision: 9 } } });
+            const saved = await db.generalTurn.findMany({ where: { generalId }, orderBy: { turnIdx: 'asc' } });
+            expect(saved.slice(0, 3)).toEqual(
+                beforeMixed.slice(0, 3).map((row) => ({ ...row, personalStrategy: 'domestic' }))
+            );
+            const bulk = await mutate(
+                'deferred-bulk',
+                {
+                    generalId,
+                    expectedRevision: 9,
+                    entries: [
+                        { turnList: [0, 1], action: '휴식', args: {}, personalStrategy: 'attack' },
+                        { turnList: [2], action: 'che_농지개간', args: {}, personalStrategy: null },
+                    ],
+                },
+                accessToken,
+                'turns.reserved.setGeneralBulk'
+            );
+            expect(bulk.body).toHaveProperty('result.data.turns.0.personalStrategy', 'attack');
+            expect(bulk.body).toHaveProperty('result.data.turns.1.personalStrategy', 'attack');
+            expect(bulk.body).not.toHaveProperty('result.data.turns.2.personalStrategy');
             const requestId = resolveScopedApiRequestId(`${mutationRequestPrefix}strategy-edit`, route, userId);
             expect(
                 await db.inputEvent.findMany({
@@ -1644,15 +1660,15 @@ integration('game API security over HTTP transport', () => {
                 method: 'POST',
                 accessToken,
                 idempotencyKey: `${mutationRequestPrefix}strategy-lease-${expectedRevision}`,
-                input: { generalId, expectedRevision, turnList: [-2, 1], personalStrategy: 'guard' },
+                input: { generalId, expectedRevision, turnList: [-2, 1], personalStrategy: 'domestic' },
             });
         await db.worldState.update({ where: world, data: { config: strategyFixtureConfig } });
         try {
             const created = await reserve(0);
             expect(created.response.status).toBe(200);
-            expect(created.body).toHaveProperty('result.data.turns.29.personalStrategy', 'guard');
+            expect(created.body).toHaveProperty('result.data.turns.29.personalStrategy', 'domestic');
             expect(await db.generalTurn.count({ where })).toBe(15);
-            expect((await read()).body).toHaveProperty('result.data.turns.1.personalStrategy', 'guard');
+            expect((await read()).body).toHaveProperty('result.data.turns.1.personalStrategy', 'domestic');
             await db.generalTurnRevision.update({
                 where,
                 data: { leaseOwner: 'daemon', leaseExpiresAt: new Date(Date.now() + 60000) },
@@ -1677,7 +1693,7 @@ integration('game API security over HTTP transport', () => {
             expect(off.body).toHaveProperty('result.data.turns.1.action', '휴식');
             expect(JSON.stringify(off.body)).not.toContain('personalStrategy');
             expect((await reserve(2)).response.status).toBe(403);
-            expect(await db.generalTurn.count({ where: { generalId, personalStrategy: 'guard' } })).toBe(15);
+            expect(await db.generalTurn.count({ where: { generalId, personalStrategy: 'domestic' } })).toBe(15);
         } finally {
             await db.worldState.update({ where: world, data: { config: {} } });
         }

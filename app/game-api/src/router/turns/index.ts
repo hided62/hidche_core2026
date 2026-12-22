@@ -1,7 +1,7 @@
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import { loadActionModuleBundle, resolvePersonalStrategyRules } from '@sammo-ts/logic';
-import { asRecord, canPairPersonalStrategy, PERSONAL_STRATEGIES, type PersonalStrategy } from '@sammo-ts/common';
+import { asRecord, PERSONAL_STRATEGIES, type PersonalStrategy } from '@sammo-ts/common';
 import { GamePrisma } from '@sammo-ts/infra';
 
 import { accessAuthedInputProcedure, authedProcedure, router } from '../../trpc.js';
@@ -27,7 +27,6 @@ import {
     MAX_GENERAL_TURNS,
     MAX_NATION_TURNS,
     ReservedTurnRevisionConflictError,
-    InvalidStrategyPairError,
     setPersonalStrategy,
     type ReservedTurnUpdate,
     expandGeneralTurnIndices,
@@ -57,15 +56,11 @@ const zPersonalStrategy = z.enum(PERSONAL_STRATEGIES).nullable();
 const assertPersonalStrategy = (
     world: WorldStateRow,
     general: GeneralRow,
-    strategy: PersonalStrategy | null | undefined,
-    action?: string
+    strategy: PersonalStrategy | null | undefined
 ): void => {
     if (strategy === undefined) return;
     if (!resolvePersonalStrategyRules(world.config) || general.npcState >= 2) {
         throw new TRPCError({ code: 'FORBIDDEN', message: '비책을 사용할 수 없습니다.' });
-    }
-    if (strategy && action && !canPairPersonalStrategy(action, strategy)) {
-        throw new TRPCError({ code: 'BAD_REQUEST', message: '이 명령과 함께 사용할 수 없는 비책입니다.' });
     }
 };
 
@@ -135,9 +130,6 @@ const mutateReservedTurns = async <T>(mutation: () => Promise<T>): Promise<T> =>
     try {
         return await mutation();
     } catch (error) {
-        if (error instanceof InvalidStrategyPairError) {
-            throw new TRPCError({ code: 'BAD_REQUEST', message: error.message, cause: error });
-        }
         if (error instanceof ReservedTurnRevisionConflictError) {
             throw new TRPCError({
                 code: 'CONFLICT',
@@ -591,7 +583,7 @@ export const turnsRouter = router({
             .mutation(async ({ ctx, input }) => {
                 const general = await getOwnedGeneral(ctx, input.generalId);
                 const worldState = await getReservationWorldState(ctx);
-                assertPersonalStrategy(worldState, general, input.personalStrategy, input.action);
+                assertPersonalStrategy(worldState, general, input.personalStrategy);
                 await preflightCommandArgs('general', input.action, input.args, worldState);
                 const args = await parseCommandArgs('general', input.action, input.args, worldState);
                 await assertReservedTurnPermission(worldState, general, 'general', input.action, args);
@@ -670,7 +662,7 @@ export const turnsRouter = router({
                     if (index > 0) {
                         await preflightCommandArgs('general', entry.action, entry.args, worldState);
                     }
-                    assertPersonalStrategy(worldState, general, entry.personalStrategy, entry.action);
+                    assertPersonalStrategy(worldState, general, entry.personalStrategy);
                     const update = {
                         turnIndices: expandGeneralTurnIndices(entry.turnList),
                         personalStrategy: entry.personalStrategy,

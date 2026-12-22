@@ -850,7 +850,7 @@ describeDb('scenario database seed', () => {
         }
     });
 
-    test('Bichaek personal strategy survives a failed flush, then charges once on the first real battle', async () => {
+    test('Bichaek settles battle and autonomous development once after a failed flush', async () => {
         await seedScenarioToDatabase({
             scenarioId: 917,
             databaseUrl,
@@ -911,6 +911,51 @@ describeDb('scenario database seed', () => {
                 });
                 await db.diplomacy.create({ data: { srcNationId: id, destNationId: 3 - id, stateCode: 0, term: 10 } });
             }
+            // 전쟁에 참여하지 않는 지장이 휴식을 예약했다. 자율행동의 개발 후보는 농지만 남긴다.
+            const farm = seeded.snapshot.map.cities.find((city) => city.id !== source.id && city.id !== target)!;
+            await db.nation.create({
+                data: {
+                    id: 3,
+                    name: '농업국',
+                    color: '#345678',
+                    level: 1,
+                    capitalCityId: farm.id,
+                    gold: 100000,
+                    rice: 100000,
+                    tech: 99999,
+                },
+            });
+            await db.city.update({
+                where: { id: farm.id },
+                data: {
+                    nationId: 3,
+                    supplyState: 1,
+                    agriculture: 100,
+                    agricultureMax: 1000,
+                    commerce: 1000,
+                    commerceMax: 1000,
+                },
+            });
+            await db.general.create({
+                data: {
+                    id: 3,
+                    name: '자율장수',
+                    nationId: 3,
+                    cityId: farm.id,
+                    officerLevel: 1,
+                    leadership: 20,
+                    strength: 20,
+                    intel: 80,
+                    gold: 20000,
+                    rice: 20000,
+                    turnTime: seeded.state.lastTurnTime,
+                    meta: {
+                        killturn: 100,
+                        autorun_limit: 9999,
+                        personalStrategy: { energy: 44, guardTurns: 0, lastMonth: -1 },
+                    },
+                },
+            });
             await db.generalTurn.createMany({
                 data: [
                     {
@@ -922,9 +967,11 @@ describeDb('scenario database seed', () => {
                     },
                     { generalId: 1, turnIdx: 1, actionCode: 'che_농지개간', arg: {}, personalStrategy: 'domestic' },
                     { generalId: 2, turnIdx: 0, actionCode: '휴식', arg: {}, personalStrategy: 'guard' },
+                    { generalId: 3, turnIdx: 0, actionCode: '휴식', arg: {}, personalStrategy: 'domestic' },
                 ],
             });
             const { state, snapshot } = await loadTurnWorldFromDatabase({ databaseUrl });
+            state.meta = { ...state.meta, autorun_user: { options: { develop: true } } };
             const leaseOwner = 'test-che5';
             const store = new InMemoryReservedTurnStore(db, {
                 maxGeneralTurns: 30,
@@ -958,7 +1005,16 @@ describeDb('scenario database seed', () => {
             expect(world.getGeneralById(2)?.meta.personalStrategy).toMatchObject({ energy: 1, guardTurns: 3 });
             await store.prepareTurnsForExecution(1);
             world.executeGeneralTurn(world.getGeneralById(1)!);
+            await store.prepareTurnsForExecution(3);
+            world.executeGeneralTurn(world.getGeneralById(3)!);
             const logs = world.peekDirtyState().logs.map((log) => log.text);
+            expect(
+                logs.filter((text) => text.includes('비책 「독려」 발동')),
+                logs.join('\n')
+            ).toHaveLength(1);
+            const farmAfter = world.getCityById(farm.id)!.agriculture;
+            expect(farmAfter).toBeGreaterThan(100);
+            expect(world.getGeneralById(3)?.meta.personalStrategy).toMatchObject({ energy: 0 });
             expect(
                 logs.filter((text) => text.includes('비책 「맹공」 발동')),
                 logs.join('\n')
@@ -973,8 +1029,8 @@ describeDb('scenario database seed', () => {
             const flush = () =>
                 hooks.hooks.flushChanges?.({
                     lastTurnTime: state.lastTurnTime.toISOString(),
-                    processedGenerals: 2,
-                    processedTurns: 2,
+                    processedGenerals: 3,
+                    processedTurns: 3,
                     durationMs: 0,
                     partial: false,
                 });
@@ -986,6 +1042,15 @@ describeDb('scenario database seed', () => {
                     data: { leaseOwner: 'other', leaseExpiresAt: new Date(Date.now() + 60000) },
                 });
                 await expect(flush()).rejects.toThrow(/lease conflict/i);
+                expect(await db.logEntry.count({ where: { text: { contains: '비책 「' } } })).toBe(0);
+                expect((await db.city.findUniqueOrThrow({ where: { id: farm.id } })).agriculture).toBe(100);
+                expect((await db.general.findUniqueOrThrow({ where: { id: 3 } })).meta).toMatchObject({
+                    personalStrategy: { energy: 44 },
+                });
+                expect(await db.generalTurn.findFirst({ where: { generalId: 3, turnIdx: 0 } })).toMatchObject({
+                    actionCode: '휴식',
+                    personalStrategy: 'domestic',
+                });
                 expect((await db.general.findUniqueOrThrow({ where: { id: 1 } })).meta).toMatchObject({
                     personalStrategy: { energy: 95 },
                 });
@@ -1013,6 +1078,12 @@ describeDb('scenario database seed', () => {
             expect(store.getGeneralTurn(1, 0)).toMatchObject({ action: 'che_농지개간', personalStrategy: 'domestic' });
             expect(store.getGeneralTurn(1, 29)).toEqual({ action: '휴식', args: {} });
             expect(await db.logEntry.count({ where: { text: { contains: '비책 「맹공」 발동' } } })).toBe(1);
+            expect(await db.logEntry.count({ where: { text: { contains: '비책 「독려」 발동' } } })).toBe(1);
+            expect(reloaded.snapshot.generals.find((row) => row.id === 3)?.meta.personalStrategy).toMatchObject({
+                energy: 0,
+            });
+            expect(reloaded.snapshot.cities.find((row) => row.id === farm.id)?.agriculture).toBe(farmAfter);
+            expect(store.getGeneralTurn(3, 0)).toEqual({ action: '휴식', args: {} });
         } finally {
             await connector.disconnect();
         }

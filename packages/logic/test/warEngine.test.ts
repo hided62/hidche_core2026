@@ -723,13 +723,7 @@ describe('resolveWarBattle', () => {
             const strategy =
                 mode === 'disabled'
                     ? undefined
-                    : new PersonalStrategyTurn(
-                          rules,
-                          mode === 'attack' ? 'attack' : undefined,
-                          state,
-                          'che_출병',
-                          false
-                      );
+                    : new PersonalStrategyTurn(rules, mode === 'attack' ? 'attack' : undefined, state, 'che_출병');
             const trace: WarBattleTraceEvent[] = [];
             const rng = new RandUtil(LiteHashDRBG.build('che5-war'));
             const roll = vi.spyOn(rng, 'nextRange');
