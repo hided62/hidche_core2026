@@ -37,6 +37,10 @@ const descriptionLines = computed(() => splitLegacyLineBreaks(props.description 
 }
 .directory-tooltip--enabled {
     cursor: help;
+    text-decoration-line: underline;
+    text-decoration-style: dotted;
+    text-decoration-color: color-mix(in srgb, currentColor 55%, transparent);
+    text-underline-offset: 2px;
 }
 .directory-tooltip--enabled:focus-visible {
     border-radius: 2px;

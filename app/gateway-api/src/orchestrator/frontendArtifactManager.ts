@@ -430,6 +430,60 @@ export class FrontendArtifactManager {
         return this.readPointerReleaseId(frontendKey, 'current');
     }
 
+    async readPreviousReleaseId(frontendKey: string): Promise<string | null> {
+        return this.readPointerReleaseId(frontendKey, 'previous');
+    }
+
+    async verifyRelease(frontendKey: string, releaseId: string): Promise<{ releasePath: string; files: string[] }> {
+        const releasePath = this.releasePath(frontendKey, releaseId);
+        const entries = await listSourceFiles(releasePath);
+        const files = entries.filter((file) => file !== MANIFEST_FILE);
+        const manifest = await readManifest(releasePath);
+        const digest = await buildDigest(releasePath, files);
+        if (
+            manifest.frontendKey !== frontendKey ||
+            manifest.releaseId !== releaseId ||
+            manifest.files !== files.length ||
+            manifest.digest !== digest ||
+            releaseId !== `${manifest.commitSha}-${digest.slice(0, 16)}`
+        ) {
+            throw new Error(`Frontend artifact failed verification: ${frontendKey}/${releaseId}`);
+        }
+        return { releasePath, files };
+    }
+
+    private async replacePointer(
+        frontendKey: string,
+        name: 'current' | 'previous',
+        targetReleaseId: string
+    ): Promise<void> {
+        const frontendRoot = this.frontendRoot(frontendKey);
+        assertReleaseId(targetReleaseId);
+        const temporary = path.join(frontendRoot, `.${name}-${randomUUID()}`);
+        await fs.symlink(path.join('releases', targetReleaseId), temporary);
+        try {
+            await fs.rename(temporary, path.join(frontendRoot, name));
+        } finally {
+            await fs.rm(temporary, { force: true });
+        }
+    }
+
+    // 실패한 후보를 다음 복구 대상으로 남기지 않고 두 포인터를 전환 전으로 되돌린다.
+    async restoreActivation(
+        frontendKey: string,
+        candidate: string,
+        current: string | null,
+        previous: string | null
+    ): Promise<void> {
+        if ((await this.readCurrentReleaseId(frontendKey)) !== candidate) {
+            throw new Error('Frontend artifact changed during recovery.');
+        }
+        if (current) await this.replacePointer(frontendKey, 'current', current);
+        else await this.deactivate(frontendKey);
+        if (previous) await this.replacePointer(frontendKey, 'previous', previous);
+        else await fs.rm(path.join(this.frontendRoot(frontendKey), 'previous'), { force: true });
+    }
+
     async activate(frontendKey: string, releaseId: string): Promise<string | null> {
         const frontendRoot = this.frontendRoot(frontendKey);
         const releasePath = this.releasePath(frontendKey, releaseId);
@@ -439,22 +493,13 @@ export class FrontendArtifactManager {
         }
         await fs.mkdir(frontendRoot, { recursive: true, mode: 0o755 });
         const previousReleaseId = await this.readCurrentReleaseId(frontendKey);
-        const replacePointer = async (name: 'current' | 'previous', targetReleaseId: string): Promise<void> => {
-            const temporary = path.join(frontendRoot, `.${name}-${randomUUID()}`);
-            await fs.symlink(path.join('releases', targetReleaseId), temporary);
-            try {
-                await fs.rename(temporary, path.join(frontendRoot, name));
-            } finally {
-                await fs.rm(temporary, { force: true });
-            }
-        };
         const activatedAt = new Date();
         await this.touchRelease(frontendKey, releaseId, activatedAt);
         if (previousReleaseId && previousReleaseId !== releaseId) {
             await this.touchRelease(frontendKey, previousReleaseId, activatedAt);
-            await replacePointer('previous', previousReleaseId);
+            await this.replacePointer(frontendKey, 'previous', previousReleaseId);
         }
-        await replacePointer('current', releaseId);
+        await this.replacePointer(frontendKey, 'current', releaseId);
         return previousReleaseId;
     }
 

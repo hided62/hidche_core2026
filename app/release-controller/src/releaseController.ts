@@ -10,6 +10,8 @@ import {
     DEFAULT_FRONTEND_ARTIFACT_RETENTION_MS,
     DEFAULT_MANAGED_WORKSPACE_KEEP_NEWEST,
     DEFAULT_MANAGED_WORKSPACE_RETENTION_MS,
+    type VerifiedPlayerDocs,
+    verifyPlayerDocs,
     type BuildCommand,
     type BuildProgressEvent,
     type BuildRunner,
@@ -29,6 +31,7 @@ import {
 } from '@sammo-ts/gateway-api';
 import { resolvePostgresPoolMax } from '@sammo-ts/infra';
 
+import { activatePlayerDocs } from './playerDocs.js';
 import type { ReleaseControllerConfig } from './config.js';
 
 const LEASE_DURATION_MS = 10 * 60_000;
@@ -202,7 +205,7 @@ export class GatewayReleaseController {
                 this.repository.listOperations(100),
             ]);
             artifacts = await this.artifactManager.cleanup({
-                frontendKeys: ['gateway'],
+                frontendKeys: ['gateway', 'docs'],
                 protectedCommitShas: [
                     ...[state.activeCommitSha, state.previousCommitSha].filter((commitSha): commitSha is string =>
                         Boolean(commitSha)
@@ -298,6 +301,7 @@ export class GatewayReleaseController {
                 })
                 .catch(() => undefined);
         }, CANCELLATION_POLL_INTERVAL_MS);
+        const docsOnly = operation.payload.target === 'PLAYER_DOCS';
         let resolvedCommitSha: string | undefined;
         try {
             await this.appendLog(operation.id, 'resolve', '현재 Gateway 릴리스 상태를 확인합니다.');
@@ -311,13 +315,32 @@ export class GatewayReleaseController {
             const sourceRef = operation.sourceRef ?? state.previousCommitSha;
             if (!sourceRef) throw new Error('Release source is missing.');
             await this.appendLog(operation.id, 'resolve', `${sourceMode} ${sourceRef} 커밋을 해석합니다.`);
-            resolvedCommitSha = await this.workspaceManager.resolveCommit(sourceMode, sourceRef);
+            if (
+                (docsOnly || operation.payload.includePlayerDocs === true) &&
+                (sourceMode !== 'COMMIT' ||
+                    !/^[0-9a-f]{40}$/u.test(sourceRef) ||
+                    this.config.frontendServeMode !== 'static')
+            ) {
+                throw new Error('정적 문서 환경과 고정 커밋이 필요합니다.');
+            }
+            resolvedCommitSha =
+                docsOnly && operation.type === 'ROLLBACK'
+                    ? sourceRef
+                    : await this.workspaceManager.resolveCommit(sourceMode, sourceRef);
             if (!(await this.repository.pinOperationResolvedCommit(operation.id, this.ownerId, resolvedCommitSha))) {
                 throw new Error('Gateway release lease was lost while pinning the commit.');
             }
             await this.appendLog(operation.id, 'resolve', `대상 커밋을 ${resolvedCommitSha}로 고정했습니다.`);
-            await this.deploy(operation, deploymentState, resolvedCommitSha, abortController.signal);
-            await this.appendLog(operation.id, 'complete', 'Gateway 릴리스가 완료되었습니다.');
+            if (docsOnly) {
+                await this.deployDocs(operation, resolvedCommitSha, abortController.signal);
+            } else {
+                await this.deploy(operation, deploymentState, resolvedCommitSha, abortController.signal);
+            }
+            await this.appendLog(
+                operation.id,
+                'complete',
+                docsOnly ? '플레이어 가이드를 게시했습니다.' : 'Gateway 릴리스가 완료되었습니다.'
+            );
             return await this.repository.completeOperation(
                 operation.id,
                 'SUCCEEDED',
@@ -338,11 +361,11 @@ export class GatewayReleaseController {
             }
             const detail = error instanceof Error ? error.message : String(error);
             await this.appendLog(operation.id, 'failed', detail, 'ERROR');
-            await this.repository.recordStateError(detail);
+            if (!docsOnly) await this.repository.recordStateError(this.sanitizeLogMessage(detail));
             return await this.repository.completeOperation(
                 operation.id,
                 'FAILED',
-                { resolvedCommitSha, error: detail },
+                { resolvedCommitSha, error: this.sanitizeLogMessage(detail) },
                 this.ownerId
             );
         } finally {
@@ -357,6 +380,81 @@ export class GatewayReleaseController {
         }
     }
 
+    private async buildDocs(
+        operationId: string,
+        root: string,
+        commitSha: string,
+        needsInstall: boolean,
+        signal: AbortSignal
+    ): Promise<VerifiedPlayerDocs> {
+        await this.appendLog(operationId, 'build', '플레이어 가이드와 커맨드 목록을 빌드합니다.');
+        const env = sanitizeReleaseBuildEnv({
+            ...this.config.baseEnv,
+            NODE_OPTIONS: this.config.baseEnv.RELEASE_BUILD_NODE_OPTIONS ?? this.config.baseEnv.NODE_OPTIONS,
+        });
+        const commands: BuildCommand[] = [];
+        if (needsInstall) commands.push({ command: 'pnpm', args: ['install', '--frozen-lockfile'], cwd: root, env });
+        commands.push({ command: 'pnpm', args: ['docs:build:player'], cwd: root, env });
+        const result = await this.releaseBuildRunner.run(commands, this.buildProgress(operationId, 'build'), {
+            signal,
+        });
+        if (!result.ok) throw new Error(`플레이어 가이드 빌드 실패: ${result.output.slice(-4000)}`);
+        await this.assertOperationLease(operationId);
+        const staged = await this.artifactManager.stage({
+            frontendKey: 'docs',
+            sourceRoot: path.join(root, 'app/gateway-frontend/.player-docs/dist'),
+            commitSha,
+        });
+        return verifyPlayerDocs(this.artifactManager, staged.releaseId);
+    }
+
+    private async publishDocs(
+        operationId: string,
+        candidate: VerifiedPlayerDocs,
+        expectedCurrent?: string,
+        publish?: () => Promise<void>
+    ): Promise<void> {
+        await this.appendLog(operationId, 'switch', `플레이어 가이드 ${candidate.releaseId} 전환과 응답을 확인합니다.`);
+        await activatePlayerDocs({
+            manager: this.artifactManager,
+            candidate,
+            expectedCurrent,
+            publish,
+            origin: this.config.frontendReadinessOrigin ?? 'http://caddy',
+            fetchImpl: this.fetchImpl,
+            assertLease: () => this.assertOperationLease(operationId),
+        });
+    }
+
+    private async deployDocs(
+        operation: GatewayReleaseOperationRecord,
+        commitSha: string,
+        signal: AbortSignal
+    ): Promise<void> {
+        if (operation.type === 'ROLLBACK') {
+            const { releaseId, expectedCurrent } = operation.payload;
+            if (
+                typeof releaseId !== 'string' ||
+                !releaseId.startsWith(`${commitSha}-`) ||
+                typeof expectedCurrent !== 'string' ||
+                !expectedCurrent
+            ) {
+                throw new Error('문서 복구 대상이 올바르지 않습니다.');
+            }
+            await this.publishDocs(
+                operation.id,
+                await verifyPlayerDocs(this.artifactManager, releaseId),
+                expectedCurrent
+            );
+            return;
+        }
+        await this.appendLog(operation.id, 'workspace', '문서 전용 빌드 작업공간을 준비합니다.');
+        const workspace = await this.workspaceManager.prepare(commitSha);
+        assertReleaseComponents(await readReleaseManifest(workspace.root), ['player-docs']);
+        const candidate = await this.buildDocs(operation.id, workspace.root, commitSha, workspace.needsInstall, signal);
+        await this.publishDocs(operation.id, candidate);
+    }
+
     private async deploy(
         operation: GatewayReleaseOperationRecord,
         state: GatewayReleaseStateRecord,
@@ -367,7 +465,8 @@ export class GatewayReleaseController {
         const workspace = await this.workspaceManager.prepare(commitSha);
         await this.appendLog(operation.id, 'workspace', `worktree 준비 완료: ${workspace.root}`);
         const manifest = await readReleaseManifest(workspace.root);
-        assertReleaseComponents(manifest, ['gateway-api', 'gateway-frontend']);
+        const includeDocs = operation.type === 'DEPLOY' && operation.payload.includePlayerDocs === true;
+        assertReleaseComponents(manifest, ['gateway-api', 'gateway-frontend', ...(includeDocs ? ['player-docs'] : [])]);
         await this.appendLog(operation.id, 'build', 'Gateway 구성 요소를 빌드합니다.');
         const build = await this.releaseBuildRunner.run(
             buildGatewayReleaseCommands(workspace.root, workspace.needsInstall, this.config),
@@ -375,6 +474,9 @@ export class GatewayReleaseController {
             { signal }
         );
         if (!build.ok) throw new Error(`Gateway release build failed: ${build.output.slice(-4000)}`);
+        const docs = includeDocs
+            ? await this.buildDocs(operation.id, workspace.root, commitSha, false, signal)
+            : undefined;
         const stagedArtifact =
             this.config.frontendServeMode === 'static'
                 ? await this.artifactManager.stage({
@@ -409,11 +511,14 @@ export class GatewayReleaseController {
                 await this.artifactManager.activate('gateway', stagedArtifact.releaseId);
             }
             await this.waitForReadiness(operation.id);
+            const publish = () => this.publishGateway(operation, state, commitSha, workspace.root);
+            if (docs) await this.publishDocs(operation.id, docs, undefined, publish);
+            else await publish();
         } catch (error) {
             await this.appendLog(
                 operation.id,
                 'rollback',
-                '새 Gateway 시작에 실패하여 이전 process를 복구합니다.',
+                'Gateway 전환 검증에 실패하여 이전 process를 복구합니다.',
                 'ERROR'
             );
             await this.stopManagedProcesses(operation.id);
@@ -430,6 +535,15 @@ export class GatewayReleaseController {
             }
             throw error;
         }
+    }
+
+    private async publishGateway(
+        operation: GatewayReleaseOperationRecord,
+        state: GatewayReleaseStateRecord,
+        commitSha: string,
+        workspaceRoot: string
+    ): Promise<void> {
+        await this.assertOperationLease(operation.id);
         await this.appendLog(operation.id, 'publish', '검증된 Gateway 릴리스를 active 상태로 게시합니다.');
         const activeReleaseGitRef = this.config.activeReleaseGitRef;
         const previousPersistentCommit = activeReleaseGitRef
@@ -445,7 +559,7 @@ export class GatewayReleaseController {
         try {
             await this.repository.publishRelease(operation.id, this.ownerId, {
                 commitSha,
-                workspace: workspace.root,
+                workspace: workspaceRoot,
                 previousCommitSha: state.activeCommitSha,
                 previousWorkspace: state.activeWorkspace,
             });

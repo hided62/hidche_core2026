@@ -17,9 +17,9 @@
         "@sammo-ts/game-engine": "workspace:*",
         "@sammo-ts/gateway-api": "workspace:*",
         "@sammo-ts/infra": "workspace:*",
-        "@trpc/client": "^11.8.1"
+        "@trpc/client": "^11.37.2"
     },
     "devDependencies": {
-        "vitest": "^5.0.1"
+        "vitest": "^5.1.2"
     }
 }

@@ -87,7 +87,7 @@ test('consumes a same-tab gateway transfer from a clean profile URL', async ({ p
 test('removes an invalid ga_ token and redirects an authenticated route to public', async ({ page }) => {
     await seedGameStorage(page, 'ga_invalid');
     let gatewayRequests = 0;
-    await page.route('http://127.0.0.1:15120/api/trpc/**', async (route) => {
+    await page.route('**/gateway/api/trpc/**', async (route) => {
         gatewayRequests += 1;
         await route.abort();
     });
@@ -122,7 +122,7 @@ test('keeps a valid ga_ token when only lobby.info is unavailable', async ({ pag
     let gatewayRequests = 0;
     let statusRequests = 0;
     let lobbyRequests = 0;
-    await page.route('http://127.0.0.1:15120/api/trpc/**', async (route) => {
+    await page.route('**/gateway/api/trpc/**', async (route) => {
         gatewayRequests += 1;
         await route.abort();
     });
@@ -134,7 +134,14 @@ test('keeps a valid ga_ token when only lobby.info is unavailable', async ({ pag
             await route.fulfill({
                 status: 200,
                 contentType: 'application/json',
-                body: JSON.stringify([response({ userId: 'valid-user' })]),
+                // 시계 표본도 함께 요청하면 각 operation에 맞는 응답을 원래 순서대로 보낸다.
+                body: JSON.stringify(
+                    operations.map((operation) => {
+                        if (operation === 'auth.status') return response({ userId: 'valid-user' });
+                        if (operation === 'lobby.info') return response({ myGeneral: null });
+                        throw new Error(`Unexpected operation in auth batch: ${operation}`);
+                    })
+                ),
             });
             return;
         }

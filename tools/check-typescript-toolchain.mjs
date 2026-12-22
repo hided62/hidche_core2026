@@ -5,8 +5,9 @@ import { fileURLToPath } from 'node:url';
 
 const workspaceRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const expectedApiVersion = '6.0.3';
-const expectedCliVersion = '7.0.2';
-const expectedVueBridgeVersion = '6.0.3-bridge.18.tsgo.7.0.2';
+const expectedCliVersion = '7.1.2';
+const expectedTsrsVersion = '7.1.0';
+const expectedVueBridgeVersion = '6.0.3-tsgo.7.1.2.bridge.2';
 
 const consumers = [
     ['root', 'package.json'],
@@ -22,18 +23,27 @@ for (const [label, packagePath] of consumers) {
     }
 }
 
-const nativeTscPath = path.join(workspaceRoot, 'node_modules/@typescript/native/bin/tsc');
-const nativeResult = spawnSync(process.execPath, [nativeTscPath, '--version'], {
-    cwd: workspaceRoot,
-    encoding: 'utf8',
-});
-if (nativeResult.status !== 0) {
-    throw new Error(nativeResult.stderr || nativeResult.stdout || 'TypeScript 7 tsc failed');
+const compilerVersion = (binary) => {
+    const result = spawnSync(process.execPath, [path.join(workspaceRoot, 'node_modules', binary), '--version'], {
+        cwd: workspaceRoot,
+        encoding: 'utf8',
+    });
+    if (result.status !== 0) {
+        throw new Error(result.stderr || result.stdout || `${binary} failed`);
+    }
+    return result.stdout.trim();
+};
+
+const cliVersion = compilerVersion('@typescript/native/bin/tsc');
+if (cliVersion !== `Version ${expectedCliVersion}`) {
+    throw new Error(`native tsc resolved ${cliVersion}; expected ${expectedCliVersion}`);
 }
 
-const cliVersion = nativeResult.stdout.trim().replace(/^Version\s+/, '');
-if (cliVersion !== expectedCliVersion) {
-    throw new Error(`native tsc resolved ${cliVersion}; expected ${expectedCliVersion}`);
+const tsrsVersion = compilerVersion('tsrs/bin/tsrs');
+if (!tsrsVersion.startsWith(`Version ${expectedCliVersion} (tsrs ${expectedTsrsVersion},`)) {
+    throw new Error(
+        `tsrs resolved ${tsrsVersion}; expected tsrs ${expectedTsrsVersion} for TypeScript ${expectedCliVersion}`
+    );
 }
 
 const requireFromRoot = createRequire(path.join(workspaceRoot, 'package.json'));
@@ -42,4 +52,6 @@ if (vueBridgeVersion !== expectedVueBridgeVersion) {
     throw new Error(`Vue bridge resolved ${vueBridgeVersion}; expected ${expectedVueBridgeVersion}`);
 }
 
-console.log(`TypeScript API ${expectedApiVersion}; native tsc ${expectedCliVersion}; Vue bridge ${vueBridgeVersion}`);
+console.log(
+    `TypeScript API ${expectedApiVersion}; native tsc ${expectedCliVersion}; tsrs ${expectedTsrsVersion}; Vue bridge ${vueBridgeVersion}`
+);

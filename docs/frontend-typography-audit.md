@@ -8,7 +8,7 @@
 
 ## 실행
 
-Core root에서 Node 24와 설치된 Playwright Chromium을 사용한다. prefix에 맞게
+Core root에서 Node 26와 설치된 Playwright Chromium을 사용한다. prefix에 맞게
 production frontend를 build하고 preview를 먼저 띄운다. frontend 준비는
 [테스트 정책](testing-policy.md)을 따른다.
 

@@ -18,7 +18,7 @@ const installFixture = async (page: Page, state: FixtureState): Promise<void> =>
         localStorage.setItem('sammo-game-token', 'ga_join_layout');
         localStorage.setItem('sammo-game-profile', profile);
     }, gameProfile);
-    await page.route('**/events**', async (route) => route.abort());
+    await page.route('**/api/events**', async (route) => route.abort());
     await page.route('**/image/**', async (route) => {
         await route.fulfill({
             status: 200,
@@ -80,7 +80,9 @@ const installFixture = async (page: Page, state: FixtureState): Promise<void> =>
                         },
                         availableCities: [{ id: 1, name: '성도', level: 4, region: 5 }],
                         turnTimeZones: ['00분', '05분'],
-                        availableSpecialWar: [{ key: 'che_무쌍', name: '무쌍', info: '전투 특기' }],
+                        availableSpecialWar: [
+                            { key: 'che_무쌍', name: '무쌍', info: '[전투] 무쌍 효과 설명<br>두 번째 줄' },
+                        ],
                     },
                     selectionPool: { enabled: false, hasGeneral: false },
                     npcPossession: { enabled: true },
@@ -340,7 +342,10 @@ test('prioritizes core general fields and keeps context and inheritance progress
     await advanced.locator('summary').click();
     await expect(advanced).toHaveAttribute('open');
     await expect(page.getByText('전투 특기 선택')).toBeVisible();
+    await expect(page.locator('[data-inherit-special-info]')).toHaveCount(0);
     await page.getByLabel('전투 특기 선택').selectOption('che_무쌍');
+    await expect(page.locator('[data-inherit-special-info]')).toContainText('[전투] 무쌍 효과 설명');
+    await expect(page.locator('[data-inherit-special-info]')).toContainText('두 번째 줄');
     await expect(advanced.locator('.advanced-point-summary')).toContainText('사용 10');
 
     const mapTab = page.getByRole('tab', { name: '현재 지도' });

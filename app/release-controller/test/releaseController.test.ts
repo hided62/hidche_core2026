@@ -12,12 +12,13 @@ import {
     type GatewayReleaseOperationRecord,
     type GatewayReleaseRepository,
     type GatewayReleaseStateRecord,
-    type GitWorkspaceManager,
+    GitWorkspaceManager,
+    playerGuidePages,
     type ManagedWorkspaceCleanupOptions,
     type ProcessDefinition,
     type ProcessManager,
 } from '@sammo-ts/gateway-api';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { resolveReleaseControllerConfig, type ReleaseControllerConfig } from '../src/config.js';
 import { buildGatewayProcessDefinitions, GatewayReleaseController } from '../src/releaseController.js';
@@ -99,8 +100,8 @@ afterEach(async () => {
     await Promise.all(temporaryDirectories.splice(0).map((directory) => fs.rm(directory, { recursive: true })));
 });
 
-const createRepository = () => {
-    let next: GatewayReleaseOperationRecord | null = operation;
+const createRepository = (operationToRun = operation) => {
+    let next: GatewayReleaseOperationRecord | null = operationToRun;
     const completions: string[] = [];
     const published: Array<{ commitSha: string; workspace: string; previousCommitSha?: string }> = [];
     const errors: string[] = [];
@@ -799,4 +800,213 @@ describe('upgradeReleaseController', () => {
         ).rejects.toThrow('new controller failed');
         expect(starts.at(-1)?.cwd).toBe('/srv/sammo/old/app/release-controller');
     });
+});
+
+const guideTarget = { target: 'PLAYER_DOCS' };
+const guideOperation: GatewayReleaseOperationRecord = { ...operation, payload: guideTarget };
+
+const makeGuide = async (root: string) => {
+    const source = path.join(root, 'app/gateway-frontend/.player-docs/dist');
+    const manifestFile = path.join(root, 'release-manifest.json');
+    const manifest = JSON.parse(await fs.readFile(manifestFile, 'utf8'));
+    await fs.writeFile(
+        manifestFile,
+        JSON.stringify({ ...manifest, controllerProtocol: 3, components: [...manifest.components, 'player-docs'] })
+    );
+    await fs.mkdir(path.join(source, 'assets/chunks'), { recursive: true });
+    const html = `<meta http-equiv="Content-Security-Policy" content="script-src 'self';"><script src="/docs/assets/app.12345678.js"></script>`;
+    await fs.writeFile(path.join(source, '404.html'), html);
+    await fs.writeFile(path.join(source, 'vp-icons.css'), '');
+    await fs.writeFile(path.join(source, 'assets/app.12345678.js'), '// guide');
+    await fs.writeFile(path.join(source, 'assets/chunks/@localSearchIndexroot.12345678.js'), '// search');
+    const map: Record<string, string> = {};
+    for (const page of playerGuidePages) {
+        const name = `${page}.md`;
+        map[name] = '12345678';
+        await fs.writeFile(path.join(source, `${page}.html`), html + page);
+        for (const suffix of ['.js', '.lean.js'])
+            await fs.writeFile(path.join(source, `assets/${name}.12345678${suffix}`), '// test');
+    }
+    await fs.writeFile(path.join(source, 'hashmap.json'), JSON.stringify(map));
+    return source;
+};
+
+const createGuideHarness = async (payload: GatewayReleaseOperationRecord = guideOperation) => {
+    const root = await createReleaseWorkspace();
+    const source = await makeGuide(root);
+    const artifactRoot = path.join(root, 'volume');
+    const manager = new FrontendArtifactManager(artifactRoot);
+    const repository = createRepository(payload);
+    const requests: string[] = [];
+    const commands: string[] = [];
+    const running = new Map<string, string>();
+    const list = vi.fn(async () =>
+        [...running].map(([name, cwd]) => ({ name, cwd, status: 'online', restartCount: 0 }))
+    );
+    const start = vi.fn(async (definition: ProcessDefinition) => {
+        running.set(definition.name, definition.cwd);
+    });
+    const stop = vi.fn(async () => {});
+    const remove = vi.fn(async (name: string) => {
+        running.delete(name);
+    });
+    const workspace = new GitWorkspaceManager({ repoRoot: root, worktreeRoot: root });
+    vi.spyOn(workspace, 'resolveCommit').mockResolvedValue(SHA);
+    vi.spyOn(workspace, 'prepare').mockResolvedValue({ root, created: true, needsInstall: false });
+    const run: BuildRunner['run'] = async (entries) => {
+        commands.push(...entries.map((entry) => entry.args.join(' ')));
+        return { ok: true, exitCode: 0, output: '' };
+    };
+    const options = { badResponse: false, buildFails: false };
+    const controller = new GatewayReleaseController(
+        repository.repository,
+        workspace,
+        {
+            run: async (entries) =>
+                options.buildFails ? { ok: false, exitCode: 1, output: 'bootstrap-secret-value' } : run(entries),
+        },
+        { list, start, stop, delete: remove },
+        { ...config, frontendServeMode: 'static', frontendArtifactRoot: artifactRoot, readinessTimeoutMs: 1000 },
+        () => new Date(),
+        async (input) => {
+            const url = new URL(String(input));
+            requests.push(url.pathname);
+            if (!url.pathname.startsWith('/docs/')) return new Response('ok');
+            if (url.pathname === '/docs/admin-console') return new Response(null, { status: 404 });
+            if (options.badResponse) return new Response('stale');
+            const page = url.pathname.slice(6);
+            return new Response(
+                await fs.readFile(
+                    path.join(
+                        artifactRoot,
+                        'docs/current',
+                        !page ? 'index.html' : page === 'time-and-turns' ? 'time-and-turns.html' : page
+                    ),
+                    'utf8'
+                )
+            );
+        }
+    );
+    return {
+        root,
+        source,
+        manager,
+        controller,
+        repository,
+        requests,
+        commands,
+        workspace,
+        list,
+        start,
+        stop,
+        remove,
+        options,
+    };
+};
+
+describe('player guide publication', () => {
+    it('only builds docs and leaves Gateway, processes and migrations untouched', async () => {
+        const h = await createGuideHarness();
+        await h.controller.runOnce();
+        expect(h.repository.completions).toEqual(['SUCCEEDED']);
+        expect(h.commands).toEqual(['docs:build:player']);
+        expect(h.repository.published).toEqual([]);
+        expect(h.list).not.toHaveBeenCalled();
+        expect(h.start).not.toHaveBeenCalled();
+        expect(h.stop).not.toHaveBeenCalled();
+        expect(h.remove).not.toHaveBeenCalled();
+        expect(h.requests).toContain('/docs/time-and-turns');
+        expect(await h.manager.readCurrentReleaseId('docs')).toMatch(new RegExp(`^${SHA}-`));
+        expect(await h.manager.readCurrentReleaseId('gateway')).toBeNull();
+    });
+    it.each([true, false])('honors combined Gateway deployment choice: %s', async (include) => {
+        const h = await createGuideHarness({
+            ...operation,
+            sourceMode: 'COMMIT',
+            sourceRef: SHA,
+            payload: include ? { includePlayerDocs: true } : {},
+        });
+        await h.controller.runOnce();
+        expect(h.repository.completions).toEqual(['SUCCEEDED']);
+        expect(h.repository.published).toHaveLength(1);
+        expect(h.commands.includes('docs:build:player')).toBe(include);
+        expect(h.commands.some((command) => command.includes('prisma:migrate'))).toBe(true);
+        expect(Boolean(await h.manager.readCurrentReleaseId('docs'))).toBe(include);
+        expect(await h.manager.readCurrentReleaseId('gateway')).toBeTruthy();
+    });
+    it('retains both previous pointers when readiness returns stale HTML', async () => {
+        const h = await createGuideHarness();
+        const first = await h.manager.stageAndActivate({
+            frontendKey: 'docs',
+            sourceRoot: h.source,
+            commitSha: '3'.repeat(40),
+        });
+        const second = await h.manager.stageAndActivate({
+            frontendKey: 'docs',
+            sourceRoot: h.source,
+            commitSha: OLD_SHA,
+        });
+        h.options.badResponse = true;
+        await h.controller.runOnce();
+        expect(h.repository.completions).toEqual(['FAILED']);
+        expect(h.repository.errors).toEqual([]);
+        expect(await h.manager.readCurrentReleaseId('docs')).toBe(second.releaseId);
+        expect(await h.manager.readPreviousReleaseId('docs')).toBe(first.releaseId);
+    });
+    it('rejects private pages and does not touch running services on a bad combined build', async () => {
+        const h = await createGuideHarness({
+            ...operation,
+            sourceMode: 'COMMIT',
+            sourceRef: SHA,
+            payload: { includePlayerDocs: true },
+        });
+        await fs.writeFile(path.join(h.source, 'admin-console.html'), 'private');
+        await h.controller.runOnce();
+        expect(h.repository.completions).toEqual(['FAILED']);
+        expect(h.commands.some((command) => command.includes('prisma:migrate'))).toBe(false);
+        expect(h.list).not.toHaveBeenCalled();
+        expect(await h.manager.readCurrentReleaseId('docs')).toBeNull();
+    });
+    it('keeps an existing guide after a builder error and redacts the reason', async () => {
+        const h = await createGuideHarness();
+        const active = await h.manager.stageAndActivate({
+            frontendKey: 'docs',
+            sourceRoot: h.source,
+            commitSha: OLD_SHA,
+        });
+        h.options.buildFails = true;
+        await h.controller.runOnce();
+        expect(h.repository.completions).toEqual(['FAILED']);
+        expect(await h.manager.readCurrentReleaseId('docs')).toBe(active.releaseId);
+        expect(JSON.stringify(h.repository.logs)).not.toContain('bootstrap-secret-value');
+    });
+    it.each(['ok', 'tampered', 'stale'])(
+        'rolls back only intact matching artifacts without Git or a rebuild: %s',
+        async (mode) => {
+            const payload: GatewayReleaseOperationRecord['payload'] = { ...guideTarget };
+            const h = await createGuideHarness({ ...operation, type: 'ROLLBACK', sourceRef: OLD_SHA, payload });
+            const previous = await h.manager.stageAndActivate({
+                frontendKey: 'docs',
+                sourceRoot: h.source,
+                commitSha: OLD_SHA,
+            });
+            const current = await h.manager.stageAndActivate({
+                frontendKey: 'docs',
+                sourceRoot: h.source,
+                commitSha: SHA,
+            });
+            payload.expectedCurrent = mode === 'stale' ? previous.releaseId : current.releaseId;
+            payload.releaseId = previous.releaseId;
+            if (mode === 'tampered') await fs.writeFile(path.join(previous.releasePath, 'index.html'), 'modified');
+            await h.controller.runOnce();
+            expect(h.repository.completions).toEqual([mode === 'ok' ? 'SUCCEEDED' : 'FAILED']);
+            expect(await h.manager.readCurrentReleaseId('docs')).toBe(
+                mode === 'ok' ? previous.releaseId : current.releaseId
+            );
+            expect(h.commands).toEqual([]);
+            expect(h.workspace.prepare).not.toHaveBeenCalled();
+            expect(h.workspace.resolveCommit).not.toHaveBeenCalled();
+            expect(h.repository.published).toEqual([]);
+        }
+    );
 });

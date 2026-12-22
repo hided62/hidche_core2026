@@ -321,6 +321,36 @@ integration('core monthly event action persistence', () => {
                     },
                 ])
             );
+
+            // 같은 7월의 정규 군량 수입은 초과한 도시를 기준으로 지급하고 감소분과 함께 저장한다.
+            world.updateCity(cityId, {
+                population: 30_000,
+                agriculture: 3_000,
+                commerce: 4_000,
+                security: 2_500,
+                defence: 1_200,
+                wall: 1_500,
+            });
+            incomeHandler.runResource('rice');
+            await hooks.hooks.flushChanges?.({
+                lastTurnTime: `${fixtureYear}-07-01T00:00:00.000Z`,
+                processedGenerals: 0,
+                processedTurns: 0,
+                durationMs: 0,
+                partial: false,
+            });
+            expect(await db.city.findUniqueOrThrow({ where: { id: cityId } })).toMatchObject({
+                population: 27_000,
+                agriculture: 2_850,
+                commerce: 3_750,
+                security: 2_400,
+                defence: 1_060,
+                wall: 1_300,
+                securityMax: 2_000,
+            });
+            expect(await db.nation.findUniqueOrThrow({ where: { id: nationId } })).toMatchObject({
+                meta: { prev_income_rice: 1_462.5 },
+            });
         } finally {
             await hooks.close();
         }

@@ -1,3 +1,4 @@
+import { JosaUtil } from '@sammo-ts/common';
 import type { City, General, Nation } from '@sammo-ts/logic/domain/entities.js';
 import type { MapDefinition } from '@sammo-ts/logic/world/types.js';
 import { getCityDistance } from '../world/distance.js';
@@ -211,31 +212,6 @@ export const suppliedDestCity = (): Constraint => ({
     },
 });
 
-export const remainCityCapacity = (key: keyof City, label: string): Constraint => ({
-    name: 'remainCityCapacity',
-    requires: (ctx) => (ctx.cityId !== undefined ? [{ kind: 'city', id: ctx.cityId }] : []),
-    test: (ctx, view) => {
-        const city = readCity(view, ctx.cityId);
-        if (!city) {
-            if (ctx.cityId === undefined) {
-                return unknownOrDeny(ctx, [], '도시 정보가 없습니다.');
-            }
-            const req: RequirementKey = { kind: 'city', id: ctx.cityId };
-            return unknownOrDeny(ctx, [req], '도시 정보가 없습니다.');
-        }
-        const maxKey = `${String(key)}Max` as keyof City;
-        const current = city[key];
-        const max = city[maxKey];
-        if (typeof current !== 'number' || typeof max !== 'number') {
-            return unknownOrDeny(ctx, [], '도시 정보가 없습니다.');
-        }
-        if (current < max) {
-            return allow();
-        }
-        return { kind: 'deny', reason: `${label}이 충분합니다.` };
-    },
-});
-
 export const reqCityCapacity = (key: keyof City, label: string, required: number | string): Constraint => ({
     name: 'reqCityCapacity',
     requires: (ctx) => (ctx.cityId !== undefined ? [{ kind: 'city', id: ctx.cityId }] : []),
@@ -265,7 +241,7 @@ export const reqCityCapacity = (key: keyof City, label: string, required: number
         } else if (current >= required) {
             return allow();
         }
-        return { kind: 'deny', reason: `${label}이 부족합니다.` };
+        return { kind: 'deny', reason: `${JosaUtil.put(label, '이')} 부족합니다.` };
     },
 });
 

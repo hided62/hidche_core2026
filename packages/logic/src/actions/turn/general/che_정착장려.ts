@@ -4,7 +4,6 @@ import {
     notBeNeutral,
     notWanderingNation,
     occupiedCity,
-    remainCityCapacity,
     reqGeneralGold,
     reqGeneralRice,
     suppliedCity,
@@ -12,6 +11,7 @@ import {
 import type { ActionCostHint, GeneralActionDefinition } from '@sammo-ts/logic/actions/definition.js';
 import type { GeneralActionOutcome, GeneralActionResolveContext } from '@sammo-ts/logic/actions/engine.js';
 import type { TurnCommandEnv } from '@sammo-ts/logic/actions/turn/commandEnv.js';
+import { developCityValue } from '@sammo-ts/logic/economy/cityDevelopment.js';
 import { tryApplyUniqueLottery } from '@sammo-ts/logic/rewards/uniqueLottery.js';
 import type { GeneralTurnCommandSpec } from './index.js';
 import {
@@ -23,7 +23,6 @@ import {
     updateDomesticCriticalMeta,
 } from './che_상업투자.js';
 import { JosaUtil } from '@sammo-ts/common';
-import { clamp } from 'es-toolkit';
 
 export interface SettlementArgs {}
 
@@ -72,7 +71,6 @@ export class ActionDefinition<
             suppliedCity(),
             reqGeneralGold(() => 0, requirements),
             reqGeneralRice(getRiceCost, requirements),
-            remainCityCapacity('population', ACTION_NAME),
         ];
     }
 
@@ -92,8 +90,9 @@ export class ActionDefinition<
         }
         const domesticContext = context as DomesticActionContext<TriggerState>;
         const result = this.command.resolve(domesticContext, context.rng);
-        const populationGain = result.score * 10;
-        context.city.population = clamp(context.city.population + populationGain, 0, context.city.populationMax);
+        const current = context.city.population;
+        context.city.population = developCityValue(current, context.city.populationMax, result.score * 10);
+        const populationGain = context.city.population - current;
         context.general.rice = Math.max(0, context.general.rice - result.costGold);
         context.general.experience += result.exp;
         context.general.dedication += result.dedication;

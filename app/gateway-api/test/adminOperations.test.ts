@@ -1,4 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
+import fastify, { type FastifyRequest } from 'fastify';
+import { fastifyTRPCPlugin } from '@trpc/server/adapters/fastify';
+import * as guide from '../src/orchestrator/playerDocs.js';
 
 import type { GatewayPrismaClient } from '@sammo-ts/infra';
 
@@ -34,6 +37,7 @@ const buildCaller = async (
         profileMeta?: GatewayProfileRecord['meta'];
         gameIsUnited?: number;
         releaseCommitSha?: string;
+        docs?: { current: string | null; previous: string | null };
         initialOperation?: GatewayOperationRecord;
         profileLogVisibilityAfterPolls?: number;
         releaseLogVisibilityAfterPolls?: number;
@@ -237,7 +241,8 @@ const buildCaller = async (
         cancelOperation: async () => false,
         retryOperation: async () => null,
     };
-    const caller = appRouter.createCaller(
+    const headers = { 'x-session-token': session.sessionToken };
+    const createContext = (requestHeaders: FastifyRequest['headers']) =>
         createGatewayApiContext({
             users,
             sessions,
@@ -287,6 +292,12 @@ const buildCaller = async (
             },
             profiles,
             releases,
+            playerDocs: options.docs
+                ? {
+                      readCurrentReleaseId: async () => options.docs?.current ?? null,
+                      readPreviousReleaseId: async () => options.docs?.previous ?? null,
+                  }
+                : undefined,
             orchestrator: {
                 start: () => {},
                 stop: async () => {},
@@ -324,7 +335,7 @@ const buildCaller = async (
                 },
             },
             profileStatus: new InMemoryProfileStatusService(),
-            requestHeaders: { 'x-session-token': session.sessionToken },
+            requestHeaders,
             prisma: {
                 appUser: {
                     findFirst: async () => ({ id: options.firstUserIsAdmin === false ? 'bootstrap-user' : admin.id }),
@@ -360,9 +371,11 @@ const buildCaller = async (
                     },
                 },
             } as unknown as GatewayPrismaClient,
-        })
-    );
+        });
+    const caller = appRouter.createCaller(createContext(headers));
     return {
+        createContext,
+        headers,
         caller,
         createdInputs,
         createdReleaseInputs,
@@ -1276,6 +1289,124 @@ describe('gateway release API', () => {
             operation: { status: 'RUNNING' },
             entries: [{ cursor: '1', phase: 'build', message: 'Gateway 구성 요소를 빌드합니다.' }],
         });
+    });
+
+    it('requires Gateway release permission and an authenticated HTTP request for publishing the guide', async () => {
+        const docs = {
+            current: '1'.repeat(40) + '-' + 'a'.repeat(16),
+            previous: '2'.repeat(40) + '-' + 'b'.repeat(16),
+        };
+        const unused = async () => {
+            throw new Error('unused');
+        };
+        const allowed = await buildCaller(unused, {
+            docs,
+            adminRoles: ['admin.releases.manage'],
+            firstUserIsAdmin: false,
+        });
+        const denied = await buildCaller(unused, {
+            docs,
+            adminRoles: ['admin.profiles.deploy:che'],
+            firstUserIsAdmin: false,
+        });
+        let active = allowed;
+        const app = fastify();
+        await app.register(fastifyTRPCPlugin, {
+            prefix: '/gateway/api/trpc',
+            trpcOptions: {
+                router: appRouter,
+                createContext: ({ req }: { req: FastifyRequest }) => active.createContext(req.headers),
+            },
+        });
+        const url = '/gateway/api/trpc/admin.releases.requestPlayerDocsDeploy';
+        const payload = { sourceMode: 'BRANCH', sourceRef: 'main' };
+        try {
+            expect((await app.inject({ method: 'POST', url, payload })).statusCode).toBe(401);
+            active = denied;
+            expect((await app.inject({ method: 'POST', url, headers: active.headers, payload })).statusCode).toBe(403);
+            expect(denied.createdReleaseInputs).toHaveLength(0);
+            active = allowed;
+            for (const input of [
+                { ...payload, sourceRef: 'feature' },
+                { ...payload, sourceRef: '' },
+                { ...payload, sourceRef: 'a'.repeat(41) },
+                { ...payload, sourceMode: 'COMMIT', sourceRef: 'HEAD' },
+                { ...payload, command: 'build' },
+            ]) {
+                expect(
+                    (await app.inject({ method: 'POST', url, headers: active.headers, payload: input })).statusCode
+                ).toBe(400);
+            }
+            expect(allowed.createdReleaseInputs).toHaveLength(0);
+            const sha = '3'.repeat(40);
+            const resolve = vi.spyOn(guide, 'resolvePlayerGuideSource').mockResolvedValue(sha);
+            try {
+                expect((await app.inject({ method: 'POST', url, headers: active.headers, payload })).statusCode).toBe(
+                    200
+                );
+                expect(resolve).toHaveBeenCalledWith('BRANCH', 'main');
+            } finally {
+                resolve.mockRestore();
+            }
+            expect(allowed.createdReleaseInputs).toMatchObject([
+                {
+                    type: 'DEPLOY',
+                    sourceMode: 'COMMIT',
+                    sourceRef: sha,
+                    payload: { target: 'PLAYER_DOCS' },
+                    requestedBy: allowed.admin.id,
+                },
+            ]);
+            expect(allowed.auditEvents.some((e) => JSON.stringify(e).includes('requestPlayerDocsDeploy'))).toBe(true);
+        } finally {
+            await app.close();
+        }
+    });
+
+    it('binds guide rollback to both displayed artifacts and preserves the Gateway target', async () => {
+        const docs = {
+            current: '1'.repeat(40) + '-' + 'a'.repeat(16),
+            previous: '2'.repeat(40) + '-' + 'b'.repeat(16),
+        };
+        const harness = await buildCaller(
+            async () => {
+                throw new Error('unused');
+            },
+            { docs }
+        );
+        const api = harness.caller.admin.releases;
+        expect((await api.gatewayState()).playerDocs).toEqual({ active: docs.current, previous: docs.previous });
+        await expect(
+            api.requestPlayerDocsRollback({ expectedCurrent: docs.previous, previous: docs.current })
+        ).rejects.toMatchObject({ code: 'CONFLICT' });
+        await api.requestPlayerDocsRollback({ expectedCurrent: docs.current, previous: docs.previous });
+        expect(harness.createdReleaseInputs).toMatchObject([
+            {
+                type: 'ROLLBACK',
+                sourceRef: '2'.repeat(40),
+                payload: { target: 'PLAYER_DOCS', expectedCurrent: docs.current, releaseId: docs.previous },
+            },
+        ]);
+        await api.requestGatewayDeploy({ sourceMode: 'COMMIT', sourceRef: 'HEAD', includePlayerDocs: false });
+        expect(harness.createdReleaseInputs[1]).toMatchObject({ type: 'DEPLOY' });
+        expect(harness.createdReleaseInputs[1].payload).toBeUndefined();
+        await expect(
+            api.requestGatewayDeploy({ sourceMode: 'BRANCH', sourceRef: 'dev', includePlayerDocs: true })
+        ).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+        const sha = 'a'.repeat(40);
+        const resolve = vi.spyOn(guide, 'resolvePlayerGuideSource').mockResolvedValue(sha);
+        try {
+            await api.requestGatewayDeploy({ sourceMode: 'BRANCH', sourceRef: 'main', includePlayerDocs: true });
+            expect(resolve).toHaveBeenCalledWith('BRANCH', 'main');
+            expect(harness.createdReleaseInputs[2]).toMatchObject({
+                type: 'DEPLOY',
+                sourceMode: 'COMMIT',
+                sourceRef: sha,
+                payload: { includePlayerDocs: true },
+            });
+        } finally {
+            resolve.mockRestore();
+        }
     });
 
     it('queues a gateway deployment for the external release controller', async () => {

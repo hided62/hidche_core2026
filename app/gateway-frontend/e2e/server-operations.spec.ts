@@ -365,6 +365,10 @@ const installFixture = async (page: Page, state: FixtureState) => {
             if (name === 'admin.releases.gatewayState') {
                 return response({
                     id: 'gateway',
+                    playerDocs: {
+                        active: 'c'.repeat(40) + '-' + '1'.repeat(16),
+                        previous: 'd'.repeat(40) + '-' + '2'.repeat(16),
+                    },
                     activeCommitSha: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
                     activeWorkspace: '/srv/sammo/current',
                     previousCommitSha: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
@@ -495,14 +499,21 @@ const installFixture = async (page: Page, state: FixtureState) => {
                 state.operations = [operation];
                 return response(operation);
             }
-            if (name === 'admin.releases.requestGatewayDeploy' || name === 'admin.releases.requestGatewayRollback') {
+            if (
+                [
+                    'admin.releases.requestGatewayDeploy',
+                    'admin.releases.requestGatewayRollback',
+                    'admin.releases.requestPlayerDocsDeploy',
+                    'admin.releases.requestPlayerDocsRollback',
+                ].includes(name)
+            ) {
                 const releaseOperation = {
                     id: '77777777-7777-4777-8777-777777777777',
                     type: name.endsWith('Rollback') ? ('ROLLBACK' as const) : ('DEPLOY' as const),
                     status: 'QUEUED' as const,
                     sourceMode: 'BRANCH' as const,
                     sourceRef: 'main',
-                    payload: {},
+                    payload: name.includes('PlayerDocs') ? { target: 'PLAYER_DOCS' } : {},
                     requestedBy: 'admin',
                     createdAt: '2026-08-01T02:00:00.000Z',
                     updatedAt: '2026-08-01T02:00:00.000Z',
@@ -1729,6 +1740,11 @@ test('controls gateway deployment and rollback through the external controller q
     await page.getByTestId('request-gateway-deploy').click();
 
     await expect(page.getByText(/Gateway 배포 작업을 등록했습니다/).first()).toBeVisible();
+    expect(
+        JSON.stringify(
+            state.requestBodies.find((entry) => entry.operation === 'admin.releases.requestGatewayDeploy')?.body
+        )
+    ).toContain('"includePlayerDocs":false');
     expect(state.gatewayStateFailureCount).toBe(1);
     await expect(page.getByTestId('server-operations-page')).not.toContainText('Unexpected end of JSON input');
     await expect(page.getByTestId('action-toast').filter({ hasText: 'Unexpected end of JSON input' })).toHaveCount(0);
@@ -1980,4 +1996,96 @@ test('renders a failed reset, retries it as a new operation, and reaches success
     expect(tableGeometry.tableWidth).toBeLessThanOrEqual(tableGeometry.scrollerWidth + 1);
     expect(tableGeometry.documentScrollWidth).toBeLessThanOrEqual(tableGeometry.viewportWidth);
     await page.screenshot({ path: testInfo.outputPath('failed-retry-succeeded-mobile.png'), fullPage: true });
+});
+
+test('publishes and restores only the player guide without requesting a gateway switch', async ({ page }, testInfo) => {
+    const state: FixtureState = {
+        operations: [],
+        gatewayOperations: [],
+        runtimeRunning: true,
+        requestBodies: [],
+        gatewayLogsEmpty: true,
+    };
+    await installFixture(page, state);
+    page.on('dialog', (dialog) => dialog.accept());
+    await page.goto('admin/releases');
+    const panel = page.getByTestId('player-docs-panel');
+    const include = page.getByTestId('include-player-docs');
+    await expect(include).not.toBeChecked();
+    await include.check();
+    await expect(include).toBeChecked();
+    await expect(panel).toContainText('cccccccccccc');
+    await expect(panel.getByRole('link')).toHaveAttribute('href', '/docs/');
+    const deploy = page.getByTestId('request-player-docs-deploy');
+    await deploy.hover();
+    await deploy.focus();
+    for (const width of [1280, 390, 320]) {
+        await page.setViewportSize({ width, height: 900 });
+        await panel.scrollIntoViewIfNeeded();
+        await page.evaluate(() => document.fonts.ready);
+        const inputs = await page.getByTestId('gateway-source-ref').evaluate((node) => ({
+            overflow: document.documentElement.scrollWidth - window.innerWidth,
+            rects: [...node.parentElement!.querySelectorAll('select,input')].map((field) =>
+                field.getBoundingClientRect().toJSON()
+            ),
+        }));
+        expect(inputs.overflow).toBeLessThanOrEqual(1);
+        for (const rect of inputs.rects) expect(rect.right).toBeLessThanOrEqual(width);
+        const geometry = await panel.evaluate((element) => ({
+            html: element.outerHTML,
+            controls: [...element.querySelectorAll('button,a')].map((node) => ({
+                text: node.textContent,
+                rect: node.getBoundingClientRect().toJSON(),
+                cursor: getComputedStyle(node).cursor,
+                color: getComputedStyle(node).color,
+                display: getComputedStyle(node).display,
+            })),
+        }));
+        await writeFile(testInfo.outputPath(`docs-${width}.json`), JSON.stringify({ inputs, ...geometry }));
+        for (const control of geometry.controls) {
+            expect(control.rect.left).toBeGreaterThanOrEqual(0);
+            expect(control.rect.right).toBeLessThanOrEqual(width);
+        }
+        await page.screenshot({ path: testInfo.outputPath(`docs-${width}.png`) });
+    }
+    await page.getByTestId('gateway-source-ref').fill('testing');
+    await page.getByTestId('request-gateway-deploy').click();
+    await expect(page.getByText(/main 이력의 전체 커밋 SHA/).first()).toBeVisible();
+    await include.uncheck();
+    await deploy.click();
+    await expect(page.getByText(/main 이력의 전체 커밋 SHA/).first()).toBeVisible();
+    await page.getByTestId('gateway-source-ref').fill('main');
+    await deploy.click();
+    await expect(page.getByText('문서 게시', { exact: true })).toBeVisible();
+    await expect(deploy).toBeDisabled();
+    await expect(page.getByTestId('request-gateway-deploy')).toBeDisabled();
+    state.gatewayOperations[0].status = 'SUCCEEDED';
+    await page.reload();
+    await page.getByTestId('request-player-docs-rollback').click();
+    await expect(page.getByText('문서 복구', { exact: true })).toBeVisible();
+    expect(
+        state.requestBodies
+            .filter((entry) => entry.operation.startsWith('admin.releases.request'))
+            .map((entry) => entry.operation)
+    ).toEqual(['admin.releases.requestPlayerDocsDeploy', 'admin.releases.requestPlayerDocsRollback']);
+});
+
+test('requests a combined Gateway and player guide deployment only after opting in', async ({ page }) => {
+    const state: FixtureState = {
+        operations: [],
+        gatewayOperations: [],
+        runtimeRunning: true,
+        requestBodies: [],
+        gatewayLogsEmpty: true,
+    };
+    await installFixture(page, state);
+    page.on('dialog', (dialog) => dialog.accept());
+    await page.goto('admin/releases');
+    await page.getByTestId('gateway-source-ref').fill('main');
+    await page.getByTestId('include-player-docs').check();
+    await page.getByTestId('request-gateway-deploy').click();
+    await expect(page.getByText(/Gateway 배포 작업을 등록했습니다/).first()).toBeVisible();
+    const requests = state.requestBodies.filter((entry) => entry.operation.startsWith('admin.releases.request'));
+    expect(requests.map((entry) => entry.operation)).toEqual(['admin.releases.requestGatewayDeploy']);
+    expect(JSON.stringify(requests[0].body)).toContain('"includePlayerDocs":true');
 });

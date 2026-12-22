@@ -11,6 +11,8 @@ import {
     createResetOfficerLockHandler,
 } from '../src/turn/monthlyCoreEventAction.js';
 import { createMonthlyEventHandler, type MonthlyEventActionHandler } from '../src/turn/monthlyEventHandler.js';
+import { createProcessSemiAnnualHandler } from '../src/turn/monthlySemiAnnualAction.js';
+import { calcCityDevRatio } from '../src/turn/ai/aiUtils.js';
 import { buildCommandEnv } from '../src/turn/reservedTurnCommands.js';
 import type { TurnGeneral, TurnWorldSnapshot, TurnWorldState } from '../src/turn/types.js';
 
@@ -146,6 +148,130 @@ const buildWorld = (
 };
 
 describe('core monthly event actions at the real month boundary', () => {
+    it.each([
+        { month: 1, resource: 'gold', income: 2_700 },
+        { month: 7, resource: 'rice', income: 2_925 },
+    ])(
+        'collects $resource on the full city before one excess reduction in month $month',
+        async ({ month, resource, income }) => {
+            const city = {
+                ...buildCity(),
+                population: 30_000,
+                agriculture: 3_000,
+                commerce: 4_000,
+                security: 2_500,
+                defence: 1_200,
+                wall: 1_500,
+            };
+            const world = buildWorld(
+                [
+                    {
+                        id: 1,
+                        targetCode: 'month',
+                        priority: 1,
+                        condition: true,
+                        action: [
+                            ['ProcessSemiAnnual', resource],
+                            ['ProcessIncome', resource],
+                        ],
+                        meta: {},
+                    },
+                ],
+                (getWorld) =>
+                    new Map([
+                        ['ProcessSemiAnnual', createProcessSemiAnnualHandler({ getWorld })],
+                        [
+                            'ProcessIncome',
+                            createProcessIncomeActionHandler(
+                                createIncomeHandler({
+                                    getWorld,
+                                    nationTraits: new Map(),
+                                    scenarioConfig: {
+                                        stat: {
+                                            total: 165,
+                                            min: 15,
+                                            max: 80,
+                                            npcTotal: 150,
+                                            npcMax: 75,
+                                            npcMin: 10,
+                                            chiefMin: 65,
+                                        },
+                                        iconPath: '',
+                                        map: {},
+                                        const: {},
+                                        environment: { mapName: map.id, unitSet: 'default' },
+                                    },
+                                })
+                            ),
+                        ],
+                    ]),
+                {
+                    currentMonth: month === 1 ? 12 : 6,
+                    nations: [buildNation()],
+                    cities: [city, { ...city, id: 2, supplyState: 0 }, { ...city, id: 3, nationId: 0 }],
+                }
+            );
+            await world.advanceMonth(new Date(month === 1 ? '0191-01-01T00:00:00Z' : '0190-07-01T00:00:00Z'));
+
+            // 민심 80, 세율 20, 수도 4/3. 7월은 농업 수입 2,025와 성벽 수입 900을 합산한다.
+            expect(world.getNationById(1)?.meta[`prev_income_${resource}`]).toBe(income);
+            for (const id of [1, 2, 3]) {
+                expect(world.getCityById(id)).toMatchObject({
+                    population: 27_000,
+                    agriculture: 2_850,
+                    commerce: 3_750,
+                    security: 2_400,
+                    defence: 1_060,
+                    wall: 1_300,
+                });
+            }
+        }
+    );
+
+    it('settles small excess in the calendar fallback only in January and July', async () => {
+        const city = { ...buildCity(), population: 20_001, security: 2_001, wall: 1_001 };
+        const world = buildWorld([], () => new Map(), { currentMonth: 3, cities: [city] });
+        const income = createIncomeHandler({
+            getWorld: () => world,
+            scenarioConfig: world.getScenarioConfig(),
+            nationTraits: new Map(),
+        });
+        income.runResource('gold');
+        expect(world.getCityById(1)).toMatchObject({ population: 20_001, security: 2_001, wall: 1_001 });
+        for (const month of [4, 5, 6, 7]) {
+            const turnTime = new Date(`0190-0${month}-01T00:00:00Z`);
+            await world.advanceMonth(turnTime);
+            await income.onMonthChanged?.({
+                previousMonth: month - 1,
+                previousYear: 190,
+                currentMonth: month,
+                currentYear: 190,
+                turnTime,
+            });
+        }
+        expect(world.getCityById(1)).toMatchObject({
+            population: 20_000,
+            security: 2_000,
+            wall: 1_000,
+            commerce: 1_000,
+            defence: 500,
+        });
+    });
+
+    it('does not let excess population and security hide undeveloped fields from NPCs', () => {
+        const chief = { ...buildGeneral(1, 1, 3), npcState: 2, officerLevel: 12 };
+        const city = { ...buildCity(), population: 40_000, security: 6_000 };
+        const world = buildWorld([], () => new Map(), {
+            currentMonth: 12,
+            cities: [city],
+            nations: [buildNation()],
+            generals: [chief],
+        });
+
+        expect(calcCityDevRatio(city)).toBe(5_000 / 8_000);
+        expect(calculateNpcNationFinance(world, world.getNationById(1)!, 12, {})?.rate).toBe(20);
+    });
+
     it('uses the full-precision trust value for income', () => {
         expect(resolveIncomeCityTrust(98.12674)).toBe(98.12674);
     });

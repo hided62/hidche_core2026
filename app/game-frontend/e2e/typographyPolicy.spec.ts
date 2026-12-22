@@ -49,7 +49,7 @@ const install = async (page: Page, scene: string, general: string, nation: strin
         localStorage.setItem('sammo-game-profile', profile);
         localStorage.removeItem('sam_customCSS');
     }, gameProfile);
-    await page.route('**/events**', (route) => route.abort());
+    await page.route('**/api/events**', (route) => route.abort());
     await page.route(gameTrpcRoute, async (route) => {
         const operations = decodeURIComponent(new URL(route.request().url()).pathname.split('/trpc/')[1]!).split(',');
         const responses = operations.map((operation) => {

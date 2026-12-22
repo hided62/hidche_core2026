@@ -5,6 +5,7 @@ import {
     LogFormat,
     createIncomeActionContext,
     getBill,
+    getCityExcessDecay,
     getGoldIncome,
     getOutcome,
     getRiceIncome,
@@ -254,6 +255,16 @@ export const createIncomeHandler = (options: {
                 type,
                 type === 'gold' ? baseGold : baseRice
             );
+        }
+
+        // 기본 월간 이벤트와 이벤트가 없는 달력 경로 모두 이곳에서 세입·봉록 계산을 끝낸다.
+        // 별도 시나리오가 다른 달에 자원을 지급해도 초과 내정 정산을 앞당기지 않는다.
+        const month = world.getState().currentMonth;
+        if ((month === 1 && type === 'gold') || (month === 7 && type === 'rice')) {
+            for (const city of cities) {
+                const patch = getCityExcessDecay(city);
+                if (patch) world.updateCity(city.id, patch);
+            }
         }
 
         const logger = new ActionLogger();

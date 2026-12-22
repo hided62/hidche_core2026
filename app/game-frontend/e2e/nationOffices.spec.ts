@@ -785,6 +785,20 @@ test('finance matches the reference 1000px and 500px computed DOM contracts', as
     expect(desktop.finance.backgroundColor).toBe('rgb(0, 188, 140)');
     expect(desktop.input.width).toBeCloseTo(58.66, 1);
     expect(desktop.input.height).toBe(30);
+    // 내무부 제목은 상단 막대 안에 있어야 하고 외교관계 제목과 겹치면 안 된다.
+    const titleOverlap = await page.locator('#finance-container').evaluate((container) => {
+        const bar = container.querySelector('.top-back-bar')!.getBoundingClientRect();
+        const heading = container.querySelector('.top-back-bar strong')!.getBoundingClientRect();
+        const diplomacy = container.querySelector('.diplomacy-title')!.getBoundingClientRect();
+        return {
+            barBottom: bar.bottom,
+            headingTop: heading.top,
+            headingBottom: heading.bottom,
+            diplomacyTop: diplomacy.top,
+        };
+    });
+    expect(titleOverlap.headingTop).toBeGreaterThanOrEqual(titleOverlap.barBottom - 32);
+    expect(titleOverlap.headingBottom).toBeLessThanOrEqual(titleOverlap.diplomacyTop);
     expect(
         await page
             .locator('.policy-submit')

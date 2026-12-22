@@ -38,8 +38,12 @@ import { registerRuntimeNavigationRoute } from './navigation/runtimeNavigationRo
 import { WebPushCoordinator } from './webPush/coordinator.js';
 import { registerWebPushInternalRoute } from './webPush/internalRoute.js';
 
+import { FrontendArtifactManager } from './orchestrator/frontendArtifactManager.js';
+
 export const createGatewayApiServer = async () => {
     const config = resolveGatewayApiConfigFromEnv();
+    const playerDocs =
+        config.frontendServeMode === 'static' ? new FrontendArtifactManager(config.frontendArtifactRoot) : undefined;
     const postgres = createGatewayPostgresConnector(resolveGatewayPostgresConfigFromEnv(process.env, config.dbSchema));
     const redis = createRedisConnector(resolveRedisConfigFromEnv());
     await postgres.connect();
@@ -172,6 +176,7 @@ export const createGatewayApiServer = async () => {
                     passwordEnvelope,
                     profiles,
                     releases,
+                    playerDocs,
                     orchestrator,
                     profileStatus,
                     authBudget,

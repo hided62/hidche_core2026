@@ -953,6 +953,7 @@ onBeforeUnmount(() => {
                             v-for="column in activeColumns"
                             :key="column.id"
                             :class="{
+                                'tooltip-cell': cellTitle(general, column.id) !== '',
                                 'icon-cell': column.id === 'icon',
                                 'name-cell': column.id === 'name',
                                 'numeric-cell':
@@ -1391,6 +1392,14 @@ td {
 }
 .numeric-cell {
     text-align: right;
+}
+/* title 툴팁(특기·성격 효과)이 있는 셀 표시 (이슈 #22) */
+.tooltip-cell {
+    cursor: help;
+    text-decoration-line: underline;
+    text-decoration-style: dotted;
+    text-decoration-color: color-mix(in srgb, currentColor 55%, transparent);
+    text-underline-offset: 2px;
 }
 .state {
     margin: 40px;

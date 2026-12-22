@@ -3,10 +3,8 @@ import path from 'node:path';
 
 import { isRecord } from '@sammo-ts/common';
 
-// Protocol 2 requires a controller that persists GatewayReleaseLog progress.
-// Older controllers must reject these releases instead of silently deploying a
-// log-aware API/frontend while continuing to run without the logging contract.
-export const RELEASE_CONTROLLER_PROTOCOL = 2;
+// 이전 controller가 문서 전용 작업을 Gateway 전체 교체로 해석하지 않도록 한다.
+export const RELEASE_CONTROLLER_PROTOCOL = 3;
 
 export interface ReleaseManifest {
     formatVersion: 1;

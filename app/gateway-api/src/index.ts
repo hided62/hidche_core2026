@@ -21,6 +21,8 @@ export * from './orchestrator/processManager.js';
 export * from './orchestrator/pm2ProcessManager.js';
 export * from './orchestrator/releaseManifest.js';
 export * from './orchestrator/frontendArtifactManager.js';
+export * from './orchestrator/playerGuidePages.js';
+export * from './orchestrator/playerDocs.js';
 export * from './auth/userRepository.js';
 export * from './auth/passwordHasher.js';
 export * from './auth/inMemoryUserRepository.js';

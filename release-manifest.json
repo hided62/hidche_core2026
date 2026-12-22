@@ -1,7 +1,15 @@
 {
     "formatVersion": 1,
-    "controllerProtocol": 2,
+    "controllerProtocol": 3,
     "gatewaySchemaHead": "20261107000000_kakao_identity_link_history",
     "gameSchemaHead": "20261222020000_bichaek_blank_land_title",
-    "components": ["gateway-api", "gateway-frontend", "release-controller", "game-api", "game-engine", "game-frontend"]
+    "components": [
+        "gateway-api",
+        "gateway-frontend",
+        "player-docs",
+        "release-controller",
+        "game-api",
+        "game-engine",
+        "game-frontend"
+    ]
 }

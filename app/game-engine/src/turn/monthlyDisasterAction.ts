@@ -5,6 +5,7 @@ import {
     LogFormat,
     LogScope,
     createGeneralTriggerContext,
+    resolvePassiveCityValue,
     type GeneralActionModule,
 } from '@sammo-ts/logic';
 import { simpleSerialize } from '@sammo-ts/logic/war/utils.js';
@@ -106,7 +107,8 @@ export const createRaiseDisasterHandler = (options: {
             if (city.securityMax <= 0) {
                 throw new Error(`RaiseDisaster requires positive securityMax (cityId=${city.id})`);
             }
-            const securityRatio = city.security / city.securityMax;
+            // 초과 치안으로 재난이 면제되거나 풍년 확률이 계속 높아지지 않도록 선정 확률만 제한한다.
+            const securityRatio = Math.min(1, city.security / city.securityMax);
             const probability = isGood ? 0.02 + securityRatio * 0.05 : 0.06 - securityRatio * 0.05;
             return rng.nextBool(probability);
         });
@@ -137,26 +139,16 @@ export const createRaiseDisasterHandler = (options: {
             const storedTrust = isGood ? Math.min(trust * affectRatio, 100) : trust * affectRatio;
             world.updateCity(city.id, {
                 state: picked.stateCode,
-                population: roundIntegerState(
-                    isGood ? Math.min(city.population * affectRatio, city.populationMax) : city.population * affectRatio
+                population: resolvePassiveCityValue(city.population, city.populationMax, city.population * affectRatio),
+                agriculture: resolvePassiveCityValue(
+                    city.agriculture,
+                    city.agricultureMax,
+                    city.agriculture * affectRatio
                 ),
-                agriculture: roundIntegerState(
-                    isGood
-                        ? Math.min(city.agriculture * affectRatio, city.agricultureMax)
-                        : city.agriculture * affectRatio
-                ),
-                commerce: roundIntegerState(
-                    isGood ? Math.min(city.commerce * affectRatio, city.commerceMax) : city.commerce * affectRatio
-                ),
-                security: roundIntegerState(
-                    isGood ? Math.min(city.security * affectRatio, city.securityMax) : city.security * affectRatio
-                ),
-                defence: roundIntegerState(
-                    isGood ? Math.min(city.defence * affectRatio, city.defenceMax) : city.defence * affectRatio
-                ),
-                wall: roundIntegerState(
-                    isGood ? Math.min(city.wall * affectRatio, city.wallMax) : city.wall * affectRatio
-                ),
+                commerce: resolvePassiveCityValue(city.commerce, city.commerceMax, city.commerce * affectRatio),
+                security: resolvePassiveCityValue(city.security, city.securityMax, city.security * affectRatio),
+                defence: resolvePassiveCityValue(city.defence, city.defenceMax, city.defence * affectRatio),
+                wall: resolvePassiveCityValue(city.wall, city.wallMax, city.wall * affectRatio),
                 meta: {
                     ...city.meta,
                     trust: storedTrust,

@@ -24,6 +24,7 @@ import {
     supportsProfileReleaseBuild,
     type ScenarioPreview,
 } from './scenario/scenarioCatalog.js';
+import { resolvePlayerGuideSource } from './orchestrator/playerDocs.js';
 import type { UserSanctions, UserServerRestriction } from './auth/userRepository.js';
 import { toPublicUser } from './auth/userRepository.js';
 import type { AdminAuthContext } from './adminAuth.js';
@@ -574,6 +575,63 @@ const applyMetaPatch = (
         next[key] = value;
     }
     return next;
+};
+
+const readPlayerDocs = async (ctx: GatewayApiContext) => {
+    if (!ctx.playerDocs) return undefined;
+    const [active, previous] = await Promise.all([
+        ctx.playerDocs.readCurrentReleaseId('docs'),
+        ctx.playerDocs.readPreviousReleaseId('docs'),
+    ]);
+    return { active, previous };
+};
+
+const pinGuideCommit = async (
+    ctx: GatewayApiContext,
+    input: { sourceMode: 'BRANCH' | 'COMMIT'; sourceRef: string }
+) => {
+    if (!ctx.playerDocs)
+        throw new TRPCError({ code: 'PRECONDITION_FAILED', message: '정적 문서 배포 환경이 필요합니다.' });
+    return resolvePlayerGuideSource(input.sourceMode, input.sourceRef.trim()).catch(() => {
+        throw new TRPCError({
+            code: 'BAD_REQUEST',
+            message: '플레이어 가이드를 지원하는 main 브랜치 또는 해당 이력의 전체 커밋 SHA를 확인해 주세요.',
+        });
+    });
+};
+
+const queuePlayerDocs = async (
+    ctx: GatewayApiContext,
+    source: { commit: string; reason?: string; rollback?: { current: string; previous: string } }
+) => {
+    const admin = requireAdminAuth(ctx);
+    const { commit, rollback } = source;
+    try {
+        const operation = await ctx.releases.createOperation({
+            type: rollback ? 'ROLLBACK' : 'DEPLOY',
+            sourceMode: 'COMMIT',
+            sourceRef: commit,
+            payload: {
+                target: 'PLAYER_DOCS',
+                ...(rollback ? { expectedCurrent: rollback.current, releaseId: rollback.previous } : {}),
+            },
+            reason: source.reason,
+            requestedBy: admin.user.id,
+        });
+        await ctx.releases
+            .appendOperationLog(operation.id, {
+                level: 'INFO',
+                phase: 'queue',
+                message: rollback
+                    ? '플레이어 가이드 복구를 등록했습니다.'
+                    : '플레이어 가이드 빌드와 게시를 등록했습니다.',
+            })
+            .catch(() => undefined);
+        return operation;
+    } catch (error) {
+        if (!isUniqueConstraintError(error)) throw error;
+        throw new TRPCError({ code: 'CONFLICT', message: '이미 대기 또는 실행 중인 릴리스가 있습니다.' });
+    }
 };
 
 export const adminRouter = router({
@@ -1947,7 +2005,51 @@ export const adminRouter = router({
             }),
     }),
     releases: router({
-        gatewayState: releaseAdminProcedure.query(({ ctx }) => ctx.releases.getState()),
+        gatewayState: releaseAdminProcedure.query(async ({ ctx }) => ({
+            ...(await ctx.releases.getState()),
+            playerDocs: await readPlayerDocs(ctx).catch(() => null),
+        })),
+        requestPlayerDocsDeploy: releaseAdminProcedure
+            .input(
+                z
+                    .object({
+                        sourceMode: zSourceMode,
+                        sourceRef: z.string().trim().min(1).max(40),
+                        reason: z.string().max(200).optional(),
+                    })
+                    .strict()
+            )
+            .mutation(async ({ ctx, input }) => {
+                const commit = await pinGuideCommit(ctx, input);
+                return queuePlayerDocs(ctx, { commit, reason: input.reason });
+            }),
+        requestPlayerDocsRollback: releaseAdminProcedure
+            .input(
+                z
+                    .object({
+                        expectedCurrent: z.string().regex(/^[0-9a-f]{40}-[0-9a-f]{16}$/u),
+                        previous: z.string().regex(/^[0-9a-f]{40}-[0-9a-f]{16}$/u),
+                        reason: z.string().max(200).optional(),
+                    })
+                    .strict()
+            )
+            .mutation(async ({ ctx, input }) => {
+                const docs = await readPlayerDocs(ctx);
+                if (
+                    !docs?.active ||
+                    !docs.previous ||
+                    docs.active !== input.expectedCurrent ||
+                    docs.previous !== input.previous ||
+                    docs.previous === docs.active
+                ) {
+                    throw new TRPCError({ code: 'CONFLICT', message: '복구할 문서 버전을 다시 확인해 주세요.' });
+                }
+                return queuePlayerDocs(ctx, {
+                    commit: docs.previous.split('-')[0],
+                    reason: input.reason,
+                    rollback: { current: docs.active, previous: docs.previous },
+                });
+            }),
         list: releaseAdminProcedure
             .input(z.object({ limit: z.number().int().min(1).max(200).optional() }).optional())
             .query(({ ctx, input }) => ctx.releases.listOperations(input?.limit)),
@@ -1986,27 +2088,28 @@ export const adminRouter = router({
                 z.object({
                     sourceMode: zSourceMode,
                     sourceRef: z.string().min(1).max(128),
+                    includePlayerDocs: z.boolean().optional(),
                     reason: z.string().max(200).optional(),
                 })
             )
             .mutation(async ({ ctx, input }) => {
                 const adminAuth = requireAdminAuth(ctx);
                 let sourceRef = input.sourceRef.trim();
-                try {
-                    const resolved =
-                        input.sourceMode === 'BRANCH'
-                            ? await resolveGitBranchCommitSha(sourceRef)
-                            : await resolveGitCommitSha(sourceRef);
-                    if (input.sourceMode === 'COMMIT') {
-                        sourceRef = resolved;
+                if (input.includePlayerDocs) {
+                    sourceRef = await pinGuideCommit(ctx, input);
+                } else {
+                    try {
+                        if (input.sourceMode === 'BRANCH') await resolveGitBranchCommitSha(sourceRef);
+                        else sourceRef = await resolveGitCommitSha(sourceRef);
+                    } catch {
+                        throw new TRPCError({ code: 'BAD_REQUEST', message: 'Gateway release source is invalid.' });
                     }
-                } catch {
-                    throw new TRPCError({ code: 'BAD_REQUEST', message: 'Gateway release source is invalid.' });
                 }
                 try {
                     const operation = await ctx.releases.createOperation({
                         type: 'DEPLOY',
-                        sourceMode: input.sourceMode,
+                        ...(input.includePlayerDocs ? { payload: { includePlayerDocs: true } } : {}),
+                        sourceMode: input.includePlayerDocs ? 'COMMIT' : input.sourceMode,
                         sourceRef,
                         reason: input.reason,
                         requestedBy: adminAuth.user.id,
@@ -2015,7 +2118,9 @@ export const adminRouter = router({
                         await ctx.releases.appendOperationLog(operation.id, {
                             level: 'INFO',
                             phase: 'queue',
-                            message: 'Gateway 배포 작업을 controller queue에 등록했습니다.',
+                            message: input.includePlayerDocs
+                                ? 'Gateway와 플레이어 가이드 배포를 등록했습니다.'
+                                : 'Gateway 배포 작업을 controller queue에 등록했습니다.',
                         });
                     } catch {
                         // The API that first creates GatewayReleaseLog must still be able to queue its own release.

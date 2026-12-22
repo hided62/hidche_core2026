@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { FrontendArtifactManager } from '../../app/gateway-api/dist/index.js';
+import { FrontendArtifactManager, verifyPlayerDocs } from '../../app/gateway-api/dist/index.js';
 
 const readOptions = (args) => {
     const options = new Map();
@@ -22,17 +22,19 @@ const readOptions = (args) => {
 
 const options = readOptions(process.argv.slice(2));
 const manager = new FrontendArtifactManager(options.get('artifact-root'));
-const result = await manager.stageAndActivate({
+const result = await manager.stage({
     frontendKey: options.get('frontend-key'),
     sourceRoot: options.get('source-root'),
     commitSha: options.get('commit-sha'),
 });
+if (result.manifest.frontendKey === 'docs') await verifyPlayerDocs(manager, result.releaseId);
+const previousReleaseId = await manager.activate(result.manifest.frontendKey, result.releaseId);
 console.log(
     JSON.stringify({
         frontendKey: result.manifest.frontendKey,
         commitSha: result.manifest.commitSha,
         digest: result.manifest.digest,
         releaseId: result.releaseId,
-        previousReleaseId: result.previousReleaseId,
+        previousReleaseId,
     })
 );

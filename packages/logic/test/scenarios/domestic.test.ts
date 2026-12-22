@@ -181,7 +181,7 @@ describe('Domestic Affairs Scenario', () => {
         expect(moreEffectWorld.getCity(1)?.agriculture).toBe(844);
     });
 
-    it('should not increase agriculture when city is already maxed', async () => {
+    it('applies a quarter of the same 164 points at maximum agriculture', async () => {
         // Setup with max agriculture
         const mockNation: Nation = {
             id: 1,
@@ -274,6 +274,6 @@ describe('Domestic Affairs Scenario', () => {
         ]);
 
         const updatedCity = world.getCity(1)!;
-        expect(updatedCity.agriculture).toBe(1000);
+        expect(updatedCity.agriculture).toBe(1_041);
     });
 });

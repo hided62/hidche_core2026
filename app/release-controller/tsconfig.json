@@ -1,7 +1,8 @@
 {
     "extends": "../../tsconfig.paths.json",
     "compilerOptions": {
-        "outDir": "dist",
+        "outDir": ".typecheck",
+        "emitDeclarationOnly": true,
         "composite": true
     },
     "include": ["src", "test", "*.ts"],

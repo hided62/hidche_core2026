@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { developCityValue, getCityExcessDecay } from '../../../src/economy/cityDevelopment.js';
 import type { City, General, GeneralTriggerState, Nation } from '../../../src/domain/entities.js';
 import {
     resolveGeneralAction,
@@ -308,5 +309,47 @@ describe('nation capital command Ref ActionLogger parity', () => {
                 globalSummary: '<Y>운영자</>가 <G><b>낙양</b></>을 <M>초토화</>하였습니다.',
             })
         );
+    });
+});
+
+describe('city capacity after resizing the capital', () => {
+    it('preserves current values and uses only the new limits for development and settlement', () => {
+        const general = makeGeneral(1);
+        const nation = makeNation();
+        const city = {
+            ...makeCity(1, '허창', 1),
+            population: 405_000,
+            agriculture: 3_000,
+            commerce: 4_001,
+            security: 5_500,
+            defence: 6_500,
+            wall: 4_000,
+        };
+        const time = { now: new Date('2026-08-23T00:00:00.000Z'), schedule };
+        const expandContext = { general, nation, city, capitalCity: city, rng };
+        const expanded = resolveGeneralAction(new ExpandCityAction(ENV), expandContext, time, {}).city!;
+        expect(expanded).toEqual({
+            ...city,
+            level: 6,
+            populationMax: 400_000,
+            agricultureMax: 6_000,
+            commerceMax: 6_000,
+            securityMax: 6_000,
+            defenceMax: 6_000,
+            wallMax: 6_000,
+        });
+        expect(developCityValue(expanded.security, expanded.securityMax, 600)).toBe(6_025);
+        expect(getCityExcessDecay(expanded)).toEqual({ population: 403_000, defence: 6_300 });
+
+        const reduceContext = { general, nation, city: expanded, capitalCity: expanded, rng };
+        const reduced = resolveGeneralAction(new ReduceCityAction(ENV), reduceContext, time, {}).city!;
+        expect(reduced).toEqual(city);
+        expect(developCityValue(reduced.security, reduced.securityMax, 600)).toBe(5_650);
+        expect(getCityExcessDecay(reduced)).toEqual({
+            population: 383_000,
+            commerce: 4_000,
+            security: 5_300,
+            defence: 5_900,
+        });
     });
 });

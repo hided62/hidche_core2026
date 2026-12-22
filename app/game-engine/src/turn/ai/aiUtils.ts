@@ -79,8 +79,17 @@ export const withCanonicalArgumentAliases = (args: Record<string, unknown>): Rec
     return normalized;
 };
 
+// 내정 우선순위와 세율에는 항목별 달성률을 쓴다. 치안 초과분이 수비 부족을 가리지 않게 한다.
+export const calcDevelopmentRatio = (current: number, maximum: number): number =>
+    maximum > 0 ? Math.min(current / maximum, 1) : 0;
+
 export const calcCityDevRatio = (city: City): number => {
-    const total = city.agriculture + city.commerce + city.security + city.defence + city.wall;
+    const total =
+        Math.min(city.agriculture, city.agricultureMax) +
+        Math.min(city.commerce, city.commerceMax) +
+        Math.min(city.security, city.securityMax) +
+        Math.min(city.defence, city.defenceMax) +
+        Math.min(city.wall, city.wallMax);
     const max = city.agricultureMax + city.commerceMax + city.securityMax + city.defenceMax + city.wallMax;
     if (max <= 0) {
         return 0;

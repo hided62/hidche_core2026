@@ -415,7 +415,7 @@ test('updates live game options from the authoritative database snapshot', async
     await page.getByTestId('runtime-block-general-create').selectOption('1');
     await page.getByTestId('runtime-autorun-enabled').check();
     await page.getByTestId('runtime-autorun-minutes').fill('720');
-    for (const label of ['이동', '징병', '훈련', '전투']) {
+    for (const label of ['순간이동', '징병', '훈사', '출병']) {
         await settings.getByLabel(label, { exact: true }).uncheck();
     }
     await page.getByPlaceholder('사유 / 메모').fill('운영 중 설정 변경');
