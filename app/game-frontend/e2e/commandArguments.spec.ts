@@ -5406,8 +5406,11 @@ for (const width of [1000, 500]) {
                 await trigger.focus();
                 await expect(tip).toContainText('비책 2회분');
                 await trigger.press('Shift+Tab');
-                await expect(tip).toContainText('누적 120점 · 현재 3점');
-                await grid.locator('[data-rich-tooltip="penalty"]').blur();
+                const penalty = grid.locator('[data-rich-tooltip="penalty"]');
+                await expect(penalty).toBeFocused();
+                // Tippy는 다음 프레임에 이전 설명을 숨긴다. 전환 뒤 벌점 설명 하나만 남아야 한다.
+                await expect(tip).toHaveText([/누적 120점 · 현재 3점/]);
+                await penalty.blur();
                 await expect(tip).toHaveCount(0);
                 await expect(
                     rows.nth(1).getByRole('button', { name: '2턴 비책 「맹공」 예약 · 변경 또는 취소' })
@@ -5685,7 +5688,7 @@ test.describe('personal strategy · mobile card', () => {
             await expect(tip).toHaveCSS('opacity', '1');
             await tip.screenshot({ path: info.outputPath('strategy-details.png') });
             await grid.locator('[data-rich-tooltip="penalty"]').tap();
-            await expect(tip).toContainText('누적 12,800점 · 현재 123점');
+            await expect(tip).toHaveText([/누적 12,800점 · 현재 123점/]);
             await expect(tip).toHaveCSS('opacity', '1');
             await grid.locator('.troop-label').tap();
             await expect(tip).toHaveCount(0);
