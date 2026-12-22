@@ -17,7 +17,7 @@ import {
 } from '@sammo-ts/logic';
 
 import type { TurnCalendarContext, TurnCalendarHandler, InMemoryTurnWorld } from './inMemoryWorld.js';
-import { readNumber } from './ai/aiUtils.js';
+import { calcDevelopmentRatio, readNumber } from './ai/aiUtils.js';
 import { shouldUseNationAi } from './ai/generalAi.js';
 import { AutorunNationPolicy, canUseRulerAutomation } from './ai/policies.js';
 
@@ -32,12 +32,12 @@ const calcNationDevelopedRate = (cities: City[]): { pop: number; all: number } =
     let def = 0;
     let wall = 0;
     for (const city of cities) {
-        pop += city.populationMax > 0 ? city.population / city.populationMax : 0;
-        agri += city.agricultureMax > 0 ? city.agriculture / city.agricultureMax : 0;
-        comm += city.commerceMax > 0 ? city.commerce / city.commerceMax : 0;
-        secu += city.securityMax > 0 ? city.security / city.securityMax : 0;
-        def += city.defenceMax > 0 ? city.defence / city.defenceMax : 0;
-        wall += city.wallMax > 0 ? city.wall / city.wallMax : 0;
+        pop += calcDevelopmentRatio(city.population, city.populationMax);
+        agri += calcDevelopmentRatio(city.agriculture, city.agricultureMax);
+        comm += calcDevelopmentRatio(city.commerce, city.commerceMax);
+        secu += calcDevelopmentRatio(city.security, city.securityMax);
+        def += calcDevelopmentRatio(city.defence, city.defenceMax);
+        wall += calcDevelopmentRatio(city.wall, city.wallMax);
     }
     const count = cities.length;
     pop /= count;

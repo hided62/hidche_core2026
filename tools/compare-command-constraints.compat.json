@@ -93,6 +93,54 @@
     ],
     "oneSidedRules": [
         {
+            "id": "city overcap growth: 농지개간",
+            "command": "General/che_농지개간",
+            "kind": "full",
+            "side": "php",
+            "name": "remainCityCapacity",
+            "note": "Core allows direct development beyond city capacity at quarter efficiency."
+        },
+        {
+            "id": "city overcap growth: 상업투자",
+            "command": "General/che_상업투자",
+            "kind": "full",
+            "side": "php",
+            "name": "remainCityCapacity",
+            "note": "Core allows direct development beyond city capacity at quarter efficiency."
+        },
+        {
+            "id": "city overcap growth: 성벽보수",
+            "command": "General/che_성벽보수",
+            "kind": "full",
+            "side": "php",
+            "name": "remainCityCapacity",
+            "note": "Core allows direct development beyond city capacity at quarter efficiency."
+        },
+        {
+            "id": "city overcap growth: 수비강화",
+            "command": "General/che_수비강화",
+            "kind": "full",
+            "side": "php",
+            "name": "remainCityCapacity",
+            "note": "Core allows direct development beyond city capacity at quarter efficiency."
+        },
+        {
+            "id": "city overcap growth: 정착장려",
+            "command": "General/che_정착장려",
+            "kind": "full",
+            "side": "php",
+            "name": "remainCityCapacity",
+            "note": "Core allows direct development beyond city capacity at quarter efficiency."
+        },
+        {
+            "id": "city overcap growth: 치안강화",
+            "command": "General/che_치안강화",
+            "kind": "full",
+            "side": "php",
+            "name": "remainCityCapacity",
+            "note": "Core allows direct development beyond city capacity at quarter efficiency."
+        },
+        {
             "id": "npc-active destination loaded by legacy argTest",
             "command": "General/che_NPC능동",
             "kind": "full",

@@ -6,7 +6,6 @@ import {
     notBeNeutral,
     notWanderingNation,
     occupiedCity,
-    remainCityCapacity,
     reqGeneralGold,
     reqGeneralRice,
     suppliedCity,
@@ -27,6 +26,7 @@ import type {
     ActionContextOptions,
     ActionResolveContext,
 } from '@sammo-ts/logic/actions/turn/actionContext.js';
+import { developCityValue } from '@sammo-ts/logic/economy/cityDevelopment.js';
 import { tryApplyUniqueLottery } from '@sammo-ts/logic/rewards/uniqueLottery.js';
 import { LEGACY_DEFAULT_MAX_LEVEL } from '@sammo-ts/logic/scenario/constants.js';
 import type { GeneralTurnCommandSpec } from './index.js';
@@ -363,11 +363,10 @@ export class ActionResolver<
             context.rng
         );
 
-        // 직접 수정 (Immer Draft)
-        // 레거시 city 컬럼은 정수형이라 전선 debuff 뒤의 .5도 DB write 시 정수로 저장된다.
-        city[this.config.cityKey] = Math.round(
-            clamp(city[this.config.cityKey] + result.appliedScore, 0, city[this.config.cityMaxKey])
-        );
+        const current = city[this.config.cityKey];
+        const maximum = city[this.config.cityMaxKey];
+        const developed = developCityValue(current, maximum, result.appliedScore);
+        city[this.config.cityKey] = developed;
 
         general.gold = Math.max(0, general.gold - result.costGold);
         general.rice = Math.max(0, general.rice - result.costRice);
@@ -377,7 +376,10 @@ export class ActionResolver<
         const metaWithStatExp = addMetaNumber(general.meta, this.config.statExpKey, 1);
         general.meta = updateDomesticCriticalMeta(metaWithStatExp, result.pick, result.score);
 
-        const scoreText = Math.round(result.score).toLocaleString();
+        // 기존 전선 기록은 유지하되 한도를 넘을 때는 실제 도시 증가량을 표시한다.
+        const scoreText = (
+            current + result.appliedScore > maximum ? developed - current : Math.round(result.score)
+        ).toLocaleString();
         const josaUl = JosaUtil.pick(this.config.name, '을');
         if (result.pick === 'fail') {
             context.addLog(
@@ -401,7 +403,6 @@ export class ActionDefinition<
     public readonly name: string;
     private readonly command: CommandResolver<TriggerState>;
     private readonly resolver: ActionResolver<TriggerState>;
-    private readonly config: InvestmentConfig;
 
     constructor(
         modules: ReadonlyArray<GeneralActionModule<TriggerState> | null | undefined>,
@@ -410,7 +411,6 @@ export class ActionDefinition<
     ) {
         this.key = config.key;
         this.name = config.name;
-        this.config = config;
         this.command = new CommandResolver(modules, env, config);
         this.resolver = new ActionResolver(modules, env, config);
     }
@@ -445,7 +445,6 @@ export class ActionDefinition<
             suppliedCity(),
             reqGeneralGold(getCost, requirements),
             reqGeneralRice(() => 0, requirements),
-            remainCityCapacity(this.config.cityKey, this.config.name),
         ];
     }
 

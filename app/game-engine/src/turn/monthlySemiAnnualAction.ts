@@ -1,5 +1,5 @@
 import { asNumber } from '@sammo-ts/common';
-import { createIncomeActionContext, type NationTraitModule } from '@sammo-ts/logic';
+import { createIncomeActionContext, resolvePassiveCityValue, type NationTraitModule } from '@sammo-ts/logic';
 
 import type { InMemoryTurnWorld } from './inMemoryWorld.js';
 import type { MonthlyEventActionHandler } from './monthlyEventHandler.js';
@@ -22,7 +22,9 @@ const resolveBasePopulationIncrease = (world: InMemoryTurnWorld): number => {
     return typeof value === 'number' && Number.isFinite(value) ? value : 5_000;
 };
 
-const decayDomesticValue = (value: number): number => roundIntegerState(value * 0.99);
+// 초과 상태의 유지비는 세수 지급 뒤 한 번만 부과한다. 기존 1%로 소액 초과분을 먼저 지우지 않는다.
+const decayDomesticValue = (value: number, maximum: number): number =>
+    value > maximum ? value : roundIntegerState(value * 0.99);
 
 export const clampSemiAnnualTrust = (value: number): number => Math.max(0, Math.min(100, value));
 
@@ -53,11 +55,11 @@ export const createProcessSemiAnnualHandler = (options: {
         // 1% 감소시킨다. 각 SQL 문 사이의 정수 column 반올림도 보존한다.
         for (const city of world.listCities()) {
             world.updateCity(city.id, {
-                agriculture: decayDomesticValue(city.agriculture),
-                commerce: decayDomesticValue(city.commerce),
-                security: decayDomesticValue(city.security),
-                defence: decayDomesticValue(city.defence),
-                wall: decayDomesticValue(city.wall),
+                agriculture: decayDomesticValue(city.agriculture, city.agricultureMax),
+                commerce: decayDomesticValue(city.commerce, city.commerceMax),
+                security: decayDomesticValue(city.security, city.securityMax),
+                defence: decayDomesticValue(city.defence, city.defenceMax),
+                wall: decayDomesticValue(city.wall, city.wallMax),
                 meta: {
                     ...city.meta,
                     dead: 0,
@@ -69,11 +71,11 @@ export const createProcessSemiAnnualHandler = (options: {
         // 호출한다. 이 때문에 중립 도시는 내정치 1% 감소를 한 번 더 받는다.
         for (const city of world.listCities().filter((candidate) => candidate.nationId === 0)) {
             world.updateCity(city.id, {
-                agriculture: decayDomesticValue(city.agriculture),
-                commerce: decayDomesticValue(city.commerce),
-                security: decayDomesticValue(city.security),
-                defence: decayDomesticValue(city.defence),
-                wall: decayDomesticValue(city.wall),
+                agriculture: decayDomesticValue(city.agriculture, city.agricultureMax),
+                commerce: decayDomesticValue(city.commerce, city.commerceMax),
+                security: decayDomesticValue(city.security, city.securityMax),
+                defence: decayDomesticValue(city.defence, city.defenceMax),
+                wall: decayDomesticValue(city.wall, city.wallMax),
                 meta: {
                     ...city.meta,
                     trust: 50,
@@ -102,22 +104,35 @@ export const createProcessSemiAnnualHandler = (options: {
                     throw new Error(`ProcessSemiAnnual requires positive securityMax (cityId=${city.id}).`);
                 }
                 const securityRatio = city.security / city.securityMax / 10;
+                // 치안이 한도의 10배를 넘어도 인구 감소분만 상쇄하고 추가 증가로 바꾸지 않는다.
                 const populationFactor =
                     populationRatio >= 0
                         ? 1 + populationRatio * (1 + securityRatio)
-                        : 1 + populationRatio * (1 - securityRatio);
+                        : 1 + populationRatio * Math.max(0, 1 - securityRatio);
                 const trust = asNumber(city.meta.trust, 50);
                 world.updateCity(city.id, {
-                    population: roundIntegerState(
-                        Math.min(city.populationMax, basePopulationIncrease + city.population * populationFactor)
+                    population: resolvePassiveCityValue(
+                        city.population,
+                        city.populationMax,
+                        basePopulationIncrease + city.population * populationFactor
                     ),
-                    agriculture: roundIntegerState(
-                        Math.min(city.agricultureMax, city.agriculture * (1 + genericRatio))
+                    agriculture: resolvePassiveCityValue(
+                        city.agriculture,
+                        city.agricultureMax,
+                        city.agriculture * (1 + genericRatio)
                     ),
-                    commerce: roundIntegerState(Math.min(city.commerceMax, city.commerce * (1 + genericRatio))),
-                    security: roundIntegerState(Math.min(city.securityMax, city.security * (1 + genericRatio))),
-                    defence: roundIntegerState(Math.min(city.defenceMax, city.defence * (1 + genericRatio))),
-                    wall: roundIntegerState(Math.min(city.wallMax, city.wall * (1 + genericRatio))),
+                    commerce: resolvePassiveCityValue(
+                        city.commerce,
+                        city.commerceMax,
+                        city.commerce * (1 + genericRatio)
+                    ),
+                    security: resolvePassiveCityValue(
+                        city.security,
+                        city.securityMax,
+                        city.security * (1 + genericRatio)
+                    ),
+                    defence: resolvePassiveCityValue(city.defence, city.defenceMax, city.defence * (1 + genericRatio)),
+                    wall: resolvePassiveCityValue(city.wall, city.wallMax, city.wall * (1 + genericRatio)),
                     meta: {
                         ...city.meta,
                         trust: clampSemiAnnualTrust(trust + trustDiff),

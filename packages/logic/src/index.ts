@@ -8,6 +8,7 @@ export * from './battleSimulator/index.js';
 export * from './constraints/index.js';
 export * from './crewType/index.js';
 export * from './diplomacy/index.js';
+export * from './economy/cityDevelopment.js';
 export * from './economy/nationIncome.js';
 export * from './logging/index.js';
 export * from './messages/message.js';
