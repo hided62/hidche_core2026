@@ -1008,18 +1008,15 @@ describeDb('scenario database seed', () => {
             await store.prepareTurnsForExecution(3);
             world.executeGeneralTurn(world.getGeneralById(3)!);
             const logs = world.peekDirtyState().logs.map((log) => log.text);
-            expect(
-                logs.filter((text) => text.includes('비책 「독려」 발동')),
-                logs.join('\n')
-            ).toHaveLength(1);
+            const activations = logs.filter((text) => text.includes('」 발동'));
+            expect(activations).toEqual([
+                expect.stringMatching(/비책 「응전」 발동$/),
+                expect.stringMatching(/비책 「맹공」 발동$/),
+                expect.stringMatching(/비책 「독려」 발동$/),
+            ]);
             const farmAfter = world.getCityById(farm.id)!.agriculture;
             expect(farmAfter).toBeGreaterThan(100);
             expect(world.getGeneralById(3)?.meta.personalStrategy).toMatchObject({ energy: 0 });
-            expect(
-                logs.filter((text) => text.includes('비책 「맹공」 발동')),
-                logs.join('\n')
-            ).toHaveLength(1);
-            expect(logs).toContainEqual(expect.stringContaining('장수·성벽 상대 피해 +25%'));
             expect(logs.filter((text) => text.includes('비책 「응전」 소진'))).toEqual([
                 expect.stringContaining('이번 방어전 받는 피해 −20% · 주는 피해 +20%'),
             ]);

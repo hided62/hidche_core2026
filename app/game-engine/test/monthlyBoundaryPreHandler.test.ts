@@ -1,6 +1,12 @@
 import { loadScenarioDefinitionById } from '../src/scenario/scenarioLoader.js';
 import { describe, expect, it } from 'vitest';
-import type { City, Nation, TurnCommandEnv } from '@sammo-ts/logic';
+import {
+    readPersonalStrategy,
+    resolvePersonalStrategyRules,
+    type City,
+    type Nation,
+    type TurnCommandEnv,
+} from '@sammo-ts/logic';
 
 import { composeCalendarHandlers } from '../src/turn/calendarHandlers.js';
 import { InMemoryTurnWorld } from '../src/turn/inMemoryWorld.js';
@@ -131,6 +137,14 @@ describe('monthly pre-update boundary', () => {
             autoAdvanceDiplomacyMonth: false,
         });
         const balances = () => world!.listGenerals().map((g) => g.meta.personalStrategy);
+        // 기수가 이미 진행 중이어도 새 장수는 지난 달의 기력을 소급해 받지 않는다.
+        const rules = resolvePersonalStrategyRules(scenario.config)!;
+        const energy = () =>
+            world!
+                .listGenerals()
+                .filter((g) => g.npcState < 2)
+                .map((g) => readPersonalStrategy(g.meta, rules).energy);
+        expect(energy()).toEqual([0, 0, 0, 0, 0]);
         for (let month = 1; month <= 48; month++) {
             await world.advanceMonth(new Date(state.lastTurnTime.getTime() + month * 600000));
             if (month === 1) {
@@ -140,7 +154,8 @@ describe('monthly pre-update boundary', () => {
                     )
                 );
             }
-            if (month === 47) expect(balances()[0]).toMatchObject({ energy: 47 });
+            if (month === 12) expect(energy()).toEqual([12, 12, 12, 48, 0]);
+            if (month === 47) expect(energy()).toEqual([47, 47, 47, 188, 0]);
         }
         expect(balances()[0]).toMatchObject({ energy: 48, lastMonth: 2458 });
         expect(balances()[3]).toMatchObject({ energy: 192 });

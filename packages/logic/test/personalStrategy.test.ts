@@ -103,7 +103,9 @@ describe('Bichaek personal strategy', () => {
         for (const target of [plain, null]) {
             expect(attack.applyBattleDamage(100, 90, target, onGuard)).toEqual({ deadDefender: 125, deadAttacker: 90 });
         }
-        expect(attack.settle(actor, true, () => {}).personalStrategy).toMatchObject({ energy: 144 });
+        const logs: string[] = [];
+        expect(attack.settle(actor, true, (text) => logs.push(text)).personalStrategy).toMatchObject({ energy: 144 });
+        expect(logs).toEqual(['비책 「맹공」 발동']);
         const next = new PersonalStrategyTurn(rules, undefined, full, 'che_출병');
         expect(next.applyBattleDamage(100, 90, defender, onGuard)).toEqual({ deadDefender: 100, deadAttacker: 90 });
         const original = 7 / 7.19;

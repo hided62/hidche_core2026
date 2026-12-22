@@ -255,7 +255,7 @@ describe('Reserved Turn Execution Integration', () => {
             expect(plain.city[field], action).toBe(100 + original);
             expect(planned.city[field], action).toBe(Math.round(100 + success * 1.7));
             expect(planned.logs(), action).toContain('<S>성공</>');
-            expect(planned.logs(), action).toContain('비책 「독려」 발동 · 성공 확정');
+            expect(planned.logs(), action).toMatch(/비책 「독려」 발동$/m);
             const { gold, rice, turnTime } = plain.actor;
             const streak = 7 + success / 2;
             expect(planned.actor, action).toMatchObject({
@@ -290,8 +290,7 @@ describe('Reserved Turn Execution Integration', () => {
         expect(boosted.store.getGeneralTurn(1, 0)).toMatchObject({ action: '휴식', personalStrategy: 'guard' });
         for (const guardTurns of [3, 2, 1, 0])
             expect(boosted.step().meta.personalStrategy).toMatchObject({ energy: 96, guardTurns });
-        expect(boosted.logs()).toContain('비책 「응전」 발동 · 3턴 내 첫 방어전');
-        expect(boosted.logs()).toContain('기력 −48 (남은 기력 96)');
+        expect(boosted.logs()).toMatch(/비책 「응전」 발동$/m);
         expect(boosted.logs()).toContain('비책 「응전」 만료 · 방어전 없이 3턴이 지났습니다.');
         expect(boosted.logs()).toContain('비책 「응전」 생략 · 이미 응전 태세입니다.');
         // 상한까지 1만 남아도 성공 보장을 썼다면 차감한다. 원래도 성공한 2월에는 추가 이득이 없다.
@@ -299,7 +298,7 @@ describe('Reserved Turn Execution Integration', () => {
         expect(forcedAtCap.city.agriculture).toBe(1000);
         expect(forcedAtCap.actor.meta.personalStrategy).toMatchObject({ energy: 0 });
         expect(forcedAtCap.actor.dedication).toBe(132);
-        expect(forcedAtCap.logs()).toContain('성공 확정 · 개발 상한 도달');
+        expect(forcedAtCap.logs()).toMatch(/비책 「독려」 발동$/m);
         const naturalAtCap = await run(48, true, 999, 'che_농지개간', 2);
         expect(naturalAtCap.city.agriculture).toBe(1000);
         expect(naturalAtCap.actor.dedication).toBe(140);
@@ -320,7 +319,7 @@ describe('Reserved Turn Execution Integration', () => {
         expect(rest.actor.meta.personalStrategy).toMatchObject({ energy: 48 });
         expect(rest.logs()).toContain('비책 「독려」 생략 · 「휴식」 실행');
         const auto = await run(48, true, 100, '휴식', 1, 'domestic');
-        expect(auto.logs()).toContain('비책 「독려」 발동 · 성공 확정');
+        expect(auto.logs()).toMatch(/비책 「독려」 발동$/m);
         expect(auto.actor.dedication).toBeGreaterThan(0);
         expect(auto.store.getGeneralTurn(1, 0)).toMatchObject({ action: '휴식', personalStrategy: 'guard' });
         expect(auto.actor.meta.personalStrategy).toMatchObject({ energy: 0 });

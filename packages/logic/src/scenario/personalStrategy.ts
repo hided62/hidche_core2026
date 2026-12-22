@@ -127,26 +127,20 @@ export class PersonalStrategyTurn {
                 return skip(`「${action}」 실행 · 농업·상업·치안·수비·성벽 개발이 필요합니다.`);
             return skip('은퇴 시에는 응전할 수 없습니다.');
         }
-        let detail: string;
         switch (this.active) {
             case 'attack':
                 if (!this.fought) return skip('전투가 발생하지 않았습니다.');
-                detail = `장수·성벽 상대 피해 +${this.rules.attackPercent}%`;
                 break;
             case 'guard':
                 if (state.guardTurns > 0) return skip(`이미 응전 태세입니다. 남은 기간 ${state.guardTurns}턴`);
                 state.guardTurns = GUARD_TURNS;
-                detail = `${GUARD_TURNS}턴 내 첫 방어전 ${this.guardEffect}`;
                 break;
             case 'domestic':
                 if (!this.forcedSuccess && !this.extraDevelopment) return skip('이미 성공했고 추가 개발량이 없습니다.');
-                detail = this.extraDevelopment
-                    ? `성공 확정 · 개발량 추가 +${this.extraDevelopment}`
-                    : '성공 확정 · 개발 상한 도달';
                 break;
         }
         state.energy -= this.rules.cost;
-        log(`${label} 발동 · ${detail} · 기력 −${this.rules.cost} (남은 기력 ${state.energy})`);
+        log(`${label} 발동`);
         return { ...meta, personalStrategy: state };
     }
 }
