@@ -383,12 +383,9 @@ export class ActionResolver<
         const metaWithStatExp = addMetaNumber(general.meta, this.config.statExpKey, 1);
         general.meta = updateDomesticCriticalMeta(metaWithStatExp, result.pick, result.score);
 
-        // 기존 전선 기록은 유지하되 한도를 넘을 때는 실제 도시 증가량을 표시한다.
-        const scoreText = (
-            current + result.appliedScore > maximum || (developed >= maximum && developed !== base)
-                ? developed - current
-                : Math.round(result.score)
-        ).toLocaleString();
+        // 독려가 발동하거나 한도를 넘으면 실제 증가량을 표시하고, 그 외에는 기존 전선 보정 전 기록을 유지한다.
+        const showCityGain = result.forcedSuccess || developed !== base || current + result.appliedScore > maximum;
+        const scoreText = (showCityGain ? developed - current : Math.round(result.score)).toLocaleString();
         const josaUl = JosaUtil.pick(this.config.name, '을');
         if (result.pick === 'fail') {
             context.addLog(
