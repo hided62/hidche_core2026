@@ -48,7 +48,7 @@ const allowedActorSources = new Set([
 const allowedEvidenceLevels = new Set(['dynamic-ref', 'actual-db', 'redis', 'endpoint-unit', 'source-only']);
 
 const expectedOwnerCounts: Record<string, number> = {
-    'durable-journal': 20,
+    'durable-journal': 21,
     'engine-owned': 39,
     'explicit-no-realtime-consumer': 7,
     'external-upload': 1,

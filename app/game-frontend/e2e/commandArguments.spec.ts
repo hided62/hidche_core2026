@@ -1,3 +1,4 @@
+import type { PersonalStrategy } from '@sammo-ts/common/game/personalStrategy';
 import { verifyVerticalAlignment } from '../../../tools/frontend-legacy-parity/verticalAlignment.js';
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { readFile, writeFile } from 'node:fs/promises';
@@ -14,6 +15,7 @@ import { touchDrag } from './touchDrag.js';
 
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const imageRoots = [
+    ...(process.env.FRONTEND_PARITY_IMAGE_ROOT ? [resolve(process.env.FRONTEND_PARITY_IMAGE_ROOT)] : []),
     resolve(repositoryRoot, '../image'),
     resolve(repositoryRoot, '../../image'),
     resolve(repositoryRoot, '../sam_rebuild/image'),
@@ -855,18 +857,92 @@ const install = async (
         turnEngineRunning: boolean;
     },
     decoratedNpcChiefs = false,
-    chiefOfficerLevel = 5
+    chiefOfficerLevel = 5,
+    strategyFixture?: {
+        energy: number;
+        conflict?: boolean;
+        autonomousRest?: boolean;
+        guardTurns?: number;
+        monthlyCharge?: number;
+        refreshScore?: { text: string; total: number; current: number };
+    }
 ) => {
     const requests: unknown[] = [];
     const currentGeneralContext = {
         ...generalContext,
+        ...(strategyFixture ? { settings: { defence_train: 80 } } : {}),
         general: {
             ...generalContext.general,
+            ...(strategyFixture
+                ? {
+                      generalType: '무장',
+                      officerLevelText: '장군',
+                      crewTypeName: '보병',
+                      age: 25,
+                      defenceTrain: 80,
+                      records: {
+                          battles: 2,
+                          wins: 1,
+                          losses: 1,
+                          strategies: 0,
+                          serviceYears: 1,
+                          killedCrew: 200,
+                          lostCrew: 100,
+                      },
+                      progression: {
+                          experienceLevel: 1,
+                          dedicationLevel: 1,
+                          dedicationText: '1',
+                          statExperience: { leadership: 0, strength: 0, intelligence: 0 },
+                          statUpgradeLimit: 30,
+                          dex: [0, 0, 0, 0, 0],
+                      },
+                      refreshScore: strategyFixture.refreshScore ?? { text: '보통', total: 120, current: 3 },
+                      personalStrategy: {
+                          energy: strategyFixture.energy,
+                          capacity: 192,
+                          cost: 48,
+                          monthlyCharge: strategyFixture.monthlyCharge ?? 1,
+                          peaceCharge: 4,
+                          warCharge: 1,
+                          guardTurns: strategyFixture.guardTurns ?? 2,
+                          attackPercent: 25,
+                          guardPercent: 20,
+                          domesticPercent: 70,
+                      },
+                  }
+                : {}),
             id: generalId,
             ...(recoveryClock ? { turnTime: '2026-09-10T01:20:00Z' } : {}),
         },
     };
-    const generalTurns = turns(30);
+    const generalTurns: Array<{ index: number; action: string; args: unknown; personalStrategy?: PersonalStrategy }> =
+        turns(30);
+    if (strategyFixture) {
+        if (!strategyFixture.autonomousRest)
+            generalTurns[0] = { index: 0, action: 'che_모병', args: { crewType: 1100, amount: 1000 } };
+        generalTurns[1] = { index: 1, action: 'che_출병', args: { destCityId: 2 }, personalStrategy: 'attack' };
+        generalTurns[2] = { index: 2, action: 'che_출병', args: { destCityId: 2 } };
+        generalTurns[3] = { index: 3, action: 'che_상업투자', args: {}, personalStrategy: 'domestic' };
+        generalTurns[4] = {
+            index: 4,
+            action: 'che_징병',
+            args: { crewType: 1100, amount: 10000 },
+            personalStrategy: 'guard',
+        };
+        generalTurns[5] = { index: 5, action: 'che_농지개간', args: {} };
+        generalTurns[6] = { index: 6, action: 'che_훈련', args: {} };
+        generalTurns[7] = { index: 7, action: 'che_사기진작', args: {} };
+        generalTurns[8] = { index: 8, action: 'che_출병', args: { destCityId: 2 } };
+        generalTurns[9] = { index: 9, action: 'che_출병', args: { destCityId: 2 } };
+        generalTurns[12] = { index: 12, action: 'che_모병', args: { crewType: 1302, amount: 10000 } };
+        generalTurns[13] = {
+            index: 13,
+            action: 'che_징병',
+            args: { crewType: 1302, amount: 10000 },
+            personalStrategy: 'guard',
+        };
+    }
     const nationTurns = turns(12);
     let generalRevision = 0;
     let nationRevision = 0;
@@ -889,6 +965,8 @@ const install = async (
         });
     });
     await page.route('**/game/**', async (route) => {
+        // Vite의 /@fs/.../dist/game/personalStrategy.js도 이 패턴에 걸린다.
+        if (route.request().resourceType() !== 'image') return route.fallback();
         const relativePath = decodeURIComponent(new URL(route.request().url()).pathname.split('/game/')[1] ?? '');
         try {
             await route.fulfill({
@@ -931,6 +1009,16 @@ const install = async (
                         : { kind: 'unchanged', revision: 'CCCCCCCCCCCCCCCCCCCCCC' },
                 });
             }
+            if (name === 'world.getState')
+                return response({
+                    currentYear: 200,
+                    currentMonth: 1,
+                    tickSeconds: recoveryClock ? 3600 : 600,
+                    config: { npcMode: 0, environment: {} },
+                    meta: {},
+                });
+            if (name === 'general.ensureDieOnPrestartStatus') return response({ allowed: false });
+            if (name === 'general.getMyLog') return response([]);
             if (name === 'general.me') return response(currentGeneralContext);
             if (name === 'world.getMapLayout')
                 return response({
@@ -945,7 +1033,16 @@ const install = async (
             if (name === 'auth.status') return response({ ok: true });
             if (name === 'lobby.info')
                 return response({
+                    ...(strategyFixture
+                        ? {
+                              profile: gameProfile.split(':')[0],
+                              gameIdx: 7,
+                              scenarioTitle: '【공백지】 비책',
+                              otherTextInfo: '랜덤 임관',
+                          }
+                        : {}),
                     myGeneral: { id: generalId, name: '장수' },
+                    autorunUser: null,
                     year: 200,
                     month: 1,
                     turnTerm: recoveryClock ? 60 : 10,
@@ -1056,15 +1153,59 @@ const install = async (
                 generalRevision += 1;
                 return response({ ok: true, revision: generalRevision, turns: generalTurns, autorunLimit: 2403 });
             }
+            if (name === 'turns.reserved.setPersonalStrategy') {
+                const input = (
+                    body as Record<
+                        string,
+                        { turnList: number[]; personalStrategy: PersonalStrategy | null; expectedRevision: number }
+                    >
+                )[String(names.indexOf(name))]!;
+                requests.push(input);
+                expect(route.request().method()).toBe('POST');
+                expect(input.expectedRevision).toBe(generalRevision);
+                if (strategyFixture?.conflict) {
+                    generalRevision++;
+                    generalTurns.shift();
+                    generalTurns.forEach((row, index) => {
+                        row.index = index;
+                    });
+                    return errorResponse(name, '예약 턴이 변경되었습니다.');
+                }
+                for (const index of input.turnList) {
+                    if (input.personalStrategy) generalTurns[index]!.personalStrategy = input.personalStrategy;
+                    else delete generalTurns[index]!.personalStrategy;
+                }
+                generalRevision++;
+                return response({ ok: true, turns: generalTurns, revision: generalRevision, autorunLimit: 2403 });
+            }
             if (name === 'turns.reserved.setGeneralBulk') {
                 requests.push(body);
                 if (rejectGeneral) return errorResponse(name, '대상 도시를 선택할 수 없습니다.');
                 const input = (
-                    body as Record<string, { entries: Array<{ turnList: number[]; action: string; args?: unknown }> }>
+                    body as Record<
+                        string,
+                        {
+                            entries: Array<{
+                                turnList: number[];
+                                action: string;
+                                args?: unknown;
+                                personalStrategy?: PersonalStrategy | null;
+                            }>;
+                        }
+                    >
                 )[String(names.indexOf(name))];
                 for (const entry of input?.entries ?? []) {
-                    for (const index of entry.turnList)
-                        generalTurns[index] = { index, action: entry.action, args: entry.args ?? {} };
+                    for (const index of entry.turnList) {
+                        const old = generalTurns[index];
+                        const strategy =
+                            entry.personalStrategy === undefined ? old?.personalStrategy : entry.personalStrategy;
+                        generalTurns[index] = {
+                            index,
+                            action: entry.action,
+                            args: entry.args ?? {},
+                            ...(strategy ? { personalStrategy: strategy } : {}),
+                        };
+                    }
                 }
                 generalRevision += 1;
                 return response({ ok: true, revision: generalRevision, turns: generalTurns, autorunLimit: 2403 });
@@ -1882,13 +2023,13 @@ test('keeps general and chief command categories after input and across page rel
     await chiefEditor.getByRole('button', { name: '1턴 명령 입력', exact: true }).click();
     picker = chiefPage.getByTestId('command-picker');
     await picker.getByRole('button', { name: '전략', exact: true }).click();
-    await picker.getByRole('button', { name: '필사즉생', exact: true }).click();
+    await picker.getByRole('button', { name: '필사즉생 /3턴', exact: true }).click();
     await expect(chiefEditor.locator('.action-column > div').first()).toHaveText('필사즉생');
 
     await chiefEditor.getByRole('button', { name: '2턴 명령 입력', exact: true }).click();
     picker = chiefPage.getByTestId('command-picker');
     await expect(picker.getByRole('button', { name: '전략', exact: true })).toHaveClass(/active/);
-    await expect(picker.getByRole('button', { name: '필사즉생', exact: true })).toBeVisible();
+    await expect(picker.getByRole('button', { name: '필사즉생 /3턴', exact: true })).toBeVisible();
     await picker.screenshot({ path: test.info().outputPath('chief-category-after-input-mobile-500.png') });
     await picker.getByRole('button', { name: '명령 입력 닫기', exact: true }).click();
     await expect
@@ -1899,7 +2040,7 @@ test('keeps general and chief command categories after input and across page rel
     await reloadedChiefEditor.getByRole('button', { name: '1턴 명령 입력', exact: true }).click();
     const reloadedChiefPicker = chiefPage.getByTestId('command-picker');
     await expect(reloadedChiefPicker.getByRole('button', { name: '전략', exact: true })).toHaveClass(/active/);
-    await expect(reloadedChiefPicker.getByRole('button', { name: '필사즉생', exact: true })).toBeVisible();
+    await expect(reloadedChiefPicker.getByRole('button', { name: '필사즉생 /3턴', exact: true })).toBeVisible();
     await expect
         .poll(() => reloadedChiefPicker.evaluate((element) => element.getBoundingClientRect().height))
         .toBeGreaterThan(200);
@@ -3635,8 +3776,8 @@ test('keeps the shared main and chief shell geometry and interaction states', as
     const mainGeometry = await page.locator('.main-page').evaluate((element) => {
         const header = element.querySelector<HTMLElement>('.game-shell__header')!;
         const title = element.querySelector<HTMLElement>('.game-shell__title')!;
-        const subtitle = element.querySelector<HTMLElement>('.game-shell__subtitle')!;
-        const action = element.querySelector<HTMLElement>('.game-shell__action')!;
+        const gameInfo = element.querySelector<HTMLElement>('.legacy-game-info')!;
+        const action = element.querySelector<HTMLElement>('[data-navigation-id="nation-info"]')!;
         return {
             width: element.getBoundingClientRect().width,
             padding: getComputedStyle(element).padding,
@@ -3646,7 +3787,8 @@ test('keeps the shared main and chief shell geometry and interaction states', as
             headerBorder: getComputedStyle(header).borderBottomWidth,
             headerPadding: getComputedStyle(header).paddingBottom,
             titleFontSize: getComputedStyle(title).fontSize,
-            subtitleFontSize: getComputedStyle(subtitle).fontSize,
+            infoFontSize: getComputedStyle(gameInfo).fontSize,
+            infoHeight: gameInfo.getBoundingClientRect().height,
             actionPadding: getComputedStyle(action).padding,
             actionFontSize: getComputedStyle(action).fontSize,
         };
@@ -3659,10 +3801,11 @@ test('keeps the shared main and chief shell geometry and interaction states', as
         headerGap: '12px',
         headerBorder: '1px',
         headerPadding: '12px',
-        actionPadding: '6px 12px',
+        actionPadding: '5.25px 10.5px',
+        infoFontSize: '12px',
+        infoHeight: 18,
     });
     expect(Number.parseFloat(mainGeometry.titleFontSize)).toBeGreaterThan(20);
-    expect(Number.parseFloat(mainGeometry.subtitleFontSize)).toBeGreaterThan(10);
     expect(Number.parseFloat(mainGeometry.actionFontSize)).toBeGreaterThan(10);
 
     const mainAction = page.getByRole('link', { name: '세력 정보' });
@@ -3683,9 +3826,9 @@ test('keeps the shared main and chief shell geometry and interaction states', as
         .click();
     await page.getByTestId('command-picker').getByRole('button', { name: /포상/ }).click();
     const chiefArgumentForm = page.getByTestId('command-picker').getByTestId('command-argument-form');
-    await chiefArgumentForm.getByRole('button', { name: '쌀' }).click();
+    await chiefArgumentForm.getByRole('button', { name: '쌀', exact: true }).click();
     await chiefArgumentForm.locator('input[type=number]').fill('300');
-    await chiefArgumentForm.locator('select').selectOption('2');
+    await chiefArgumentForm.locator('#command-arg-destGeneralId').selectOption('2');
     await page
         .getByTestId('command-picker')
         .getByRole('button', { name: / 입력$/ })
@@ -5122,3 +5265,526 @@ for (const width of [500, 1000]) {
         await verifyVerticalAlignment(page, testInfo, ['.recruitment-status > span']);
     });
 }
+
+for (const width of [1000, 500]) {
+    for (const enabled of [false, true]) {
+        test(`personal strategy · ${enabled ? 'Bichaek' : 'disabled'} · ${width}px`, async ({ page }, info) => {
+            const table = {
+                ...commandTable,
+                inputOptions: {
+                    ...inputOptions,
+                    crewTypes: [...inputOptions.crewTypes, { value: 1302, label: '중장기병' }],
+                },
+                general: ['개인', '내정', '군사', '인사', '계략', '국가'].map((category) => {
+                    const group = commandTable.general.find((item) => item.category === category);
+                    if (!group) {
+                        return { category, values: category === '개인' ? [buildSimpleCommand('휴식', '휴식')] : [] };
+                    }
+                    if (category !== '내정') return group;
+                    return { ...group, values: [...group.values, buildSimpleCommand('che_농지개간', '농지개간')] };
+                }),
+            };
+            const requests = await install(
+                page,
+                false,
+                table,
+                1,
+                undefined,
+                false,
+                5,
+                enabled ? { energy: 96 } : undefined
+            );
+            await page.setViewportSize({ width, height: 950 });
+            await page.goto(gamePath('/'));
+            const editor = page.locator('[data-command-scope="general"]:visible');
+            const rows = editor.locator('.action-column > div');
+            const picker = page.getByTestId('command-picker');
+            const meter = page.getByRole('region', { name: '비책과 기력' });
+            const strategyTab = picker.getByRole('button', { name: '비책', exact: true });
+            const strategy = picker.getByRole('group', { name: '비책' });
+            const commandGrid = picker.locator('.command-grid');
+            await expect(rows).toHaveCount(15);
+            if (enabled) {
+                await expect(page.locator('h1.game-shell__title')).toHaveText(/^【공백지】 비책 \S+섭 7기$/u);
+                await expect(page.getByRole('region', { name: '게임 진행 정보' })).toContainText('랜덤 임관');
+            }
+            await page.evaluate(async () => {
+                await document.fonts.ready;
+                await Promise.all([...document.images].map((img) => img.decode().catch(() => {})));
+            });
+            const capture = async (mode: 'normal' | 'advanced') => {
+                const filename = info.outputPath(`${width}-${mode}`);
+                await editor.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+                await editor.screenshot({ path: filename + '.png', animations: 'disabled' });
+                await writeFile(filename + '.html', await editor.evaluate((el) => el.outerHTML));
+                const geometry = await editor.evaluate((el) =>
+                    [el, ...el.querySelectorAll('tr,td,button,img,.action-column > div,.strategy-badge')].map((x) => {
+                        const style = getComputedStyle(x);
+                        const r = x.getBoundingClientRect();
+                        return [
+                            x.tagName,
+                            r.width,
+                            r.height,
+                            style.color,
+                            style.fontSize,
+                            style.textAlign,
+                            style.verticalAlign,
+                            style.objectFit,
+                            x instanceof HTMLImageElement ? [x.naturalWidth, x.naturalHeight] : null,
+                        ];
+                    })
+                );
+                await writeFile(filename + '.json', JSON.stringify(geometry));
+                expect((await rows.nth(1).boundingBox())!.height).toBeCloseTo(mode === 'normal' ? 34.4 : 29.35, 1);
+                if (enabled) {
+                    // scrollWidth만으로는 가운데 정렬된 시각의 끝 글자 잘림을 알 수 없다.
+                    const gaps = await editor.locator('.date-column > div, .time-column > div').evaluateAll((cells) =>
+                        cells.map((cell) => {
+                            const range = document.createRange();
+                            range.selectNodeContents(cell);
+                            const rect = cell.getBoundingClientRect();
+                            const text = range.getBoundingClientRect();
+                            return Math.min(text.left - rect.left, rect.right - text.right);
+                        })
+                    );
+                    expect(gaps).toHaveLength(30);
+                    expect(Math.min(...gaps)).toBeGreaterThanOrEqual(2);
+                    for (const badge of await editor.locator('.strategy-badge').all()) {
+                        const box = (await badge.boundingBox())!;
+                        const cell = (await badge.locator('..').boundingBox())!;
+                        const label = (await badge.locator('..').locator('span').boundingBox())!;
+                        expect(box.x + box.width).toBeLessThanOrEqual(cell.x + cell.width);
+                        expect(label.x + label.width).toBeLessThanOrEqual(box.x);
+                        expect(box.y + box.height).toBeLessThanOrEqual(cell.y + cell.height);
+                    }
+                    const clipped = await editor
+                        .locator('.action-column > div > span')
+                        .evaluateAll((spans) =>
+                            spans
+                                .filter(
+                                    (span) =>
+                                        span.scrollWidth > span.clientWidth || span.scrollHeight > span.clientHeight
+                                )
+                                .map((span) => span.textContent)
+                        );
+                    expect(clipped).toEqual([]);
+                    await expect(rows.nth(12).locator('span')).toHaveText('【중장기병】 10000명 모병');
+                    await expect(rows.nth(13).locator('span')).toHaveText('중장기병 10000 징병');
+                    if (width === 1000) {
+                        const long = await rows.nth(13).locator('span').boundingBox();
+                        expect(long!.height).toBeGreaterThan(20);
+                    }
+                }
+            };
+            await capture('normal');
+            await editor.getByRole('button', { name: '고급 모드', exact: true }).click();
+            await capture('advanced');
+            await editor.getByRole('button', { name: '일반 모드', exact: true }).click();
+            await expect(meter).toHaveCount(enabled ? 1 : 0);
+            await expect(editor.locator('.strategy-badge')).toHaveCount(enabled ? 4 : 0);
+            const card = page.locator('[data-general-information-panel]:visible').first();
+            const grid = card.locator('.general-basic-grid');
+            await expect(grid.locator('.penalty-label')).toHaveText('벌점');
+            await expect(grid.locator('.penalty-value')).toHaveCSS('grid-column-end', enabled ? 'auto' : '8');
+            await expect(grid.locator('.strategy-label')).toHaveCount(enabled ? 1 : 0);
+            expect((await card.boundingBox())!.height).toBeCloseTo((await grid.boundingBox())!.height, 1);
+            await card.screenshot({ path: info.outputPath('basic-card.png'), animations: 'disabled' });
+            if (enabled) {
+                await expect(grid.locator('.strategy-label')).toHaveText('기력');
+                await expect(grid.locator('.penalty-score')).toContainText('120점(3)');
+                await expect(meter.getByRole('meter', { name: '현재 기력' })).toHaveAttribute('aria-valuenow', '96');
+                await expect(meter.locator('.guard-active')).toHaveText('응전 2턴');
+                await expect(meter.locator('.uses')).toHaveText('(2회)');
+                const trigger = meter.locator('[data-rich-tooltip="personal-strategy"]');
+                await trigger.hover();
+                const tip = page.locator('.tippy-box[data-theme~="sammo-rich"][data-state="visible"]:visible');
+                await expect(tip).toContainText('비책 발동 시 기력 48 소모');
+                await expect(tip).toContainText('응전 2턴 남음');
+                await expect(tip).toContainText('매월 +1');
+                await page.mouse.move(0, 0);
+                await expect(tip).toHaveCount(0);
+                await trigger.focus();
+                await expect(tip).toContainText('비책 2회분');
+                await trigger.press('Shift+Tab');
+                const penalty = grid.locator('[data-rich-tooltip="penalty"]');
+                await expect(penalty).toBeFocused();
+                // Tippy는 다음 프레임에 이전 설명을 숨긴다. 전환 뒤 벌점 설명 하나만 남아야 한다.
+                await expect(tip).toHaveText([/누적 120점 · 현재 3점/]);
+                await penalty.blur();
+                await expect(tip).toHaveCount(0);
+                await expect(
+                    rows.nth(1).getByRole('button', { name: '2턴 비책 「맹공」 예약 · 변경 또는 취소' })
+                ).toHaveText('맹공');
+                await expect(rows.nth(1).locator('span')).toHaveText('허창 출병');
+                expect(
+                    await rows
+                        .nth(1)
+                        .locator('span')
+                        .evaluate((x) => x.scrollWidth <= x.clientWidth + 1)
+                ).toBe(true);
+                await expect(rows.nth(3)).toContainText('독려');
+                await expect(rows.nth(4)).toContainText('응전');
+            }
+            // 비책 활성 여부와 무관하게 연필 → 군사 → 첩보 → 도시 → 입력으로 끝난다.
+            await editor.getByRole('button', { name: '11턴 명령 입력', exact: true }).click();
+            await expect(strategy).toHaveCount(0);
+            await expect(strategyTab).toHaveCount(enabled ? 1 : 0);
+            await expect(commandGrid).toBeVisible();
+            await picker.getByRole('button', { name: '군사', exact: true }).click();
+            await picker.getByRole('button', { name: '첩보', exact: true }).click();
+            await picker.getByTestId('command-argument-form').locator('select').selectOption('2');
+            await picker.getByRole('button', { name: / 입력$/ }).click();
+            await expect(rows.nth(10)).toHaveText('【허창】에 첩보 실행');
+            await editor.getByRole('button', { name: '12턴 명령 입력', exact: true }).click();
+            await picker.getByRole('button', { name: '내정', exact: true }).click();
+            await picker.getByRole('button', { name: '농지개간', exact: true }).click();
+            await expect(rows.nth(11)).toHaveText('농지개간');
+            const writes = requests.filter((body) => JSON.stringify(body).includes('"entries"'));
+            expect(writes).toHaveLength(2);
+            expect(JSON.stringify(writes)).not.toContain('personalStrategy');
+            if (enabled) {
+                await editor.getByRole('button', { name: '3턴 명령 입력', exact: true }).click();
+                const domestic = picker.getByRole('button', { name: '내정', exact: true });
+                await expect(domestic).toHaveAttribute('aria-pressed', 'true');
+                await expect(strategyTab).toHaveAttribute('aria-pressed', 'false');
+                const categories = picker.locator('.category-list button');
+                await expect(categories).toHaveText(['개인', '내정', '군사', '인사', '계략', '국가', '비책']);
+                const rects = await categories.evaluateAll((buttons) =>
+                    buttons.map((button) => {
+                        const { top, bottom, right, left } = button.getBoundingClientRect();
+                        return { top, bottom, right, left, color: getComputedStyle(button).backgroundColor };
+                    })
+                );
+                expect(rects[6]!.top).toBe(rects[0]!.top);
+                expect(rects[6]!.bottom).toBe(rects[5]!.bottom);
+                expect(rects[6]!.left).toBeGreaterThanOrEqual(rects[2]!.right);
+                expect(rects[6]!.color).not.toBe(rects[0]!.color);
+                await picker.screenshot({ path: info.outputPath('categories.png') });
+                await strategyTab.press('Enter');
+                await expect(strategyTab).toHaveAttribute('aria-pressed', 'true');
+                await expect(commandGrid).toHaveCount(0);
+                await domestic.click();
+                await expect(strategy).toHaveCount(0);
+                await expect(commandGrid).toBeVisible();
+                await strategyTab.click();
+                expect(requests.filter((v) => JSON.stringify(v).includes('personalStrategy'))).toHaveLength(0);
+                await expect(strategy).toContainText('기력 96 / 192 · 1회 48');
+                await expect(strategy.getByRole('button')).toHaveText(['맹공', '응전', '독려', '비책만 취소']);
+                await expect(strategy).toContainText('맹공 · 출병 시 장수·성벽 피해 +25% (돌격 중첩)');
+                await expect(strategy).toContainText('응전 · 3턴 내 첫 방어전');
+                await expect(strategy).toContainText('받는 피해 −20% · 주는 피해 +20%');
+                const attack = strategy.getByRole('button', { name: '맹공', exact: true });
+                await expect(strategy.getByRole('button', { name: '독려', exact: true })).toBeEnabled();
+                await expect(strategy).toContainText('자율행동 포함');
+                await expect(strategy).toContainText('농지 개간·상업 투자·치안 강화·수비 강화·성벽 보수');
+                await editor.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+                await attack.hover();
+                await attack.focus();
+                await expect(attack).toBeFocused();
+                await editor.screenshot({ path: info.outputPath('picker.png') });
+                await attack.press('Enter');
+                await expect(rows.nth(2)).toContainText('맹공');
+                await page.reload();
+                await expect(rows.nth(2)).toContainText('맹공');
+                await editor.getByRole('button', { name: '3턴 명령 입력', exact: true }).click();
+                await expect(domestic).toHaveAttribute('aria-pressed', 'true');
+                await expect(strategy).toHaveCount(0);
+                await rows.nth(2).getByRole('button').click();
+                await expect(strategyTab).toHaveAttribute('aria-pressed', 'true');
+                await expect(strategy.getByRole('button', { name: '맹공', exact: true })).toHaveAttribute(
+                    'aria-pressed',
+                    'true'
+                );
+                await strategy.getByRole('button', { name: '비책만 취소' }).click();
+                await expect(rows.nth(2).locator('.strategy-badge')).toHaveCount(0);
+                await expect(rows.nth(2)).toContainText('허창');
+                await rows.nth(3).getByRole('button').click();
+                await expect(strategy).toContainText('독려 · 도시 개발 성공 확정, 개발량 +70%');
+                await expect(strategy.getByRole('button', { name: '독려' })).toHaveAttribute(
+                    'title',
+                    /보상·연속 성공 포함/
+                );
+                await picker.getByRole('button', { name: '명령 입력 닫기' }).click();
+            }
+            await editor.getByRole('button', { name: '고급 모드', exact: true }).click();
+            if (!enabled) return;
+            await editor.locator('.index-column button').nth(1).click();
+            await editor.locator('.index-column button').nth(2).click();
+            const select = editor.getByRole('button', { name: /명령 선택/ });
+            await expect(editor.locator('.selected-menu .strategy-picker')).toHaveCount(0);
+            await select.click();
+            await expect(strategy).toHaveCount(0);
+            await strategyTab.click();
+            await expect(strategy).toContainText('2칸');
+            await editor.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+            await editor.screenshot({ path: info.outputPath('group.png'), animations: 'disabled' });
+            await strategy.getByRole('button', { name: '맹공', exact: true }).click();
+            await expect(rows.nth(2)).toContainText('맹공');
+            expect(requests.at(-1)).toMatchObject({ turnList: [1, 2], personalStrategy: 'attack' });
+            await editor.locator('.index-column button').nth(2).click();
+            await editor.locator('.index-column button').nth(3).click();
+            await select.click();
+            await strategyTab.click();
+            await expect(strategy.getByRole('button', { name: '맹공' })).toBeEnabled();
+            await expect(strategy.getByRole('button', { name: '응전' })).toBeEnabled();
+            await strategy.getByRole('button', { name: '독려' }).click();
+            await expect(rows.nth(2)).toContainText('허창 출병');
+            await expect(rows.nth(2).locator('.strategy-badge')).toHaveText('독려');
+            await expect(rows.nth(3).locator('.strategy-badge')).toHaveText('독려');
+            expect(requests.at(-1)).toMatchObject({ turnList: [2, 3], personalStrategy: 'domestic' });
+            await editor.getByRole('button', { name: '일반 모드', exact: true }).click();
+            await editor.getByRole('button', { name: '펼치기', exact: true }).click();
+            await editor.getByRole('button', { name: '30턴 명령 입력', exact: true }).click();
+            await strategyTab.click();
+            await strategy.getByRole('button', { name: '응전', exact: true }).click();
+            await expect(rows.nth(29)).toContainText('응전');
+            expect(requests.at(-1)).toMatchObject({ turnList: [29], personalStrategy: 'guard' });
+            await editor.getByRole('button', { name: '접기', exact: true }).click();
+            await expect(editor.getByRole('button', { name: /펼치기.*비책 1/ })).toBeVisible();
+            await page.goto(gamePath('/my-page'));
+            const panel = page.locator('[data-general-information-panel]').first();
+            const personalGrid = panel.locator('.general-basic-grid');
+            await expect(personalGrid.locator('.strategy-value [data-rich-tooltip="personal-strategy"]')).toHaveText(
+                '96(2회)응전 2턴'
+            );
+            await expect(personalGrid.getByRole('meter')).toHaveAttribute('aria-valuetext', '기력 96/192 · 비책 2회분');
+            await expect(panel).not.toContainText('undefined');
+            await page.evaluate(async () => {
+                await document.fonts.ready;
+                await Promise.all([...document.images].map((img) => img.decode().catch(() => {})));
+            });
+            await panel.screenshot({ path: info.outputPath('general.png') });
+            await writeFile(info.outputPath('general.html'), await panel.evaluate((el) => el.outerHTML));
+            await writeFile(
+                info.outputPath('general.json'),
+                JSON.stringify(
+                    await panel.evaluate((el) =>
+                        [el, ...el.querySelectorAll('img,progress,.strategy-meter')].map((item) => {
+                            const style = getComputedStyle(item);
+                            const rect = item.getBoundingClientRect();
+                            return {
+                                width: rect.width,
+                                height: rect.height,
+                                dpr: devicePixelRatio,
+                                fit: style.objectFit,
+                                color: style.color,
+                                fontSize: style.fontSize,
+                                image:
+                                    item instanceof HTMLImageElement ? [item.naturalWidth, item.naturalHeight] : null,
+                            };
+                        })
+                    )
+                )
+            );
+        });
+    }
+}
+
+test.describe('personal strategy · mobile card', () => {
+    test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+    test('reserves encouragement on autonomous rest before the command is chosen', async ({ page }, info) => {
+        const requests = await install(page, false, commandTable, 1, undefined, false, 5, {
+            energy: 0,
+            autonomousRest: true,
+        });
+        await page.goto(gamePath('/'));
+        const editor = page.locator('[data-command-scope="general"]:visible');
+        const row = editor.locator('.action-column > div').first();
+        const picker = page.getByTestId('command-picker');
+        const edit = editor.getByRole('button', { name: '1턴 명령 입력', exact: true });
+        await expect(row).toContainText('자율 행동');
+        await edit.tap();
+        await picker.getByRole('button', { name: '비책', exact: true }).tap();
+        for (const name of ['맹공', '응전', '독려'])
+            await expect(picker.getByRole('button', { name, exact: true })).toBeEnabled();
+        await picker.getByRole('button', { name: '독려', exact: true }).tap();
+        await expect(row.locator('.strategy-badge')).toHaveText('독려');
+        expect(requests.at(-1)).toMatchObject({ turnList: [0], personalStrategy: 'domestic' });
+        await page.reload();
+        await expect(row).toContainText('휴식');
+        await expect(row).toContainText('자율 행동');
+        await expect(row.locator('.strategy-badge')).toHaveText('독려');
+        await row.screenshot({ path: info.outputPath('auto-rest.png') });
+        await edit.tap();
+        await picker.getByRole('button', { name: '군사', exact: true }).tap();
+        await picker.getByRole('button', { name: '첩보', exact: true }).tap();
+        await picker.getByTestId('command-argument-form').locator('select').selectOption('2');
+        await picker.getByRole('button', { name: / 입력$/ }).tap();
+        await expect(row).toContainText('첩보');
+        await expect(row.locator('.strategy-badge')).toHaveText('독려');
+        await row.locator('.strategy-badge').tap();
+        await picker.getByRole('button', { name: '비책만 취소' }).tap();
+        await expect(row.locator('.strategy-badge')).toHaveCount(0);
+        await expect(row).toContainText('첩보');
+    });
+
+    for (const [energy, monthlyCharge, guardTurns, recovery] of [
+        [0, 0, 0, '재야 · 회복 없음'],
+        [47, 1, 0, '다음 1회분까지 1개월'],
+        [48, 4, 0, '다음 1회분까지 12개월'],
+        [191, 1, 3, '응전 3턴 남음'],
+        [192, 4, 0, '기력 회복 완료'],
+    ] as const) {
+        test(`기력 ${energy}`, async ({ page }, info) => {
+            await install(page, false, commandTable, 1, undefined, false, 5, {
+                energy,
+                guardTurns,
+                monthlyCharge,
+                refreshScore: { text: '헐...', total: 12800, current: 123 },
+            });
+            await page.goto(gamePath('/'));
+            const grid = page.locator('[data-general-information-panel]:visible .general-basic-grid').first();
+            const trigger = grid.locator('[data-rich-tooltip="personal-strategy"]');
+            await expect(trigger).toHaveText(
+                `${energy}${guardTurns ? '' : '/192'}(${Math.floor(energy / 48)}회)${guardTurns ? '응전 3턴' : ''}`
+            );
+            await page.evaluate(async () => {
+                await document.fonts.ready;
+                await Promise.all([...document.images].map((img) => img.decode().catch(() => {})));
+            });
+            await grid.screenshot({ path: info.outputPath('card.png'), animations: 'disabled' });
+            await writeFile(info.outputPath('card.html'), await grid.evaluate((el) => el.outerHTML));
+            const cells = await grid
+                .locator('.kill-value, .execute-value, .troop-value, .penalty-value, .strategy-value')
+                .evaluateAll((els) =>
+                    els.map((el) => {
+                        const { x, y, width, height } = el.getBoundingClientRect();
+                        const { fontSize, color, textAlign, alignContent } = getComputedStyle(el);
+                        const range = document.createRange();
+                        range.selectNodeContents(
+                            el.querySelector('.penalty-score > :last-child, [data-rich-tooltip="personal-strategy"]') ??
+                                el
+                        );
+                        const text = range.getBoundingClientRect();
+                        return {
+                            x,
+                            y,
+                            width,
+                            height,
+                            fontSize,
+                            color,
+                            textAlign,
+                            alignContent,
+                            margin: Math.min(text.left - x, x + width - text.right),
+                        };
+                    })
+                );
+            await writeFile(info.outputPath('card.json'), JSON.stringify(cells));
+            const [kill, execution, troop, penalty, strategy] = cells;
+            expect(penalty!.x).toBe(kill!.x);
+            expect(strategy!.x).toBe(execution!.x);
+            expect(penalty!.y).toBe(troop!.y);
+            expect(strategy!.y).toBe(troop!.y);
+            expect(Math.min(penalty!.margin, strategy!.margin)).toBeGreaterThanOrEqual(2);
+            expect(
+                await grid.locator('.penalty-score > :first-child').evaluate((el) => el.scrollWidth - el.clientWidth)
+            ).toBeLessThanOrEqual(1);
+            await trigger.tap();
+            const tip = page.locator('.tippy-box[data-theme~="sammo-rich"][data-state="visible"]:visible');
+            await expect(tip).toContainText(`기력 ${energy}/192`);
+            await expect(tip).toContainText(recovery);
+            await expect(tip).toContainText('비책 발동 시 기력 48 소모');
+            await expect(tip).toHaveCSS('opacity', '1');
+            await tip.screenshot({ path: info.outputPath('strategy-details.png') });
+            await grid.locator('[data-rich-tooltip="penalty"]').tap();
+            await expect(tip).toHaveText([/누적 12,800점 · 현재 123점/]);
+            await expect(tip).toHaveCSS('opacity', '1');
+            await grid.locator('.troop-label').tap();
+            await expect(tip).toHaveCount(0);
+        });
+    }
+});
+
+test('personal strategy · a shifted queue never retries the same slot', async ({ page }) => {
+    const requests = await install(page, false, commandTable, 1, undefined, false, 5, { energy: 47, conflict: true });
+    await page.goto(gamePath('/'));
+    const editor = page.locator('[data-command-scope="general"]:visible');
+    await editor.getByRole('button', { name: '3턴 명령 입력', exact: true }).click();
+    const picker = page.getByTestId('command-picker');
+    await picker.getByRole('button', { name: '비책', exact: true }).click();
+    await expect(picker).toContainText('기력 부족 시 비책만 생략');
+    await picker.getByRole('group', { name: '비책' }).getByRole('button', { name: '맹공', exact: true }).click();
+    await expect(picker).toContainText('저장 실패');
+    await picker.getByRole('button', { name: '군사', exact: true }).click();
+    await picker.getByRole('button', { name: '비책', exact: true }).click();
+    await expect(picker).toContainText('턴이 변경되었습니다');
+    await expect(picker.getByRole('button', { name: '독려', exact: true })).toBeDisabled();
+    await expect(editor.locator('.action-column > div').nth(2)).toContainText('독려');
+    expect(requests.filter((v) => JSON.stringify(v).includes('personalStrategy'))).toHaveLength(1);
+});
+
+test('personal strategy · grouped copy, saved orders and mobile taps keep the right badges', async ({
+    browser,
+}, info) => {
+    const context = await browser.newContext({
+        baseURL: info.project.use.baseURL,
+        viewport: { width: 390, height: 844 },
+        screen: { width: 390, height: 844 },
+        deviceScaleFactor: 1,
+        isMobile: true,
+        hasTouch: true,
+        colorScheme: 'dark',
+    });
+    try {
+        const page = await context.newPage();
+        await install(page, false, commandTable, 1, undefined, false, 5, { energy: 48 });
+        await page.goto(gamePath('/'));
+        const editor = page.locator('[data-command-scope="general"]:visible');
+        const rows = editor.locator('.action-column > div');
+        await editor.getByRole('button', { name: '고급 모드', exact: true }).tap();
+        const cells = editor.locator('.index-column button');
+        await cells.nth(1).tap();
+        await cells.nth(2).tap();
+        const action = async (name: string) => {
+            await editor.locator('.selected-menu summary').tap();
+            await editor.getByRole('button', { name, exact: true }).tap();
+        };
+        await action('복사하기');
+        await cells.nth(7).tap();
+        await action('붙여넣기');
+        await expect(rows.nth(7)).toContainText('맹공');
+        await expect(rows.nth(8)).toContainText('허창');
+        await expect(rows.nth(8).locator('.strategy-badge')).toHaveCount(0);
+        await cells.nth(7).tap();
+        await cells.nth(8).tap();
+        page.once('dialog', (dialog) => dialog.accept('출병 두 번'));
+        await action('보관하기');
+        await page.reload();
+        await cells.nth(10).tap();
+        await editor.locator('summary').filter({ hasText: '보관함' }).tap();
+        await editor.getByRole('button', { name: '출병 두 번' }).tap();
+        await expect(rows.nth(10)).toContainText('맹공');
+        await expect(rows.nth(11).locator('.strategy-badge')).toHaveCount(0);
+        // 화면 하단의 예약을 눌러도 빠른 메뉴가 비책 선택과 부족 안내를 가리지 않는다.
+        const badge = rows.nth(10).getByRole('button');
+        const bottomBar = page.getByLabel('모바일 빠른 메뉴', { exact: true });
+        const barTop = await bottomBar.evaluate((bar) => bar.getBoundingClientRect().top);
+        await badge.evaluate(
+            (el, top) => window.scrollBy({ top: el.getBoundingClientRect().bottom - top + 70, behavior: 'instant' }),
+            barTop
+        );
+        await badge.tap();
+        const picker = page.getByTestId('command-picker');
+        await expect(picker).toContainText('기력 부족 시 비책만 생략');
+        await expect(picker.getByRole('button', { name: '비책', exact: true })).toHaveAttribute('aria-pressed', 'true');
+        const popup = await picker.evaluate((el) => el.getBoundingClientRect().toJSON());
+        expect(popup.top).toBeGreaterThanOrEqual(0);
+        expect(popup.bottom).toBeLessThanOrEqual(barTop);
+        const buttons = picker.locator('.strategy-buttons');
+        expect(await buttons.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+        await picker.screenshot({ path: info.outputPath('mobile-picker.png') });
+        await picker.getByRole('button', { name: '비책만 취소' }).tap();
+        await expect(rows.nth(10).locator('.strategy-badge')).toHaveCount(0);
+        await expect(rows.nth(10)).toContainText('허창');
+        await cells.nth(10).tap();
+        await editor.getByRole('button', { name: /명령 선택/ }).tap();
+        const tab = picker.getByRole('button', { name: '비책', exact: true });
+        await expect(tab).toHaveAttribute('aria-pressed', 'false');
+        await tab.tap();
+        await picker.getByRole('button', { name: '맹공', exact: true }).tap();
+        await expect(rows.nth(10)).toContainText('맹공');
+    } finally {
+        await context.close();
+    }
+});

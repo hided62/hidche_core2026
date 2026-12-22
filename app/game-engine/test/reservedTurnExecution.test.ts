@@ -1,3 +1,5 @@
+import type { PersonalStrategy } from '@sammo-ts/common';
+import { loadScenarioDefinitionById } from '../src/scenario/scenarioLoader.js';
 import { describe, expect, it, vi } from 'vitest';
 import { finalizeLogEntry, type TurnSchedule } from '@sammo-ts/logic';
 import type { TurnGeneral, TurnWorldSnapshot, TurnWorldState } from '../src/turn/types.js';
@@ -95,6 +97,279 @@ const createMockPrisma = (initialGeneralRows: any[] = [], initialNationRows: any
 };
 
 describe('Reserved Turn Execution Integration', () => {
+    it('guarantees development successes and rewards, expires guard on T+3 and skips unfunded or invalid orders', async () => {
+        const event = await loadScenarioDefinitionById(917);
+        const base = await loadScenarioDefinitionById(1);
+        const run = async (
+            energy: number,
+            enabled = true,
+            initial = 100,
+            action = 'che_농지개간',
+            month = 1,
+            { autorun, front = false }: { autorun?: PersonalStrategy; front?: boolean } = {}
+        ) => {
+            const scenarioConfig = enabled ? event.config : base.config;
+            const general: TurnGeneral = {
+                id: 1,
+                name: '장수',
+                userId: 'che5-officer',
+                nationId: 1,
+                cityId: 1,
+                troopId: 0,
+                stats: autorun
+                    ? { leadership: 20, strength: 20, intelligence: 80 }
+                    : { leadership: 80, strength: 80, intelligence: 80 },
+                turnTime: mockDate,
+                role: {
+                    items: { horse: null, weapon: null, book: null, item: null },
+                    personality: null,
+                    specialDomestic: null,
+                    specialWar: null,
+                },
+                triggerState: { flags: {}, counters: {}, modifiers: {}, meta: {} },
+                meta: {
+                    killturn: 800,
+                    max_domestic_critical: 7,
+                    ...(autorun ? { autorun_limit: 9999 } : {}),
+                    personalStrategy: { energy, guardTurns: 0, lastMonth: 2000 },
+                },
+                officerLevel: 1,
+                experience: 0,
+                dedication: 0,
+                injury: 0,
+                gold: 2000,
+                rice: 2000,
+                crew: 0,
+                crewTypeId: 0,
+                train: 0,
+                atmos: 0,
+                age: 30,
+                npcState: 0,
+            };
+            const snapshot: TurnWorldSnapshot = {
+                generals: [general],
+                map: MINIMAL_MAP,
+                scenarioConfig,
+                troops: [],
+                diplomacy: [],
+                events: [],
+                initialEvents: [],
+                cities: [
+                    {
+                        id: 1,
+                        name: '도시',
+                        nationId: 1,
+                        level: 1,
+                        state: 0,
+                        population: 5000,
+                        populationMax: 20000,
+                        agriculture: initial,
+                        agricultureMax: 1000,
+                        commerce: autorun ? 1000 : initial,
+                        commerceMax: 1000,
+                        security: initial,
+                        securityMax: 1000,
+                        defence: initial,
+                        defenceMax: 1000,
+                        wall: initial,
+                        wallMax: 1000,
+                        supplyState: 1,
+                        frontState: front ? 1 : 0,
+                        meta: { trust: 50 },
+                    },
+                ],
+                nations: [
+                    {
+                        id: 1,
+                        name: '나라',
+                        color: '#000000',
+                        capitalCityId: front ? null : 1,
+                        chiefGeneralId: null,
+                        gold: 10000,
+                        rice: 10000,
+                        power: 0,
+                        level: 1,
+                        typeCode: 'che_중립',
+                        meta: autorun ? { tech: 99999 } : {},
+                    },
+                ],
+            };
+            const store = new InMemoryReservedTurnStore(createMockPrisma(), {
+                maxGeneralTurns: 30,
+                maxNationTurns: 12,
+            });
+            store.setGeneralTurn(1, 0, {
+                action,
+                args: {},
+                personalStrategy: autorun ?? (action === 'che_출병' ? 'attack' : 'domestic'),
+            });
+            store.setGeneralTurn(1, 1, { action: '휴식', args: {}, personalStrategy: 'guard' });
+            store.setGeneralTurn(1, 2, { action: '휴식', args: {}, personalStrategy: 'guard' });
+            const state: TurnWorldState = {
+                id: 1,
+                currentYear: 189,
+                currentMonth: month,
+                tickSeconds: 600,
+                lastTurnTime: mockDate,
+                meta: { develcost: 20, ...(autorun ? { autorun_user: { options: { develop: true } } } : {}) },
+            };
+            let world: InMemoryTurnWorld | null = null;
+            const handler = await createReservedTurnHandler({
+                reservedTurns: store,
+                scenarioConfig,
+                map: MINIMAL_MAP,
+                getWorld: () => world,
+            });
+            world = new InMemoryTurnWorld(state, snapshot, {
+                schedule: { entries: [{ startMinute: 0, tickMinutes: 10 }] },
+                generalTurnHandler: handler,
+            });
+            const step = () => {
+                world!.executeGeneralTurn(world!.getGeneralById(1)!);
+                return world!.getGeneralById(1)!;
+            };
+            const actor = step();
+            return {
+                actor,
+                step,
+                city: world.getCityById(1)!,
+                logs: () =>
+                    world!
+                        .peekDirtyState()
+                        .logs.map((log) => log.text)
+                        .join('\n'),
+                store,
+            };
+        };
+        // 동일한 시드에서 보통·실패·성공 각각을 확인한다. 보상과 연속 성공에는 +70%를 곱하지 않는다.
+        for (const [action, field, original, success] of [
+            ['che_농지개간', 'agriculture', 53, 132],
+            ['che_상업투자', 'commerce', 15, 131],
+            ['che_치안강화', 'security', 41, 90],
+            ['che_수비강화', 'defence', 17, 142],
+            ['che_성벽보수', 'wall', 139, 139],
+        ] as const) {
+            const plain = await run(48, false, 100, action);
+            const planned = await run(48, true, 100, action);
+            expect(plain.logs()).not.toContain('비책');
+            expect(plain.city[field], action).toBe(100 + original);
+            expect(planned.city[field], action).toBe(Math.round(100 + success * 1.7));
+            expect(planned.logs(), action).toContain(`<S>성공</>하여 <C>${planned.city[field] - 100}</> 상승`);
+            expect(planned.logs(), action).toMatch(/비책 「독려」 발동$/m);
+            const { gold, rice, turnTime } = plain.actor;
+            const streak = 7 + success / 2;
+            expect(planned.actor, action).toMatchObject({
+                gold,
+                rice,
+                turnTime,
+                experience: Math.round(success * 0.7),
+                dedication: success,
+                meta: { max_domestic_critical: streak, personalStrategy: { energy: 0 } },
+                inheritancePoints: { max_domestic_critical: streak },
+            });
+
+            const over = await run(48, true, 1200, action);
+            const unfunded = await run(47, true, 1200, action);
+            const gain = Math.round((success * 1.7) / 4);
+            expect(over.city[field], action).toBe(1200 + gain);
+            expect(unfunded.city[field], action).toBe(1200 + Math.round(original / 4));
+            expect(over.logs(), action).toContain(`<C>${gain}</> 상승`);
+            expect(over.logs(), action).toMatch(/비책 「독려」 발동$/m);
+            expect(over.actor, action).toEqual(planned.actor);
+            expect(unfunded.actor.meta.personalStrategy, action).toMatchObject({ energy: 47 });
+        }
+        // 수도가 아닌 전선은 농업 증가량만 절반으로 줄인다. 보상은 원래 성공 점수 132를 유지한다.
+        const front = await run(48, true, 100, 'che_농지개간', 1, { front: true });
+        expect(front.city.agriculture).toBe(212);
+        expect(front.logs()).toContain('<C>112</> 상승');
+        expect(front.actor).toMatchObject({ experience: 92, dedication: 132, meta: { max_domestic_critical: 73 } });
+        // 독려가 발동하지 않으면 전선 보정 전 점수를 쓰는 기존 기록을 유지한다.
+        for (const enabled of [false, true]) {
+            const plainFront = await run(47, enabled, 100, 'che_농지개간', 1, { front: true });
+            expect(plainFront.city.agriculture).toBe(127);
+            expect(plainFront.logs()).toContain('<C>53</> 상승');
+        }
+        const insufficient = await run(47, true, 100, 'che_농지개간', 6);
+        const failedRoll = await run(47, false, 100, 'che_농지개간', 6);
+        expect(insufficient.logs()).toContain('비책 「독려」 생략 · 기력 부족 (필요 48, 보유 47)');
+        expect(insufficient.logs()).toContain('ev_failed');
+        expect(insufficient.actor).toEqual(failedRoll.actor);
+        expect(insufficient.city).toEqual(failedRoll.city);
+        expect(insufficient.actor.meta.personalStrategy).toMatchObject({ energy: 47 });
+        const rescued = await run(48, true, 100, 'che_농지개간', 6);
+        expect(rescued.logs()).toContain('<S>성공</>');
+        expect(rescued.logs()).not.toContain('ev_failed');
+        expect(rescued.city.agriculture).toBe(353);
+        expect(rescued.actor).toMatchObject({
+            dedication: 149,
+            experience: 104,
+            meta: { max_domestic_critical: 81.5, personalStrategy: { energy: 0 } },
+            inheritancePoints: { max_domestic_critical: 81.5 },
+        });
+        const boosted = await run(192);
+        expect(boosted.actor.meta.personalStrategy).toMatchObject({ energy: 144 });
+        expect(boosted.store.getGeneralTurn(1, 0)).toMatchObject({ action: '휴식', personalStrategy: 'guard' });
+        for (const guardTurns of [3, 2, 1, 0])
+            expect(boosted.step().meta.personalStrategy).toMatchObject({ energy: 96, guardTurns });
+        expect(boosted.logs()).toMatch(/비책 「응전」 발동$/m);
+        expect(boosted.logs()).toContain('비책 「응전」 만료 · 방어전 없이 3턴이 지났습니다.');
+        expect(boosted.logs()).toContain('비책 「응전」 생략 · 이미 응전 태세입니다.');
+        // 성공 점수 132에 독려를 더한 224.4에서 한도까지 남은 양만 온전히 반영한다.
+        const crossedByBonus = await run(48, true, 800);
+        expect(crossedByBonus.city.agriculture).toBe(1006);
+        expect(crossedByBonus.actor).toMatchObject({ experience: 92, dedication: 132 });
+        expect(crossedByBonus.logs()).toContain('<C>206</> 상승');
+        expect(crossedByBonus.logs()).toMatch(/비책 「독려」 발동$/m);
+        const forcedAtCap = await run(48, true, 999);
+        expect(forcedAtCap.city.agriculture).toBe(1056);
+        expect(forcedAtCap.actor.meta.personalStrategy).toMatchObject({ energy: 0 });
+        expect(forcedAtCap.actor.dedication).toBe(132);
+        expect(forcedAtCap.logs()).toContain('<C>57</> 상승');
+        expect(forcedAtCap.logs()).toMatch(/비책 「독려」 발동$/m);
+        const naturalAtCap = await run(48, true, 999, 'che_농지개간', 2);
+        expect(naturalAtCap.city.agriculture).toBe(1059);
+        expect(naturalAtCap.actor.dedication).toBe(140);
+        expect(naturalAtCap.actor.meta.personalStrategy).toMatchObject({ energy: 0 });
+        expect(naturalAtCap.logs()).toMatch(/비책 「독려」 발동$/m);
+        const fullCity = await run(48, true, 1000);
+        expect(fullCity.city.agriculture).toBe(1056);
+        expect(fullCity.actor).toMatchObject({
+            dedication: 132,
+            experience: 92,
+            meta: { personalStrategy: { energy: 0 } },
+        });
+        expect(fullCity.logs()).toContain('비책 「독려」 발동');
+        expect(fullCity.logs()).not.toContain('상한 도달');
+        const failed = await run(48, true, 100, 'che_출병');
+        expect(failed.actor.meta.personalStrategy).toMatchObject({ energy: 48 });
+        expect(failed.logs()).toContain('비책 「맹공」 생략');
+
+        // 같은 휴식 칸의 독려를 자율행동이 선택한 실제 명령으로 판정한다.
+        const rest = await run(48, true, 100, '휴식');
+        expect(rest.actor.meta.personalStrategy).toMatchObject({ energy: 48 });
+        expect(rest.logs()).toContain('비책 「독려」 생략 · 「휴식」 실행');
+        const auto = await run(48, true, 100, '휴식', 1, { autorun: 'domestic' });
+        expect(auto.logs()).toMatch(/비책 「독려」 발동$/m);
+        expect(auto.actor.dedication).toBeGreaterThan(0);
+        expect(auto.store.getGeneralTurn(1, 0)).toMatchObject({ action: '휴식', personalStrategy: 'guard' });
+        expect(auto.actor.meta.personalStrategy).toMatchObject({ energy: 0 });
+        expect(auto.city.agriculture).toBe(Math.round(100 + auto.actor.dedication * 1.7));
+        expect(auto.logs()).toContain(`<C>${auto.city.agriculture - 100}</> 상승`);
+        const insufficientAuto = await run(47, true, 100, '휴식', 1, { autorun: 'domestic' });
+        const disabledAuto = await run(47, false, 100, '휴식', 1, { autorun: 'domestic' });
+        expect(insufficientAuto.logs()).toContain('비책 「독려」 생략 · 기력 부족');
+        expect(disabledAuto.logs()).not.toContain('비책');
+        expect(insufficientAuto.actor).toEqual(disabledAuto.actor);
+        expect(insufficientAuto.city).toEqual(disabledAuto.city);
+        const missed = await run(48, true, 100, '휴식', 1, { autorun: 'attack' });
+        expect(missed.logs()).toContain('비책 「맹공」 생략 · 「농지개간」 실행');
+        expect(missed.actor.meta.personalStrategy).toMatchObject({ energy: 48 });
+        expect(missed.city).toEqual(disabledAuto.city);
+        const guard = await run(48, true, 100, '휴식', 1, { autorun: 'guard' });
+        expect(guard.actor.meta.personalStrategy).toMatchObject({ energy: 0, guardTurns: 3 });
+        expect(guard.city).toEqual(disabledAuto.city);
+    });
+
     it('should execute reserved turns and update world state', async () => {
         // 1. Setup World Data
         const generals: TurnGeneral[] = [

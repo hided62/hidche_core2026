@@ -77,6 +77,7 @@ export interface InvestmentEnvironment {
 
 export interface CommerceInvestmentResult {
     pick: DomesticCriticalPick;
+    forcedSuccess?: true;
     score: number;
     appliedScore: number;
     exp: number;
@@ -277,12 +278,14 @@ export class CommandResolver<TriggerState extends GeneralTriggerState = GeneralT
         failRatio = clamp(failRatio, 0, 1 - successRatio);
         const normalRatio = 1 - successRatio - failRatio;
 
-        const pick = pickByWeight(rng, {
+        const originalPick = pickByWeight(rng, {
             fail: failRatio,
             success: successRatio,
             normal: normalRatio,
         });
 
+        // 기존 판정은 효과 발생 여부를 가리는 데 쓴다. 성공을 확정하면 배율·보상·연속 기록 모두 성공 경로를 따른다.
+        const pick = context.personalStrategy?.active === 'domestic' ? 'success' : originalPick;
         const criticalMultiplier =
             this.env.getCriticalScoreMultiplier?.(rng, pick) ??
             (pick === 'success' ? randomRange(rng, 2.2, 3) : pick === 'fail' ? randomRange(rng, 0.2, 0.4) : 1);
@@ -311,6 +314,7 @@ export class CommandResolver<TriggerState extends GeneralTriggerState = GeneralT
 
         return {
             pick,
+            ...(pick !== originalPick ? { forcedSuccess: true as const } : {}),
             score: rewardScore,
             appliedScore: score,
             exp,
@@ -365,7 +369,10 @@ export class ActionResolver<
 
         const current = city[this.config.cityKey];
         const maximum = city[this.config.cityMaxKey];
-        const developed = developCityValue(current, maximum, result.appliedScore);
+        const base = developCityValue(current, maximum, result.appliedScore);
+        const developed =
+            context.personalStrategy?.develop(current, result.appliedScore, maximum, base, result.forcedSuccess) ??
+            base;
         city[this.config.cityKey] = developed;
 
         general.gold = Math.max(0, general.gold - result.costGold);
@@ -376,10 +383,9 @@ export class ActionResolver<
         const metaWithStatExp = addMetaNumber(general.meta, this.config.statExpKey, 1);
         general.meta = updateDomesticCriticalMeta(metaWithStatExp, result.pick, result.score);
 
-        // 기존 전선 기록은 유지하되 한도를 넘을 때는 실제 도시 증가량을 표시한다.
-        const scoreText = (
-            current + result.appliedScore > maximum ? developed - current : Math.round(result.score)
-        ).toLocaleString();
+        // 독려가 발동하거나 한도를 넘으면 실제 증가량을 표시하고, 그 외에는 기존 전선 보정 전 기록을 유지한다.
+        const showCityGain = result.forcedSuccess || developed !== base || current + result.appliedScore > maximum;
+        const scoreText = (showCityGain ? developed - current : Math.round(result.score)).toLocaleString();
         const josaUl = JosaUtil.pick(this.config.name, '을');
         if (result.pick === 'fail') {
             context.addLog(

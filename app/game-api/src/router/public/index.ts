@@ -5,7 +5,7 @@ import { z } from 'zod';
 
 import type { GameApiContext } from '../../context.js';
 import { zWorldStateConfig, zWorldStateMeta } from '../../context.js';
-import { loadMapLayout } from '../../maps/mapLayout.js';
+import { loadCurrentMapLayout } from '../../maps/mapLayout.js';
 import { loadPublicMap } from '../../maps/worldMap.js';
 import {
     accessPages,
@@ -14,7 +14,7 @@ import {
     getGeneralAccessState,
     recordGeneralAccess,
 } from '../../services/generalAccess.js';
-import { sanitizeInternalDisplayCode } from '../../services/gameDisplayNames.js';
+import { resolveScenarioOtherText, sanitizeInternalDisplayCode } from '../../services/gameDisplayNames.js';
 import { accessInputProcedure, procedure, router, sessionActivityProcedure } from '../../trpc.js';
 import { loadTraitNames } from '../nation/shared.js';
 
@@ -94,7 +94,7 @@ const loadWorldTrendSnapshot = async (ctx: GameApiContext): Promise<WorldTrendSn
         starttime: meta.starttime ?? '',
         opentime: meta.opentime ?? '',
         turntime: meta.turntime ?? '',
-        otherTextInfo: meta.otherTextInfo ?? '',
+        otherTextInfo: resolveScenarioOtherText(rawWorldState.config, meta.otherTextInfo),
         isUnited: meta.isunited ?? meta.isUnited ?? 0,
     };
 };
@@ -268,7 +268,7 @@ export const publicRouter = router({
             return { recorded };
         }),
     getMapLayout: procedure.query(async ({ ctx }) => {
-        return loadMapLayout(ctx.profile.scenario);
+        return loadCurrentMapLayout(ctx);
     }),
     getCachedMap: procedure.query(async ({ ctx }) => {
         const cacheKey = buildPublicCacheKey(ctx, 'cachedMapWithHistory');

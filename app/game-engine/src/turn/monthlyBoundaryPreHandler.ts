@@ -1,5 +1,10 @@
 import { asRecord } from '@sammo-ts/common';
-import type { TurnCommandEnv } from '@sammo-ts/logic';
+import {
+    isStrategyWar,
+    rechargePersonalStrategy,
+    resolvePersonalStrategyRules,
+    type TurnCommandEnv,
+} from '@sammo-ts/logic';
 
 import type { InMemoryTurnWorld, TurnCalendarHandler } from './inMemoryWorld.js';
 
@@ -46,6 +51,16 @@ export const createMonthlyBoundaryPreHandler = (options: {
         options.commandEnv.develCost = develCost;
         world.updateWorldMeta({ develcost: develCost });
 
+        const rules = resolvePersonalStrategyRules(world.getScenarioConfig());
+        const atWar = new Set<number>();
+        if (rules) {
+            for (const relation of world.listDiplomacy()) {
+                if (!isStrategyWar(relation.state)) continue;
+                atWar.add(relation.fromNationId);
+                atWar.add(relation.toNationId);
+            }
+        }
+        const previousMonth = context.previousYear * 12 + context.previousMonth - 1;
         for (const general of world.listGenerals()) {
             const meta = asRecord(general.meta);
             world.updateGeneral(general.id, {
@@ -54,6 +69,17 @@ export const createMonthlyBoundaryPreHandler = (options: {
                     : { refreshScoreTotal: Math.floor(readFiniteNumber(general.refreshScoreTotal) * 0.99) }),
                 meta: {
                     ...general.meta,
+                    ...(rules && general.npcState < 2
+                        ? {
+                              personalStrategy: rechargePersonalStrategy(
+                                  meta,
+                                  rules,
+                                  previousMonth,
+                                  general.nationId,
+                                  atWar.has(general.nationId)
+                              ),
+                          }
+                        : {}),
                     makelimit: Math.max(0, Math.floor(readFiniteNumber(meta.makelimit)) - 1),
                 },
             });

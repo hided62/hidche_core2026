@@ -901,6 +901,7 @@ describe('appRouter', () => {
         const general = buildGeneralRow({ id: 11, meta: { autorun_limit: 2408 } });
         const generalTurns: GeneralTurnRow[] = [
             {
+                personalStrategy: null,
                 generalId: 11,
                 turnIdx: 0,
                 actionCode: 'che_화계',
@@ -1007,6 +1008,7 @@ describe('appRouter', () => {
                 generalTurns: [
                     {
                         generalId: general.id,
+                        personalStrategy: null,
                         turnIdx: 0,
                         actionCode: 'che_훈련',
                         arg: {},
@@ -1014,6 +1016,7 @@ describe('appRouter', () => {
                     },
                     {
                         generalId: general.id,
+                        personalStrategy: null,
                         turnIdx: 1,
                         actionCode: 'che_사기진작',
                         arg: {},

@@ -56,6 +56,11 @@ const categories = computed(() => {
 });
 
 const selectedCategory = ref(props.activeCategory ?? '');
+const strategyOpen = defineModel<boolean>('strategyOpen', { default: false });
+const selectCategory = (id: string) => {
+    strategyOpen.value = false;
+    selectedCategory.value = id;
+};
 const selectedGroup = computed(() => {
     if (!props.commandTable) {
         return null;
@@ -110,7 +115,7 @@ const commandTitle = (command: CommandAvailability) =>
         </div>
         <div v-else-if="!props.commandTable" class="empty">명령 목록을 불러오지 못했습니다.</div>
         <div v-else>
-            <div class="category-list">
+            <div class="category-list" :class="{ 'with-strategy': $slots.strategy }">
                 <button
                     v-for="category in categories"
                     :key="category.id"
@@ -118,14 +123,27 @@ const commandTitle = (command: CommandAvailability) =>
                         'category-btn',
                         'legacy-button',
                         'legacy-button--lumen',
-                        { active: selectedCategory === category.id },
+                        { active: !strategyOpen && selectedCategory === category.id },
                     ]"
-                    @click="selectedCategory = category.id"
+                    type="button"
+                    :aria-pressed="$slots.strategy ? !strategyOpen && selectedCategory === category.id : undefined"
+                    @click="selectCategory(category.id)"
                 >
                     {{ category.label }}
                 </button>
+                <button
+                    v-if="$slots.strategy"
+                    type="button"
+                    class="category-btn strategy-category legacy-button legacy-button--lumen"
+                    :class="{ active: strategyOpen }"
+                    :aria-pressed="strategyOpen"
+                    @click="strategyOpen = true"
+                >
+                    비책
+                </button>
             </div>
-            <div v-if="!selectedGroup" class="empty">명령이 없습니다.</div>
+            <slot v-if="$slots.strategy && strategyOpen" name="strategy" />
+            <div v-else-if="!selectedGroup" class="empty">명령이 없습니다.</div>
             <div v-else class="command-grid">
                 <button
                     v-for="command in selectedGroup.values"
@@ -186,6 +204,25 @@ const commandTitle = (command: CommandAvailability) =>
     --legacy-button-bg: #28633f;
     --legacy-button-border: #245939;
     --legacy-button-color: #ffe38a;
+}
+
+.category-list.with-strategy {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(62px, 1fr);
+}
+
+.category-btn.strategy-category.legacy-button--lumen {
+    grid-column: 4;
+    grid-row: 1 / span 2;
+    --legacy-button-bg: #194e73;
+    --legacy-button-border: #133957;
+    --legacy-button-color: #d4efff;
+    white-space: nowrap;
+}
+
+.category-btn.strategy-category.legacy-button--lumen.active {
+    --legacy-button-bg: #19688f;
+    --legacy-button-border: #165679;
+    --legacy-button-color: #ffec9c;
 }
 
 .command-grid {

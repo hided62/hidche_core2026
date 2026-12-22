@@ -96,6 +96,7 @@ const buildContext = (
     options: {
         hasGeneral?: boolean;
         worldMeta?: unknown;
+        worldMap?: string;
         liveLogs?: { history: string[]; action: string[] };
         liveNations?: Array<Record<string, unknown>>;
         liveCities?: Array<Record<string, unknown>>;
@@ -138,7 +139,7 @@ const buildContext = (
             findFirst: async () => ({
                 currentYear: 220,
                 currentMonth: 1,
-                config: {},
+                config: options.worldMap ? { environment: { mapName: options.worldMap } } : {},
                 meta: options.worldMeta ?? { serverId: currentServerId },
             }),
         },
@@ -187,6 +188,12 @@ const buildContext = (
 };
 
 describe('historical yearbook access from dynasty', () => {
+    it('keeps current and archived map selection independent when the profile is default', async () => {
+        const caller = appRouter.createCaller(buildContext(authFor('owner-a'), { worldMap: 'chess' }));
+        expect((await caller.yearbook.getRange()).mapLayout.mapName).toBe('chess');
+        expect((await caller.yearbook.getRange({ serverID: archiveServerId })).mapLayout.mapName).toBe('miniche');
+    });
+
     it('selects the archived server range without treating it as the live month', async () => {
         const caller = appRouter.createCaller(buildContext(authFor('owner-a')));
         const result = await caller.yearbook.getRange({ serverID: archiveServerId });

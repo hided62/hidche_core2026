@@ -1,7 +1,15 @@
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 
-import { getBillByLevel, LogCategory, LogScope } from '@sammo-ts/logic';
+import {
+    getBillByLevel,
+    LogCategory,
+    LogScope,
+    readPersonalStrategy,
+    resolvePersonalStrategyRules,
+    strategyMonthlyCharge,
+    STRATEGY_WAR_STATES,
+} from '@sammo-ts/logic';
 import {
     asRecord,
     parseServerDateTime,
@@ -551,8 +559,31 @@ export const getGeneralContext = async (ctx: GameApiContext) => {
               ? 'present'
               : 'away';
 
+    // 잔량은 인증된 본인 정보에만 투영한다. 월 정산과 같이 선포한 쪽과 받은 쪽을 모두 본다.
+    const rules = general.npcState < 2 ? resolvePersonalStrategyRules(worldConfig) : undefined;
+    const atWar =
+        rules &&
+        general.nationId > 0 &&
+        (await ctx.db.diplomacy.findFirst({
+            where: {
+                OR: [{ srcNationId: general.nationId }, { destNationId: general.nationId }],
+                stateCode: { in: [...STRATEGY_WAR_STATES] },
+            },
+            select: { srcNationId: true },
+        }));
+    const strategy = rules ? readPersonalStrategy(metaRecord, rules) : undefined;
     return {
         general: {
+            ...(rules && strategy
+                ? {
+                      personalStrategy: {
+                          ...rules,
+                          energy: strategy.energy,
+                          guardTurns: strategy.guardTurns,
+                          monthlyCharge: strategyMonthlyCharge(rules, general.nationId, Boolean(atWar)),
+                      },
+                  }
+                : {}),
             id: general.id,
             name: general.name,
             npcState: general.npcState,

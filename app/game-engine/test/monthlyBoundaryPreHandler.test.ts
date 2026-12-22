@@ -1,5 +1,12 @@
+import { loadScenarioDefinitionById } from '../src/scenario/scenarioLoader.js';
 import { describe, expect, it } from 'vitest';
-import type { City, Nation, TurnCommandEnv } from '@sammo-ts/logic';
+import {
+    readPersonalStrategy,
+    resolvePersonalStrategyRules,
+    type City,
+    type Nation,
+    type TurnCommandEnv,
+} from '@sammo-ts/logic';
 
 import { composeCalendarHandlers } from '../src/turn/calendarHandlers.js';
 import { InMemoryTurnWorld } from '../src/turn/inMemoryWorld.js';
@@ -85,6 +92,77 @@ const nation: Nation = {
 const commandEnv = { develCost: 18 } as TurnCommandEnv;
 
 describe('monthly pre-update boundary', () => {
+    it('charges at the end of each month including December without double counting declarations or wars', async () => {
+        const scenario = await loadScenarioDefinitionById(917);
+        const general = (id: number, nationId: number, npcState = 0) => ({
+            ...buildGeneral(id, 0, 1),
+            nationId,
+            npcState,
+        });
+        const state: TurnWorldState = {
+            id: 1,
+            currentYear: 200,
+            currentMonth: 12,
+            tickSeconds: 600,
+            lastTurnTime: new Date('0200-12-01T00:00:00.000Z'),
+            meta: {},
+        };
+        const snapshot: TurnWorldSnapshot = {
+            scenarioConfig: scenario.config,
+            map: { id: 'test', name: 'test', cities: [] },
+            events: [],
+            initialEvents: [],
+            troops: [],
+            cities: [],
+            nations: [1, 2, 3, 4].map((id) => ({ ...nation, id })),
+            generals: [general(1, 1), general(2, 2), general(3, 3), general(4, 4), general(5, 0), general(6, 1, 2)],
+            diplomacy: [
+                [1, 2, 1],
+                [2, 1, 1],
+                [3, 1, 0],
+            ].map(([fromNationId, toNationId, state]) => ({
+                fromNationId: fromNationId!,
+                toNationId: toNationId!,
+                state: state!,
+                term: 6,
+                dead: 0,
+                meta: {},
+            })),
+        };
+        let world: InMemoryTurnWorld | null = null;
+        const calendarHandler = createMonthlyBoundaryPreHandler({ getWorld: () => world, startYear: 180, commandEnv });
+        world = new InMemoryTurnWorld(state, snapshot, {
+            schedule: { entries: [{ startMinute: 0, tickMinutes: 10 }] },
+            calendarHandler,
+            autoAdvanceDiplomacyMonth: false,
+        });
+        const balances = () => world!.listGenerals().map((g) => g.meta.personalStrategy);
+        // 기수가 이미 진행 중이어도 새 장수는 지난 달의 기력을 소급해 받지 않는다.
+        const rules = resolvePersonalStrategyRules(scenario.config)!;
+        const energy = () =>
+            world!
+                .listGenerals()
+                .filter((g) => g.npcState < 2)
+                .map((g) => readPersonalStrategy(g.meta, rules).energy);
+        expect(energy()).toEqual([0, 0, 0, 0, 0]);
+        for (let month = 1; month <= 48; month++) {
+            await world.advanceMonth(new Date(state.lastTurnTime.getTime() + month * 600000));
+            if (month === 1) {
+                expect(balances()).toEqual(
+                    [1, 1, 1, 4, 0, undefined].map((energy) =>
+                        energy === undefined ? undefined : { energy, lastMonth: 2411, guardTurns: 0 }
+                    )
+                );
+            }
+            if (month === 12) expect(energy()).toEqual([12, 12, 12, 48, 0]);
+            if (month === 47) expect(energy()).toEqual([47, 47, 47, 188, 0]);
+        }
+        expect(balances()[0]).toMatchObject({ energy: 48, lastMonth: 2458 });
+        expect(balances()[3]).toMatchObject({ energy: 192 });
+        expect(balances()[4]).toMatchObject({ energy: 0 });
+        expect(balances()[5]).toBeUndefined();
+    });
+
     it('matches the fixed legacy preUpdateMonthly state transition before MONTH actions', async () => {
         const state: TurnWorldState = {
             id: 1,

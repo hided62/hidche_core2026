@@ -1,9 +1,29 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { loadRegionDisplayMapByName } from '../src/maps/mapDefinition.js';
-import { loadMapLayout } from '../src/maps/mapLayout.js';
+import { loadMapLayout, loadWorldMapLayout } from '../src/maps/mapLayout.js';
 
 describe('map layout resource adapter', () => {
+    it('prefers installed settings over the scenario file and profile alias', async () => {
+        const config = { environment: { mapName: 'miniche' }, map: { mapName: 'che' } };
+        const world = { scenarioCode: '917', config };
+        expect((await loadWorldMapLayout(world, 'default')).mapName).toBe('miniche');
+        const missing = { scenarioCode: '999999', config };
+        expect((await loadWorldMapLayout(missing, missing.scenarioCode)).mapName).toBe('miniche');
+        config.environment.mapName = ' ';
+        expect((await loadWorldMapLayout(world, 'default')).mapName).toBe('che');
+        expect((await loadWorldMapLayout({ scenarioCode: '917', config: {} }, 'default')).mapName).toBe('miniche');
+        expect((await loadWorldMapLayout(null, 'scenario_1.json')).mapName).toBe('miniche');
+        expect((await loadWorldMapLayout(null, 'default')).mapName).toBe('che');
+    });
+
+    it('rejects invalid installed resource names before loading a map', async () => {
+        const config = { environment: { mapName: '../che' } };
+        await expect(loadWorldMapLayout({ config, scenarioCode: '917' }, 'default')).rejects.toThrow(
+            'Invalid map name'
+        );
+    });
+
     it('loads the Ref theme region labels from the shared resource', async () => {
         await expect(loadRegionDisplayMapByName('che')).resolves.toMatchObject({ 1: '하북', 8: '동이' });
         await expect(loadRegionDisplayMapByName('chess')).resolves.toMatchObject({ 1: '킹', 7: '빈칸' });

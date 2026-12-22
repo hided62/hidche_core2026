@@ -1,4 +1,4 @@
-import { formatServerDateTime, JosaUtil, LiteHashDRBG, RandUtil } from '@sammo-ts/common';
+import { formatPersonalStrategyName, formatServerDateTime, JosaUtil, LiteHashDRBG, RandUtil } from '@sammo-ts/common';
 
 import type { City, General, GeneralTriggerState } from '@sammo-ts/logic/domain/entities.js';
 import { compileCrewTypeCatalog, isCrewTypeWarActionRouter } from '@sammo-ts/logic/crewType/catalog.js';
@@ -529,6 +529,18 @@ export const resolveWarBattle = <TriggerState extends GeneralTriggerState = Gene
 
         let deadDefender = attackerUnit.calcDamage();
         let deadAttacker = defender.calcDamage();
+        // 돌격 등 기존 특기와 양측 피해 난수 계산 후, HP 비례 제한과 올림 전에 한 번씩 보정한다.
+        const strategy = input.personalStrategy;
+        if (strategy) {
+            const logger = defender.getLogger();
+            const general = defender instanceof WarUnitGeneral ? defender.getGeneral() : null;
+            ({ deadDefender, deadAttacker } = strategy.applyBattleDamage(deadDefender, deadAttacker, general, () => {
+                logger.pushGeneralActionLog(
+                    `${formatPersonalStrategyName('guard')} 소진 · 이번 방어전 ${strategy.guardEffect}`,
+                    LogFormat.PLAIN
+                );
+            }));
+        }
         const rawDeadAttacker = deadAttacker;
         const rawDeadDefender = deadDefender;
 

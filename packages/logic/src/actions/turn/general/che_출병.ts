@@ -619,6 +619,7 @@ export class ActionDefinition<
             seed,
             unitSet,
             config: context.warConfig,
+            ...(context.personalStrategy ? { personalStrategy: context.personalStrategy } : {}),
             time,
             attacker: {
                 general: context.general,

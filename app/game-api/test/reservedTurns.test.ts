@@ -74,6 +74,7 @@ const buildDb = (autorunLimit: number | null = null) => {
                     turnIdx: row.turnIdx as number,
                     actionCode: row.actionCode as string,
                     arg: row.arg as unknown as GeneralTurnRow['arg'],
+                    personalStrategy: typeof row.personalStrategy === 'string' ? row.personalStrategy : null,
                     createdAt: new Date(),
                 }));
                 const firstRow = dataList[0];

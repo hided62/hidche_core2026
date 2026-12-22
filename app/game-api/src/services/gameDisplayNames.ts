@@ -1,9 +1,19 @@
 import { asRecord } from '@sammo-ts/common';
-import { isItemKey, ItemLoader } from '@sammo-ts/logic';
+import { isItemKey, ItemLoader, resolvePersonalStrategyRules } from '@sammo-ts/logic';
 import { loadUnitSetDefinitionByName } from '@sammo-ts/game-engine/scenario/unitSetLoader.js';
 import type { CrewTypeDefinition, CrewTypeRequirement } from '@sammo-ts/logic/world/types.js';
 
 import type { WorldStateRow } from '../context.js';
+
+// 설치 후에는 예약 공지가 사라진다. 비책 기수는 실제 명령 판정과 같은 설정으로 임관 제한을 표시한다.
+export const resolveScenarioOtherText = (config: unknown, storedText = ''): string => {
+    const settings = asRecord(config);
+    const joinMode = settings.join_mode ?? settings.joinMode;
+    if (joinMode !== 'onlyRandom' || !resolvePersonalStrategyRules(settings) || /랜덤\s*임관/u.test(storedText)) {
+        return storedText;
+    }
+    return storedText ? `랜덤 임관, ${storedText}` : '랜덤 임관';
+};
 
 const NATION_LEVEL_NAMES: Record<number, string> = {
     0: '방랑군',

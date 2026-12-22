@@ -13,6 +13,8 @@ import type {
     CommandPatternEntry,
     CommandTable,
     ReservedCommandRow,
+    PersonalStrategyStatus,
+    StrategyRequest,
 } from '../command/types';
 
 const { projectTime, time } = useClockDisplay();
@@ -23,8 +25,19 @@ type ReservationCompletion = (success: boolean) => void;
 const props = defineProps<{
     commandTable: CommandTable | null;
     loading: boolean;
-    reservedGeneralTurns: Array<{ index: number; action: string; args?: unknown }> | null;
-    general: { id: number; turnTime?: string; nextTurnMonthOffset?: 0 | 1 } | null;
+    revision?: number;
+    reservedGeneralTurns: Array<{
+        index: number;
+        action: string;
+        args?: unknown;
+        personalStrategy?: ReservedCommandRow['personalStrategy'];
+    }> | null;
+    general: {
+        personalStrategy?: PersonalStrategyStatus;
+        id: number;
+        turnTime?: string;
+        nextTurnMonthOffset?: 0 | 1;
+    } | null;
     currentYear?: number;
     currentMonth?: number;
     turnTermMinutes?: number;
@@ -42,6 +55,7 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
+    (event: 'set-strategy', request: StrategyRequest): void;
     (event: 'set-general-turns', entries: CommandPatternEntry[], complete?: ReservationCompletion): void;
     (event: 'shift-general-turns', amount: number): void;
     (event: 'repeat-general-turns', amount: number): void;
@@ -112,6 +126,8 @@ const autonomousUntil = computed(() => {
 <template>
     <ReservedCommandEditor
         scope="general"
+        :strategy="props.general?.personalStrategy"
+        :revision="props.revision"
         :rows="rows"
         :command-table="props.commandTable"
         :loading="props.loading"
@@ -123,6 +139,7 @@ const autonomousUntil = computed(() => {
         :autonomous-until="autonomousUntil"
         :mobile="props.mobile"
         :max-push-turn="12"
+        @set-strategy="emit('set-strategy', $event)"
         @reserve-bulk="reserveBulk"
         @shift="emit('shift-general-turns', $event)"
         @repeat="emit('repeat-general-turns', $event)"

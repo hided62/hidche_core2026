@@ -679,11 +679,12 @@ model Troop {
 }
 
 model GeneralTurn {
-  generalId  Int      @map("general_id")
-  turnIdx    Int      @map("turn_idx")
-  actionCode String   @map("action_code")
-  arg        Json     @default(dbgenerated("'{}'::jsonb"))
-  createdAt  DateTime @default(now()) @map("created_at")
+  generalId        Int      @map("general_id")
+  turnIdx          Int      @map("turn_idx")
+  actionCode       String   @map("action_code")
+  arg              Json     @default(dbgenerated("'{}'::jsonb"))
+  personalStrategy String?  @map("personal_strategy")
+  createdAt        DateTime @default(now()) @map("created_at")
 
   @@id([generalId, turnIdx])
   @@map("general_turn")

@@ -1,0 +1,16 @@
+{
+    "title": "【공백지】 비책",
+    "extends": ["scenario_1.json"],
+    "const": {
+        "personalStrategy": {
+            "enabled": true,
+            "capacity": 192,
+            "cost": 48,
+            "peaceCharge": 4,
+            "warCharge": 1,
+            "attackPercent": 25,
+            "guardPercent": 20,
+            "domesticPercent": 70
+        }
+    }
+}

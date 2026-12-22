@@ -6,7 +6,7 @@ import { asRecord, isRecord } from '@sammo-ts/common';
 import { LogCategory, LogScope } from '@sammo-ts/logic';
 
 import type { GameApiContext } from '../../context.js';
-import { loadMapLayout, loadMapLayoutByName } from '../../maps/mapLayout.js';
+import { loadMapLayoutByName, loadWorldMapLayout } from '../../maps/mapLayout.js';
 import { loadPublicMap, type BaseMapResult } from '../../maps/worldMap.js';
 import {
     formatGeneralAccessLimitMessage,
@@ -342,7 +342,7 @@ export const yearbookRouter = router({
             const selectedYearMonth = target.isCurrentProfile ? currentYearMonth : lastYearMonth;
             // Ref v_history.php resolves an archived generation's map from ng_games.map.
             const mapLayout = target.isCurrentProfile
-                ? await loadMapLayout(ctx.profile.scenario)
+                ? await loadWorldMapLayout(worldState, ctx.profile.scenario)
                 : await loadMapLayoutByName(
                       (
                           await ctx.db.gameHistory.findUnique({

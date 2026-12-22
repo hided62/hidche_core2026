@@ -4,6 +4,7 @@ import { asNumber, asRecord } from '@sammo-ts/common';
 
 import { zWorldStateConfig, zWorldStateMeta } from '../../context.js';
 import { isSelectionPoolWorld, resolveSelectionMaxGeneral } from '@sammo-ts/game-engine/turn/selectPoolService.js';
+import { resolveScenarioOtherText } from '../../services/gameDisplayNames.js';
 import { loadCurrentGameTime } from '../../services/gameClock.js';
 import { loadTurnEngineRunning } from '../../services/turnEngineStatus.js';
 import { procedure, router } from '../../trpc.js';
@@ -76,7 +77,7 @@ export const lobbyRouter = router({
             clockStartsAt: gameTime.startsAt?.toISOString() ?? null,
             clockRecovery: gameTime.recovery ?? null,
             turnEngineRunning,
-            otherTextInfo: worldState.meta.otherTextInfo ?? '',
+            otherTextInfo: resolveScenarioOtherText(rawConfig, worldState.meta.otherTextInfo),
             npcMode: worldState.config.npcMode ?? 0,
             defaultStatTotal: asNumber(asRecord(rawConfig.stat).total, 165),
             autorunUser:

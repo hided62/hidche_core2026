@@ -1,7 +1,7 @@
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
-import { loadActionModuleBundle } from '@sammo-ts/logic';
-import { asRecord } from '@sammo-ts/common';
+import { loadActionModuleBundle, resolvePersonalStrategyRules } from '@sammo-ts/logic';
+import { asRecord, PERSONAL_STRATEGIES, type PersonalStrategy } from '@sammo-ts/common';
 import { GamePrisma } from '@sammo-ts/infra';
 
 import { accessAuthedInputProcedure, authedProcedure, router } from '../../trpc.js';
@@ -27,6 +27,7 @@ import {
     MAX_GENERAL_TURNS,
     MAX_NATION_TURNS,
     ReservedTurnRevisionConflictError,
+    setPersonalStrategy,
     type ReservedTurnUpdate,
     expandGeneralTurnIndices,
     getGeneralTurnSnapshot,
@@ -50,6 +51,18 @@ import {
 } from '../../turns/commandTargets.js';
 import { resolveImpossibleStrategicCommands } from '../../services/mainNationProjection.js';
 import { resolveNationBlockScout, resolveNationScoutMessage } from '../nation/shared.js';
+
+const zPersonalStrategy = z.enum(PERSONAL_STRATEGIES).nullable();
+const assertPersonalStrategy = (
+    world: WorldStateRow,
+    general: GeneralRow,
+    strategy: PersonalStrategy | null | undefined
+): void => {
+    if (strategy === undefined) return;
+    if (!resolvePersonalStrategyRules(world.config) || general.npcState >= 2) {
+        throw new TRPCError({ code: 'FORBIDDEN', message: '비책을 사용할 수 없습니다.' });
+    }
+};
 
 const zPushAmount = z
     .number()
@@ -527,6 +540,31 @@ export const turnsRouter = router({
 
                 return getNationTurnSnapshot(ctx.db, general.nationId, general.officerLevel);
             }),
+        setPersonalStrategy: authedProcedure
+            .input(
+                z.strictObject({
+                    generalId: z.number().int().positive(),
+                    turnList: buildTurnListSchema(-3, MAX_GENERAL_TURNS - 1).max(MAX_GENERAL_TURNS),
+                    personalStrategy: zPersonalStrategy,
+                    expectedRevision: z.number().int().nonnegative(),
+                })
+            )
+            .mutation(async ({ ctx, input }) => {
+                const general = await getOwnedGeneral(ctx, input.generalId);
+                assertPersonalStrategy(await getReservationWorldState(ctx), general, input.personalStrategy);
+                const snapshot = await mutateReservedTurns(() =>
+                    setPersonalStrategy(
+                        ctx.db,
+                        general.id,
+                        expandGeneralTurnIndices(input.turnList),
+                        input.personalStrategy,
+                        input.expectedRevision
+                    )
+                );
+                ctx.changeJournal?.mark('reserved.general', general.id);
+                ctx.changeJournal?.mark('dashboard.global');
+                return { ok: true, ...snapshot };
+            }),
         setGeneral: authedProcedure
             .input(
                 z.object({
@@ -538,18 +576,28 @@ export const turnsRouter = router({
                         .max(MAX_GENERAL_TURNS - 1),
                     action: z.string().min(1),
                     args: z.unknown().optional(),
+                    personalStrategy: zPersonalStrategy.optional(),
                     expectedRevision: z.number().int().nonnegative(),
                 })
             )
             .mutation(async ({ ctx, input }) => {
                 const general = await getOwnedGeneral(ctx, input.generalId);
                 const worldState = await getReservationWorldState(ctx);
+                assertPersonalStrategy(worldState, general, input.personalStrategy);
                 await preflightCommandArgs('general', input.action, input.args, worldState);
                 const args = await parseCommandArgs('general', input.action, input.args, worldState);
                 await assertReservedTurnPermission(worldState, general, 'general', input.action, args);
 
                 const snapshot = await mutateReservedTurns(() =>
-                    setGeneralTurn(ctx.db, input.generalId, input.turnIndex, input.action, args, input.expectedRevision)
+                    setGeneralTurn(
+                        ctx.db,
+                        input.generalId,
+                        input.turnIndex,
+                        input.action,
+                        args,
+                        input.expectedRevision,
+                        input.personalStrategy
+                    )
                 );
                 ctx.changeJournal?.mark('reserved.general', input.generalId);
                 ctx.changeJournal?.mark('dashboard.global');
@@ -594,7 +642,13 @@ export const turnsRouter = router({
             .input(
                 z.object({
                     generalId: z.number().int().positive(),
-                    entries: z.array(buildBulkEntrySchema(buildTurnListSchema(-3, MAX_GENERAL_TURNS - 1))).min(1),
+                    entries: z
+                        .array(
+                            buildBulkEntrySchema(buildTurnListSchema(-3, MAX_GENERAL_TURNS - 1)).extend({
+                                personalStrategy: zPersonalStrategy.optional(),
+                            })
+                        )
+                        .min(1),
                     expectedRevision: z.number().int().nonnegative(),
                 })
             )
@@ -608,8 +662,10 @@ export const turnsRouter = router({
                     if (index > 0) {
                         await preflightCommandArgs('general', entry.action, entry.args, worldState);
                     }
+                    assertPersonalStrategy(worldState, general, entry.personalStrategy);
                     const update = {
                         turnIndices: expandGeneralTurnIndices(entry.turnList),
+                        personalStrategy: entry.personalStrategy,
                         action: entry.action,
                         args: await parseCommandArgs('general', entry.action, entry.args, worldState),
                     };

@@ -5,7 +5,7 @@ import { type WorldStateRow, zWorldStateConfig, zWorldStateMeta } from '../../co
 import { accessAuthedProcedure, authedProcedure, procedure, router } from '../../trpc.js';
 import { asRecord, formatServerDateTime, isRecord } from '@sammo-ts/common';
 import { loadWorldMap } from '../../maps/worldMap.js';
-import { loadMapLayout } from '../../maps/mapLayout.js';
+import { loadCurrentMapLayout, loadWorldMapLayout } from '../../maps/mapLayout.js';
 import { loadUnitSetDefinitionByName } from '@sammo-ts/game-engine/scenario/unitSetLoader.js';
 import { getMyGeneral, getOwnedGeneral } from '../shared/general.js';
 import { getGeneralDirectory, getNationDirectory } from './directory.js';
@@ -136,7 +136,7 @@ export const worldRouter = router({
         .query(async ({ ctx, input }) => {
             const me = await getMyGeneral(ctx);
             const admin = isWorldAdmin(ctx.auth?.user.roles ?? []);
-            const [cities, nation, nationGenerals, nations, world, layout] = await Promise.all([
+            const [cities, nation, nationGenerals, nations, world] = await Promise.all([
                 ctx.db.city.findMany({ orderBy: { id: 'asc' } }),
                 me.nationId > 0 ? ctx.db.nation.findUnique({ where: { id: me.nationId } }) : null,
                 me.nationId > 0
@@ -144,8 +144,8 @@ export const worldRouter = router({
                     : [],
                 ctx.db.nation.findMany(),
                 ctx.db.worldState.findFirst(),
-                loadMapLayout(ctx.profile.scenario),
             ]);
+            const layout = await loadWorldMapLayout(world, ctx.profile.scenario);
             const cityById = new Map(cities.map((city) => [city.id, city]));
             const requested = input?.cityId && cityById.has(input.cityId) ? input.cityId : me.cityId;
             const selected = cityById.get(requested);
@@ -315,7 +315,7 @@ export const worldRouter = router({
         return state ? toWorldStateSnapshot(state) : null;
     }),
     getMapLayout: procedure.query(async ({ ctx }) => {
-        return loadMapLayout(ctx.profile.scenario);
+        return loadCurrentMapLayout(ctx);
     }),
     getMap: procedure
         .input(

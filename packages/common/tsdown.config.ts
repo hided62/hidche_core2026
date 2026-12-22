@@ -9,6 +9,7 @@ export default defineConfig({
         'auth/gameSessionTransfer': 'src/auth/gameSessionTransfer.ts',
         'auth/sessionRevocation': 'src/auth/sessionRevocation.ts',
         'auth/sanctions': 'src/auth/sanctions.ts',
+        'game/personalStrategy': 'src/game/personalStrategy.ts',
         'gateway/profileStatus': 'src/gateway/profileStatus.ts',
         'http/trpcTransport': 'src/http/trpcTransport.ts',
         'legacyArchive/ArchivedGeneralSnapshot': 'src/legacyArchive/ArchivedGeneralSnapshot.ts',

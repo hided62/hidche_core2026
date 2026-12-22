@@ -22,6 +22,7 @@ const classifications = {
         'turns.reserved.setGeneralBulk',
         'turns.reserved.setNation',
         'turns.reserved.setNationBulk',
+        'turns.reserved.setPersonalStrategy',
         'turns.reserved.shiftGeneral',
         'vote.closePoll',
         'vote.createPoll',
