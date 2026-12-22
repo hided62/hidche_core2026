@@ -17,6 +17,7 @@ const props = defineProps<{
     stale: boolean;
 }>();
 const emit = defineEmits<{ choose: [strategy: PersonalStrategy | null] }>();
+const domesticTargets = '농지 개간·상업 투자·치안 강화·수비 강화·성벽 보수·주민 선정·정착 장려·기술 연구';
 const selected = (key: PersonalStrategy) => props.rows.every((row) => row.personalStrategy === key);
 const count = computed(() => props.rows.filter((row) => row.personalStrategy).length);
 // 회복량이나 전투 성공 여부는 확정할 수 없어 현재 기력을 기준으로만 안내한다.
@@ -37,7 +38,7 @@ const description = (key: PersonalStrategy): string => {
         case 'guard':
             return `${GUARD_TURNS}턴 내 첫 방어전 · ${guardEffect.value}`;
         case 'domestic':
-            return `농업·상업·치안·수비·성벽 성공 확정 (보상·연속 성공 포함) · 개발량 +${props.status.domesticPercent}%`;
+            return `${domesticTargets} 성공 확정 (보상·연속 성공 포함) · 증가량 +${props.status.domesticPercent}%`;
     }
 };
 </script>
@@ -73,8 +74,8 @@ const description = (key: PersonalStrategy): string => {
                 <div>{{ STRATEGY_LABEL.attack }} · 출병 시 장수·성벽 피해 +{{ status.attackPercent }}% (돌격 중첩)</div>
                 <div>{{ STRATEGY_LABEL.guard }} · {{ GUARD_TURNS }}턴 내 첫 방어전<br />{{ guardEffect }}</div>
                 <div>
-                    {{ STRATEGY_LABEL.domestic }} · 도시 개발 성공 확정, 개발량 +{{ status.domesticPercent }}%<br />농지
-                    개간·상업 투자·치안 강화·수비 강화·성벽 보수
+                    {{ STRATEGY_LABEL.domestic }} · 성공 확정, 증가량 +{{ status.domesticPercent }}%<br />
+                    {{ domesticTargets }}
                 </div>
             </div>
             <div v-if="status.energy < plannedCount * status.cost" class="warning">

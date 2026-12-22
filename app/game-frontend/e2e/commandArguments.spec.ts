@@ -900,7 +900,7 @@ const install = async (
                       refreshScore: strategyFixture.refreshScore ?? { text: '보통', total: 120, current: 3 },
                       personalStrategy: {
                           energy: strategyFixture.energy,
-                          capacity: 192,
+                          capacity: 200,
                           cost: 48,
                           monthlyCharge: strategyFixture.monthlyCharge ?? 1,
                           peaceCharge: 4,
@@ -5468,7 +5468,7 @@ for (const width of [1000, 500]) {
                 await expect(commandGrid).toBeVisible();
                 await strategyTab.click();
                 expect(requests.filter((v) => JSON.stringify(v).includes('personalStrategy'))).toHaveLength(0);
-                await expect(strategy).toContainText('기력 96 / 192 · 1회 48');
+                await expect(strategy).toContainText('기력 96 / 200 · 1회 48');
                 await expect(strategy.getByRole('button')).toHaveText(['맹공', '응전', '독려', '비책만 취소']);
                 await expect(strategy).toContainText('맹공 · 출병 시 장수·성벽 피해 +25% (돌격 중첩)');
                 await expect(strategy).toContainText('응전 · 3턴 내 첫 방어전');
@@ -5476,7 +5476,9 @@ for (const width of [1000, 500]) {
                 const attack = strategy.getByRole('button', { name: '맹공', exact: true });
                 await expect(strategy.getByRole('button', { name: '독려', exact: true })).toBeEnabled();
                 await expect(strategy).toContainText('자율행동 포함');
-                await expect(strategy).toContainText('농지 개간·상업 투자·치안 강화·수비 강화·성벽 보수');
+                await expect(strategy).toContainText(
+                    '농지 개간·상업 투자·치안 강화·수비 강화·성벽 보수·주민 선정·정착 장려·기술 연구'
+                );
                 await editor.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
                 await attack.hover();
                 await attack.focus();
@@ -5499,7 +5501,7 @@ for (const width of [1000, 500]) {
                 await expect(rows.nth(2).locator('.strategy-badge')).toHaveCount(0);
                 await expect(rows.nth(2)).toContainText('허창');
                 await rows.nth(3).getByRole('button').click();
-                await expect(strategy).toContainText('독려 · 도시 개발 성공 확정, 개발량 +70%');
+                await expect(strategy).toContainText('독려 · 성공 확정, 증가량 +70%');
                 await expect(strategy.getByRole('button', { name: '독려' })).toHaveAttribute(
                     'title',
                     /보상·연속 성공 포함/
@@ -5547,7 +5549,7 @@ for (const width of [1000, 500]) {
             await expect(personalGrid.locator('.strategy-value [data-rich-tooltip="personal-strategy"]')).toHaveText(
                 '96(2회)응전 2턴'
             );
-            await expect(personalGrid.getByRole('meter')).toHaveAttribute('aria-valuetext', '기력 96/192 · 비책 2회분');
+            await expect(personalGrid.getByRole('meter')).toHaveAttribute('aria-valuetext', '기력 96/200 · 비책 2회분');
             await expect(panel).not.toContainText('undefined');
             await page.evaluate(async () => {
                 await document.fonts.ready;
@@ -5624,7 +5626,9 @@ test.describe('personal strategy · mobile card', () => {
         [47, 1, 0, '다음 1회분까지 1개월'],
         [48, 4, 0, '다음 1회분까지 12개월'],
         [191, 1, 3, '응전 3턴 남음'],
-        [192, 4, 0, '기력 회복 완료'],
+        [192, 4, 0, '최대치까지 2개월'],
+        [199, 1, 0, '최대치까지 1개월'],
+        [200, 4, 0, '기력 회복 완료'],
     ] as const) {
         test(`기력 ${energy}`, async ({ page }, info) => {
             await install(page, false, commandTable, 1, undefined, false, 5, {
@@ -5636,8 +5640,9 @@ test.describe('personal strategy · mobile card', () => {
             await page.goto(gamePath('/'));
             const grid = page.locator('[data-general-information-panel]:visible .general-basic-grid').first();
             const trigger = grid.locator('[data-rich-tooltip="personal-strategy"]');
+            await expect(trigger.getByRole('meter')).toHaveAttribute('aria-valuemax', '200');
             await expect(trigger).toHaveText(
-                `${energy}${guardTurns ? '' : '/192'}(${Math.floor(energy / 48)}회)${guardTurns ? '응전 3턴' : ''}`
+                `${energy}${guardTurns ? '' : '/200'}(${Math.floor(energy / 48)}회)${guardTurns ? '응전 3턴' : ''}`
             );
             await page.evaluate(async () => {
                 await document.fonts.ready;
@@ -5682,7 +5687,7 @@ test.describe('personal strategy · mobile card', () => {
             ).toBeLessThanOrEqual(1);
             await trigger.tap();
             const tip = page.locator('.tippy-box[data-theme~="sammo-rich"][data-state="visible"]:visible');
-            await expect(tip).toContainText(`기력 ${energy}/192`);
+            await expect(tip).toContainText(`기력 ${energy}/200`);
             await expect(tip).toContainText(recovery);
             await expect(tip).toContainText('비책 발동 시 기력 48 소모');
             await expect(tip).toHaveCSS('opacity', '1');

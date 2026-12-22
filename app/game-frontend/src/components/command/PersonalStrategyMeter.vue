@@ -12,7 +12,11 @@ const remaining = computed(() => {
     const { energy, monthlyCharge, cost, capacity } = props.status;
     if (energy === capacity) return '기력 회복 완료';
     if (!monthlyCharge) return '재야 · 회복 없음';
-    return `매월 +${monthlyCharge} · 다음 1회분까지 ${Math.ceil((cost - (energy % cost)) / monthlyCharge)}개월`;
+    const nextUse = cost - (energy % cost);
+    const remainingCapacity = capacity - energy;
+    if (nextUse > remainingCapacity)
+        return `매월 +${monthlyCharge} · 최대치까지 ${Math.ceil(remainingCapacity / monthlyCharge)}개월`;
+    return `매월 +${monthlyCharge} · 다음 1회분까지 ${Math.ceil(nextUse / monthlyCharge)}개월`;
 });
 const details = computed(() => {
     const { peaceCharge, warCharge, cost } = props.status;

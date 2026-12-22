@@ -91,7 +91,11 @@ export class ActionDefinition<
         const domesticContext = context as DomesticActionContext<TriggerState>;
         const result = this.command.resolve(domesticContext, context.rng);
         const current = context.city.population;
-        context.city.population = developCityValue(current, context.city.populationMax, result.score * 10);
+        const maximum = context.city.populationMax;
+        const gain = result.score * 10;
+        const base = developCityValue(current, maximum, gain);
+        context.city.population =
+            context.personalStrategy?.develop(current, gain, maximum, base, result.forcedSuccess) ?? base;
         const populationGain = context.city.population - current;
         context.general.rice = Math.max(0, context.general.rice - result.costGold);
         context.general.experience += result.exp;

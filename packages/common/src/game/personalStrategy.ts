@@ -15,6 +15,9 @@ export const STRATEGY_DOMESTIC_ACTIONS = [
     'che_수비강화',
     'che_성벽보수',
     'che_치안강화',
+    'che_주민선정',
+    'che_정착장려',
+    'che_기술연구',
 ];
 
 export const isPersonalStrategy = (value: unknown): value is PersonalStrategy =>

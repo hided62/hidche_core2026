@@ -145,7 +145,7 @@ describe('monthly pre-update boundary', () => {
                 .filter((g) => g.npcState < 2)
                 .map((g) => readPersonalStrategy(g.meta, rules).energy);
         expect(energy()).toEqual([0, 0, 0, 0, 0]);
-        for (let month = 1; month <= 48; month++) {
+        for (let month = 1; month <= 51; month++) {
             await world.advanceMonth(new Date(state.lastTurnTime.getTime() + month * 600000));
             if (month === 1) {
                 expect(balances()).toEqual(
@@ -155,10 +155,12 @@ describe('monthly pre-update boundary', () => {
                 );
             }
             if (month === 12) expect(energy()).toEqual([12, 12, 12, 48, 0]);
-            if (month === 47) expect(energy()).toEqual([47, 47, 47, 188, 0]);
+            if (month === 48) expect(energy()).toEqual([48, 48, 48, 192, 0]);
+            if (month === 49) expect(energy()).toEqual([49, 49, 49, 196, 0]);
+            if (month === 50) expect(energy()).toEqual([50, 50, 50, 200, 0]);
         }
-        expect(balances()[0]).toMatchObject({ energy: 48, lastMonth: 2458 });
-        expect(balances()[3]).toMatchObject({ energy: 192 });
+        expect(balances()[0]).toMatchObject({ energy: 51, lastMonth: 2461 });
+        expect(balances()[3]).toMatchObject({ energy: 200 });
         expect(balances()[4]).toMatchObject({ energy: 0 });
         expect(balances()[5]).toBeUndefined();
     });

@@ -97,16 +97,30 @@ const createMockPrisma = (initialGeneralRows: any[] = [], initialNationRows: any
 };
 
 describe('Reserved Turn Execution Integration', () => {
-    it('guarantees development successes and rewards, expires guard on T+3 and skips unfunded or invalid orders', async () => {
+    const createStrategyRunner = async () => {
         const event = await loadScenarioDefinitionById(917);
         const base = await loadScenarioDefinitionById(1);
-        const run = async (
+        return async (
             energy: number,
             enabled = true,
             initial = 100,
             action = 'che_농지개간',
             month = 1,
-            { autorun, front = false }: { autorun?: PersonalStrategy; front?: boolean } = {}
+            {
+                autorun,
+                front = false,
+                population = 5000,
+                tech = 0,
+                gennum = 1,
+                trust = 50,
+            }: {
+                autorun?: PersonalStrategy;
+                front?: boolean;
+                trust?: number;
+                population?: number;
+                tech?: number;
+                gennum?: number;
+            } = {}
         ) => {
             const scenarioConfig = enabled ? event.config : base.config;
             const general: TurnGeneral = {
@@ -161,7 +175,7 @@ describe('Reserved Turn Execution Integration', () => {
                         nationId: 1,
                         level: 1,
                         state: 0,
-                        population: 5000,
+                        population,
                         populationMax: 20000,
                         agriculture: initial,
                         agricultureMax: 1000,
@@ -175,7 +189,7 @@ describe('Reserved Turn Execution Integration', () => {
                         wallMax: 1000,
                         supplyState: 1,
                         frontState: front ? 1 : 0,
-                        meta: { trust: 50 },
+                        meta: { trust },
                     },
                 ],
                 nations: [
@@ -190,7 +204,7 @@ describe('Reserved Turn Execution Integration', () => {
                         power: 0,
                         level: 1,
                         typeCode: 'che_중립',
-                        meta: autorun ? { tech: 99999 } : {},
+                        meta: { tech: autorun ? 99999 : tech, gennum },
                     },
                 ],
             };
@@ -233,6 +247,7 @@ describe('Reserved Turn Execution Integration', () => {
                 actor,
                 step,
                 city: world.getCityById(1)!,
+                nation: world.getNationById(1)!,
                 logs: () =>
                     world!
                         .peekDirtyState()
@@ -241,6 +256,83 @@ describe('Reserved Turn Execution Integration', () => {
                 store,
             };
         };
+    };
+
+    it.each(['che_정착장려', 'che_기술연구', 'che_주민선정'])(
+        'applies encouragement once on %s while keeping the normal cost and unboosted rewards',
+        async (action) => {
+            const run = await createStrategyRunner();
+            const plain = await run(47, false, 100, action);
+            const unfunded = await run(47, true, 100, action);
+            const planned = await run(48, true, 100, action);
+            expect(plain.logs()).not.toContain('비책');
+            expect(unfunded.logs()).toContain('비책 「독려」 생략 · 기력 부족');
+            expect(unfunded.city).toEqual(plain.city);
+            expect(unfunded.nation).toEqual(plain.nation);
+            expect(unfunded.actor).toEqual(plain.actor);
+            expect(planned.logs()).toContain('<S>성공</>');
+            expect(planned.logs().match(/비책 「독려」 발동/g)).toHaveLength(1);
+            expect(planned.actor).toMatchObject({
+                gold: plain.actor.gold,
+                rice: plain.actor.rice,
+                meta: { personalStrategy: { energy: 0 } },
+            });
+            if (action === 'che_정착장려') {
+                expect(plain.city.population).toBe(5310);
+                expect(planned.city.population).toBe(9046);
+                expect(planned.logs()).toContain('주민이 <C>4,046</>명 증가');
+                expect(planned.actor).toMatchObject({
+                    dedication: 238,
+                    experience: 167,
+                    meta: { max_domestic_critical: 126 },
+                });
+            } else if (action === 'che_기술연구') {
+                expect(plain.nation.meta.tech).toBeCloseTo(1.6);
+                expect(planned.nation.meta.tech).toBeCloseTo(23.29);
+                expect(planned.logs()).toContain('<C>23.29</> 상승');
+                expect(planned.actor).toMatchObject({
+                    dedication: 137,
+                    experience: 96,
+                    meta: { max_domestic_critical: 75.5 },
+                });
+            } else {
+                // 이 달은 원래 성공한다. 민심의 소수점과 기존 장수 보상을 유지한다.
+                expect(planned.city.meta.trust).toBeCloseTo(50 + (Number(plain.city.meta.trust) - 50) * 1.7, 9);
+                expect(planned.logs()).toContain('<C>29.9</> 상승');
+                expect(planned.actor).toMatchObject({
+                    dedication: 176,
+                    experience: 123,
+                    meta: { max_domestic_critical: plain.actor.meta.max_domestic_critical },
+                });
+            }
+        }
+    );
+
+    it('respects population overflow, the research divisor and the public trust limit', async () => {
+        const run = await createStrategyRunner();
+        const settlement = await run(48, true, 100, 'che_정착장려', 1, { population: 19998 });
+        expect(settlement.city.population).toBe(21011); // 20,000 + (4,046 - 2) / 4
+        expect(settlement.actor.dedication).toBe(238);
+        const research = await run(48, true, 100, 'che_기술연구', 1, { tech: 12000, gennum: 20 });
+        expect(research.nation.meta.tech).toBeCloseTo(12000 + (137 * 1.7) / 4 / 20, 9);
+        expect(research.actor.dedication).toBe(137);
+        expect(research.logs()).toContain('<C>2.911</> 상승');
+        const full = await run(48, true, 100, 'che_주민선정', 1, { trust: 100 });
+        expect(full.city.meta.trust).toBe(100);
+        expect(full.logs()).toContain('주민 선정은 충분합니다.');
+        expect(full.actor.meta.personalStrategy).toMatchObject({ energy: 48 });
+        const natural = await run(48, true, 100, 'che_주민선정', 1, { trust: 99 });
+        expect(natural.city.meta.trust).toBe(100);
+        expect(natural.actor.meta.personalStrategy).toMatchObject({ energy: 48 });
+        expect(natural.logs()).toContain('비책 「독려」 생략 · 이미 성공');
+        const forced = await run(48, true, 100, 'che_주민선정', 3, { trust: 99 });
+        expect(forced.city.meta.trust).toBe(100);
+        expect(forced.logs()).toContain('<S>성공</>하여 <C>1.0</> 상승');
+        expect(forced.actor.meta.personalStrategy).toMatchObject({ energy: 0 });
+    });
+
+    it('guarantees development successes and rewards, expires guard on T+3 and skips unfunded or invalid orders', async () => {
+        const run = await createStrategyRunner();
         // 동일한 시드에서 보통·실패·성공 각각을 확인한다. 보상과 연속 성공에는 +70%를 곱하지 않는다.
         for (const [action, field, original, success] of [
             ['che_농지개간', 'agriculture', 53, 132],
@@ -306,11 +398,11 @@ describe('Reserved Turn Execution Integration', () => {
             meta: { max_domestic_critical: 81.5, personalStrategy: { energy: 0 } },
             inheritancePoints: { max_domestic_critical: 81.5 },
         });
-        const boosted = await run(192);
-        expect(boosted.actor.meta.personalStrategy).toMatchObject({ energy: 144 });
+        const boosted = await run(200);
+        expect(boosted.actor.meta.personalStrategy).toMatchObject({ energy: 152 });
         expect(boosted.store.getGeneralTurn(1, 0)).toMatchObject({ action: '휴식', personalStrategy: 'guard' });
         for (const guardTurns of [3, 2, 1, 0])
-            expect(boosted.step().meta.personalStrategy).toMatchObject({ energy: 96, guardTurns });
+            expect(boosted.step().meta.personalStrategy).toMatchObject({ energy: 104, guardTurns });
         expect(boosted.logs()).toMatch(/비책 「응전」 발동$/m);
         expect(boosted.logs()).toContain('비책 「응전」 만료 · 방어전 없이 3턴이 지났습니다.');
         expect(boosted.logs()).toContain('비책 「응전」 생략 · 이미 응전 태세입니다.');

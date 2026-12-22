@@ -72,13 +72,31 @@ export class PersonalStrategyTurn {
         }
     }
 
-    develop(current: number, appliedScore: number, maximum: number, base: number, forcedSuccess = false): number {
+    // 보너스는 장수 보상과 분리한다. 상한·반올림 뒤 실제 이득이 있어야 추가 개발로 인정한다.
+    boostDomestic(
+        gain: number,
+        forcedSuccess = false,
+        apply: (gain: number) => number = (value) => value,
+        base = apply(gain)
+    ): number {
         if (this.active !== 'domestic') return base;
-        // 독려를 합한 전선 보정 후 점수에서 한도 초과분을 한 번만 줄인다. 기력 판정에는 실제 증가량 차이를 쓴다.
         this.forcedSuccess = forcedSuccess;
-        const boosted = developCityValue(current, maximum, appliedScore * (1 + this.rules.domesticPercent / 100));
+        const boosted = apply(gain * (1 + this.rules.domesticPercent / 100));
         this.extraDevelopment = Math.max(0, boosted - base);
-        return base + this.extraDevelopment;
+        return Math.max(base, boosted);
+    }
+
+    develop(current: number, appliedScore: number, maximum: number, base: number, forcedSuccess = false): number {
+        return this.boostDomestic(
+            appliedScore,
+            forcedSuccess,
+            (gain) => developCityValue(current, maximum, gain),
+            base
+        );
+    }
+
+    get domesticApplied(): boolean {
+        return this.forcedSuccess || this.extraDevelopment > 0;
     }
 
     get guardEffect(): string {
@@ -125,7 +143,9 @@ export class PersonalStrategyTurn {
             const action = this.action.replace(/^(?:che|cr)_/u, '');
             if (this.reserved === 'attack') return skip(`「${action}」 실행 · 출병이 필요합니다.`);
             if (this.reserved === 'domestic')
-                return skip(`「${action}」 실행 · 농업·상업·치안·수비·성벽 개발이 필요합니다.`);
+                return skip(
+                    `「${action}」 실행 · 농업·상업·치안·수비·성벽 개발, 주민 선정, 정착 장려 또는 기술 연구가 필요합니다.`
+                );
             return skip('은퇴 시에는 응전할 수 없습니다.');
         }
         switch (this.active) {
@@ -137,7 +157,7 @@ export class PersonalStrategyTurn {
                 state.guardTurns = GUARD_TURNS;
                 break;
             case 'domestic':
-                if (!this.forcedSuccess && !this.extraDevelopment) return skip('이미 성공했고 추가 개발량이 없습니다.');
+                if (!this.domesticApplied) return skip('이미 성공했고 추가 개발량이 없습니다.');
                 break;
         }
         state.energy -= this.rules.cost;

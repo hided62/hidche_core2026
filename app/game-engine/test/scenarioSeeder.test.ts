@@ -864,7 +864,11 @@ describeDb('scenario database seed', () => {
             const db = connector.prisma;
             const seeded = await loadTurnWorldFromDatabase({ databaseUrl });
             expect(seeded.snapshot.scenarioMeta?.title).toBe('【공백지】 비책');
-            expect(seeded.snapshot.scenarioConfig.const.personalStrategy).toMatchObject({ enabled: true, cost: 48 });
+            expect(seeded.snapshot.scenarioConfig.const.personalStrategy).toMatchObject({
+                enabled: true,
+                capacity: 200,
+                cost: 48,
+            });
             const source = seeded.snapshot.map.cities.find((city) => city.connections.length > 0)!;
             const target = source.connections[0]!;
             await db.worldState.update({ where: { id: seeded.state.id }, data: { currentYear: 190, currentMonth: 1 } });

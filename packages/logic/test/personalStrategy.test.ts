@@ -12,7 +12,7 @@ import type { GeneralMeta } from '../src/domain/entities.js';
 
 const rules = {
     enabled: true,
-    capacity: 192,
+    capacity: 200,
     cost: 48,
     peaceCharge: 4,
     warCharge: 1,
@@ -20,7 +20,7 @@ const rules = {
     guardPercent: 20,
     domesticPercent: 70,
 } as const;
-const full = { energy: 192, lastMonth: 0, guardTurns: 0 };
+const full = { energy: rules.capacity, lastMonth: 0, guardTurns: 0 };
 
 describe('Bichaek personal strategy', () => {
     it('uses only validated scenario settings and fails closed for broken saves', () => {
@@ -47,10 +47,13 @@ describe('Bichaek personal strategy', () => {
         expect(resolvePersonalStrategyRules({ const: {} })).toBeUndefined();
         expect(readPersonalStrategy({}, rules)).toEqual({ energy: 0, guardTurns: 0, lastMonth: -1 });
         expect(readPersonalStrategy({ personalStrategy: { energy: 220, guardTurns: -2 } }, rules)).toMatchObject({
-            energy: 192,
+            energy: 200,
             guardTurns: 0,
         });
-        expect(canActivatePersonalStrategy('che_기술연구', 'domestic')).toBe(false);
+        expect(canActivatePersonalStrategy('che_기술연구', 'domestic')).toBe(true);
+        expect(canActivatePersonalStrategy('che_정착장려', 'domestic')).toBe(true);
+        expect(canActivatePersonalStrategy('che_주민선정', 'domestic')).toBe(true);
+        expect(canActivatePersonalStrategy('che_물자조달', 'domestic')).toBe(false);
         expect(canActivatePersonalStrategy('che_은퇴', 'guard')).toBe(false);
         expect(canActivatePersonalStrategy('휴식', 'guard')).toBe(true);
     });
@@ -68,9 +71,9 @@ describe('Bichaek personal strategy', () => {
         expect(tick(15, 3, false)).toBe(48);
         expect(tick(16, 3, true)).toBe(49);
         expect(tick(14, 2, false)).toBe(49);
-        meta.personalStrategy = { ...full, energy: 191 };
-        expect(tick(18, 1, false)).toBe(192);
-        expect(tick(19, 1, true)).toBe(192);
+        meta.personalStrategy = { ...full, energy: 199 };
+        expect(tick(18, 1, false)).toBe(200);
+        expect(tick(19, 1, true)).toBe(200);
         expect(meta.personalStrategy).toMatchObject({ lastMonth: 19 });
     });
     it('checks the executed command and spends at most four times at capacity', () => {
@@ -81,10 +84,10 @@ describe('Bichaek personal strategy', () => {
             meta = turn.settle(meta, true, () => {});
             return [value, readPersonalStrategy(meta, rules).energy];
         };
-        expect(execute('휴식')).toEqual([998, 192]);
-        expect(execute('che_상업투자', 1000, 1)).toEqual([1000, 192]);
-        for (const remaining of [144, 96, 48, 0]) expect(execute()).toEqual([1001, remaining]);
-        expect(execute()).toEqual([998, 0]);
+        expect(execute('휴식')).toEqual([998, 200]);
+        expect(execute('che_상업투자', 1000, 1)).toEqual([1000, 200]);
+        for (const remaining of [152, 104, 56, 8]) expect(execute()).toEqual([1001, remaining]);
+        expect(execute()).toEqual([998, 8]);
     });
     it('protects every phase of the first battle only and charges once across multiple defenders', () => {
         const defender = { id: 2, meta: { killturn: 100, personalStrategy: { ...full, guardTurns: 1 } } };
@@ -105,7 +108,7 @@ describe('Bichaek personal strategy', () => {
             expect(attack.applyBattleDamage(100, 90, target, onGuard)).toEqual({ deadDefender: 125, deadAttacker: 90 });
         }
         const logs: string[] = [];
-        expect(attack.settle(actor, true, (text) => logs.push(text)).personalStrategy).toMatchObject({ energy: 144 });
+        expect(attack.settle(actor, true, (text) => logs.push(text)).personalStrategy).toMatchObject({ energy: 152 });
         expect(logs).toEqual(['비책 「맹공」 발동']);
         const next = new PersonalStrategyTurn(rules, undefined, full, 'che_출병');
         expect(next.applyBattleDamage(100, 90, defender, onGuard)).toEqual({ deadDefender: 100, deadAttacker: 90 });
