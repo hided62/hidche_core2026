@@ -96,7 +96,7 @@ export class ActionDefinition<
 
     resolve(context: TechResearchContext<TriggerState>, _args: TechResearchArgs): GeneralActionOutcome<TriggerState> {
         const result = this.command.resolve(context, context.rng);
-        let techScore = result.score;
+        let techScore = context.personalStrategy?.boostDomestic(result.score, result.forcedSuccess) ?? result.score;
         const currentTech = readTech(context.nation);
         const relYear = context.relYear ?? 0;
         const techLevelIncYear = this.env.techLevelIncYear ?? 5;
@@ -112,6 +112,7 @@ export class ActionDefinition<
         }
 
         const generalCount = Math.max(context.nationGeneralCount, this.env.initialNationGenLimit);
+        const delta = techScore / generalCount;
         if (
             this.env.trace?.isEnabled('AI_ACTION_PATCH_TRACE', {
                 generalIds: [context.general.id],
@@ -126,13 +127,13 @@ export class ActionDefinition<
                 techScore,
                 nationGeneralCount: context.nationGeneralCount,
                 generalCount,
-                delta: techScore / generalCount,
+                delta,
             });
         }
 
         context.nation.meta = {
             ...context.nation.meta,
-            tech: addTech(currentTech, techScore / generalCount),
+            tech: addTech(currentTech, delta),
         };
         context.general.gold = Math.max(0, context.general.gold - result.costGold);
         context.general.experience += result.exp;
@@ -147,7 +148,10 @@ export class ActionDefinition<
             result.score
         );
 
-        const scoreText = Math.round(result.score).toLocaleString();
+        // 독려가 적용되면 연도 제한과 장수 수를 반영한 실제 국가 기술 증가량을 표시한다.
+        const scoreText = (
+            context.personalStrategy?.domesticApplied ? delta : Math.round(result.score)
+        ).toLocaleString();
         const josaUl = JosaUtil.pick(ACTION_NAME, '을');
         if (result.pick === 'fail') {
             context.addLog(

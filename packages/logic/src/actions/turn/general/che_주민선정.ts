@@ -107,10 +107,12 @@ export class ActionDefinition<
         }
         const result = this.command.resolve(context as DomesticActionContext<TriggerState>, context.rng);
         const trustDelta = result.score / 10;
-        context.city.meta = {
-            ...context.city.meta,
-            trust: adjustCityTrust(readTrust(context.city), trustDelta),
-        };
+        const current = readTrust(context.city);
+        const applyTrust = (gain: number) => adjustCityTrust(current, gain);
+        const trust =
+            context.personalStrategy?.boostDomestic(trustDelta, result.forcedSuccess, applyTrust) ??
+            applyTrust(trustDelta);
+        context.city.meta = { ...context.city.meta, trust };
         context.general.rice = Math.max(0, context.general.rice - result.costGold);
         context.general.experience += result.exp;
         context.general.dedication += result.dedication;
@@ -125,7 +127,7 @@ export class ActionDefinition<
             result.score
         );
 
-        const scoreText = trustDelta.toFixed(1);
+        const scoreText = (context.personalStrategy?.domesticApplied ? trust - current : trustDelta).toFixed(1);
         const josaUl = JosaUtil.pick(ACTION_NAME, '을');
         if (result.pick === 'fail') {
             context.addLog(

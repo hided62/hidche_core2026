@@ -55,7 +55,7 @@ const strategyFixtureConfig = {
     const: {
         personalStrategy: {
             enabled: true,
-            capacity: 192,
+            capacity: 200,
             cost: 48,
             peaceCharge: 4,
             warCharge: 1,
@@ -1501,7 +1501,7 @@ integration('game API security over HTTP transport', () => {
             });
             await db.diplomacy.create({ data: declaration });
             expect(await readOwner()).toMatchObject({
-                result: { data: { general: { personalStrategy: { capacity: 192, cost: 48, monthlyCharge: 1 } } } },
+                result: { data: { general: { personalStrategy: { capacity: 200, cost: 48, monthlyCharge: 1 } } } },
             });
             expect(
                 (await mutate('other', { ...body, generalId: sameNationGeneralId }, accessToken)).response.status
@@ -1511,7 +1511,7 @@ integration('game API security over HTTP transport', () => {
                 { turnList: [30] },
                 { turnList: [-4] },
                 { personalStrategy: 'bad' },
-                { energy: 192 },
+                { energy: 200 },
             ].entries()) {
                 expect((await mutate(`invalid-${index}`, { ...body, ...invalid }, accessToken)).response.status).toBe(
                     400

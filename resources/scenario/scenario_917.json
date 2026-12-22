@@ -4,7 +4,7 @@
     "const": {
         "personalStrategy": {
             "enabled": true,
-            "capacity": 192,
+            "capacity": 200,
             "cost": 48,
             "peaceCharge": 4,
             "warCharge": 1,

@@ -9,6 +9,8 @@ import { traitModule as counterTrait } from '../src/actionModules/traits/war/che
 import { WarActionPipeline } from '../src/war/actions.js';
 import { resolveWarBattle } from '../src/war/engine.js';
 import { LegacyWarLogFlushSequence } from '../src/war/legacyFlushSequence.js';
+import { traitModule as siegeTrait } from '../src/actionModules/traits/war/che_공성.js';
+import { traitModule as sturdyTrait } from '../src/actionModules/traits/war/che_견고.js';
 import { traitModule as chargeTrait } from '../src/actionModules/traits/war/che_돌격.js';
 import { PersonalStrategyTurn } from '../src/scenario/personalStrategy.js';
 import type { WarBattleTraceEvent, WarEngineConfig } from '../src/war/types.js';
@@ -697,7 +699,7 @@ describe('resolveWarBattle', () => {
     it('stacks attack with charge against generals and walls and applies guard in both directions', () => {
         const rules = {
             enabled: true,
-            capacity: 192,
+            capacity: 200,
             cost: 48,
             peaceCharge: 4,
             warCharge: 1,
@@ -706,7 +708,20 @@ describe('resolveWarBattle', () => {
             domesticPercent: 70,
         } as const;
         const state = { energy: 48, guardTurns: 0, lastMonth: 0 };
-        const run = (mode: 'disabled' | 'none' | 'attack', charge: boolean, guard: boolean, wallOnly = false) => {
+        const run = (
+            mode: 'disabled' | 'none' | 'attack',
+            {
+                attackTrait,
+                defenceTrait,
+                guard = false,
+                wallOnly = false,
+            }: {
+                attackTrait?: typeof chargeTrait | undefined;
+                defenceTrait?: typeof sturdyTrait;
+                guard?: boolean;
+                wallOnly?: boolean;
+            } = {}
+        ) => {
             const attackerNation = buildNation();
             const defenderNation = { ...buildNation(), id: 2, capitalCityId: 2 };
             const defenderCity = { ...buildCity(), id: 2, nationId: 2 };
@@ -736,11 +751,16 @@ describe('resolveWarBattle', () => {
                     general: attacker,
                     city: buildCity(),
                     nation: attackerNation,
-                    modules: charge ? [chargeTrait] : [],
+                    modules: [attackTrait],
                 },
                 defenders: wallOnly
                     ? []
-                    : defenders.map((general) => ({ general, city: defenderCity, nation: defenderNation })),
+                    : defenders.map((general) => ({
+                          general,
+                          city: defenderCity,
+                          nation: defenderNation,
+                          modules: [defenceTrait],
+                      })),
                 defenderCity,
                 defenderNation,
                 trace: (entry) => trace.push(entry),
@@ -756,19 +776,19 @@ describe('resolveWarBattle', () => {
                 meta: strategy?.settle({ ...attacker.meta, personalStrategy: state }, true, () => {}),
             };
         };
-        const baseline = run('disabled', false, false);
-        const none = run('none', false, false);
+        const baseline = run('disabled');
+        const none = run('none');
         expect(none.battle).toEqual(baseline.battle);
         expect(none.trace).toEqual(baseline.trace);
         expect(none.rolls).toEqual(baseline.rolls);
-        const attack = run('attack', false, false);
-        const charged = run('attack', true, false);
+        const attack = run('attack');
+        const charged = run('attack', { attackTrait: chargeTrait });
         expect(attack.damage).toBeCloseTo(baseline.damage * 1.25, 8);
-        expect(charged.damage).toBeCloseTo(run('none', true, false).damage * 1.25, 8);
+        expect(charged.damage).toBeCloseTo(run('none', { attackTrait: chargeTrait }).damage * 1.25, 8);
         expect(charged.damage).toBeGreaterThan(attack.damage);
         expect(charged.first.attacker.maxPhase).toBeGreaterThan(attack.first.attacker.maxPhase);
-        const guard = run('none', false, true);
-        const defended = run('attack', false, true);
+        const guard = run('none', { guard: true });
+        const defended = run('attack', { guard: true });
         const counter = Number(baseline.first.details.rawDeadAttacker);
         expect(guard.damage).toBeCloseTo(baseline.damage * 0.8, 8);
         expect(guard.first.details.rawDeadAttacker).toBeCloseTo(counter * 1.2, 8);
@@ -780,9 +800,15 @@ describe('resolveWarBattle', () => {
             expect.objectContaining({ guardTurns: 0 }),
             expect.objectContaining({ guardTurns: 3 }),
         ]);
-        for (const charge of [false, true]) {
-            const wall = run('attack', charge, false, true);
-            const original = run('disabled', charge, false, true);
+        // 공격자 특기뿐 아니라 적의 피해 경감과 성벽 전용 배율에도 맹공을 따로 곱한다.
+        const reduced = run('none', { defenceTrait: sturdyTrait });
+        expect(reduced.damage).toBeLessThan(baseline.damage);
+        expect(run('attack', { defenceTrait: sturdyTrait }).damage).toBeCloseTo(reduced.damage * 1.25, 8);
+        for (const attackTrait of [undefined, chargeTrait, siegeTrait]) {
+            const wall = run('attack', { attackTrait, wallOnly: true });
+            const original = run('disabled', { attackTrait, wallOnly: true });
+            if (attackTrait === siegeTrait)
+                expect(original.damage).toBeGreaterThan(run('disabled', { wallOnly: true }).damage);
             expect(wall.damage).toBeCloseTo(original.damage * 1.25, 8);
             expect(wall.first.details.rawDeadAttacker).toBe(original.first.details.rawDeadAttacker);
             expect(wall.meta?.personalStrategy).toEqual({ ...state, energy: 0 });

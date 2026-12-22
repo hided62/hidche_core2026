@@ -68,7 +68,7 @@ describe('tracked scenario resources', () => {
         expect(event.title).toBe('【공백지】 비책');
         expect(personalStrategy).toEqual({
             enabled: true,
-            capacity: 192,
+            capacity: 200,
             cost: 48,
             warCharge: 1,
             peaceCharge: 4,

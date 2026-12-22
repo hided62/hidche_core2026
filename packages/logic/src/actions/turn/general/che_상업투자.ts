@@ -384,7 +384,7 @@ export class ActionResolver<
         general.meta = updateDomesticCriticalMeta(metaWithStatExp, result.pick, result.score);
 
         // 독려가 발동하거나 한도를 넘으면 실제 증가량을 표시하고, 그 외에는 기존 전선 보정 전 기록을 유지한다.
-        const showCityGain = result.forcedSuccess || developed !== base || current + result.appliedScore > maximum;
+        const showCityGain = context.personalStrategy?.domesticApplied || current + result.appliedScore > maximum;
         const scoreText = (showCityGain ? developed - current : Math.round(result.score)).toLocaleString();
         const josaUl = JosaUtil.pick(this.config.name, '을');
         if (result.pick === 'fail') {
