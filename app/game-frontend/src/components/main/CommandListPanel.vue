@@ -127,6 +127,7 @@ const autonomousUntil = computed(() => {
     <ReservedCommandEditor
         scope="general"
         :strategy="props.general?.personalStrategy"
+        :next-turn-month-offset="props.general?.nextTurnMonthOffset ?? 0"
         :revision="props.revision"
         :rows="rows"
         :command-table="props.commandTable"

@@ -864,6 +864,7 @@ const install = async (
         autonomousRest?: boolean;
         guardTurns?: number;
         monthlyCharge?: number;
+        nextTurnMonthOffset?: 0 | 1;
         refreshScore?: { text: string; total: number; current: number };
     }
 ) => {
@@ -898,6 +899,7 @@ const install = async (
                           dex: [0, 0, 0, 0, 0],
                       },
                       refreshScore: strategyFixture.refreshScore ?? { text: '보통', total: 120, current: 3 },
+                      nextTurnMonthOffset: strategyFixture.nextTurnMonthOffset ?? 0,
                       personalStrategy: {
                           energy: strategyFixture.energy,
                           capacity: 200,
@@ -5424,6 +5426,20 @@ for (const width of [1000, 500]) {
                 ).toBe(true);
                 await expect(rows.nth(3)).toContainText('독려');
                 await expect(rows.nth(4)).toContainText('응전');
+                const warnings = editor.locator('.strategy-badge.energy-warning');
+                await expect(warnings).toHaveText(['응전', '응전']);
+                const warning = rows.nth(4).getByRole('button');
+                const message = '기력 부족 예상 · 실행 직전 4 / 필요 48';
+                await expect(warning).toHaveAccessibleDescription(message);
+                await warning.hover();
+                await expect(tip).toHaveText(message);
+                await page.screenshot({ path: info.outputPath('shortage-hover.png'), animations: 'disabled' });
+                await page.mouse.move(0, 0);
+                await expect(tip).toHaveCount(0);
+                await warning.focus();
+                await expect(tip).toHaveText(message);
+                await warning.blur();
+                await expect(tip).toHaveCount(0);
             }
             // 비책 활성 여부와 무관하게 연필 → 군사 → 첩보 → 도시 → 입력으로 끝난다.
             await editor.getByRole('button', { name: '11턴 명령 입력', exact: true }).click();
@@ -5486,6 +5502,7 @@ for (const width of [1000, 500]) {
                 await editor.screenshot({ path: info.outputPath('picker.png') });
                 await attack.press('Enter');
                 await expect(rows.nth(2)).toContainText('맹공');
+                await expect(rows.nth(3).getByRole('button')).toHaveAccessibleDescription(/실행 직전 3 /);
                 await page.reload();
                 await expect(rows.nth(2)).toContainText('맹공');
                 await editor.getByRole('button', { name: '3턴 명령 입력', exact: true }).click();
@@ -5499,6 +5516,7 @@ for (const width of [1000, 500]) {
                 );
                 await strategy.getByRole('button', { name: '비책만 취소' }).click();
                 await expect(rows.nth(2).locator('.strategy-badge')).toHaveCount(0);
+                await expect(rows.nth(3).getByRole('button')).toHaveAccessibleDescription('비책 「독려」 예약');
                 await expect(rows.nth(2)).toContainText('허창');
                 await rows.nth(3).getByRole('button').click();
                 await expect(strategy).toContainText('독려 · 성공 확정, 증가량 +70%');
@@ -5540,6 +5558,7 @@ for (const width of [1000, 500]) {
             await strategyTab.click();
             await strategy.getByRole('button', { name: '응전', exact: true }).click();
             await expect(rows.nth(29)).toContainText('응전');
+            await expect(rows.nth(29).getByRole('button')).toHaveAccessibleDescription(/실행 직전 29 /);
             expect(requests.at(-1)).toMatchObject({ turnList: [29], personalStrategy: 'guard' });
             await editor.getByRole('button', { name: '접기', exact: true }).click();
             await expect(editor.getByRole('button', { name: /펼치기.*비책 1/ })).toBeVisible();
@@ -5582,6 +5601,35 @@ for (const width of [1000, 500]) {
     }
 }
 
+test('personal strategy · next-month recovery and skipped orders update the queue and picker together', async ({
+    page,
+}) => {
+    await install(page, false, commandTable, 1, undefined, false, 5, {
+        energy: 40,
+        monthlyCharge: 4,
+        nextTurnMonthOffset: 1,
+    });
+    await page.goto(gamePath('/'));
+    const editor = page.locator('[data-command-scope="general"]:visible');
+    const rows = editor.locator('.action-column > div');
+    const badge = (turn: number) => rows.nth(turn - 1).getByRole('button');
+    const picker = page.getByTestId('command-picker');
+    // 2턴과 14턴에 각 48. 4·5턴은 부족해서 차감하지 않는다.
+    await expect(badge(2)).toHaveAccessibleDescription('비책 「맹공」 예약');
+    await expect(badge(4)).toHaveAccessibleDescription(/실행 직전 8 /);
+    await expect(badge(5)).toHaveAccessibleDescription(/실행 직전 12 /);
+    await expect(badge(14)).toHaveAccessibleDescription('비책 「응전」 예약');
+    await badge(4).click();
+    await expect(picker).toContainText('2칸 부족 예상');
+    await picker.getByRole('button', { name: '비책만 취소' }).click();
+    await badge(5).click();
+    await expect(picker).toContainText('1칸 부족 예상');
+    await picker.getByRole('button', { name: '비책만 취소' }).click();
+    await badge(14).click();
+    await expect(picker.getByRole('group', { name: '비책' })).toBeVisible();
+    await expect(picker).not.toContainText('부족');
+});
+
 test.describe('personal strategy · mobile card', () => {
     test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 
@@ -5602,12 +5650,28 @@ test.describe('personal strategy · mobile card', () => {
             await expect(picker.getByRole('button', { name, exact: true })).toBeEnabled();
         await picker.getByRole('button', { name: '독려', exact: true }).tap();
         await expect(row.locator('.strategy-badge')).toHaveText('독려');
+        await expect(row.locator('.strategy-badge')).toHaveAccessibleDescription(/실행 직전 0 /);
         expect(requests.at(-1)).toMatchObject({ turnList: [0], personalStrategy: 'domestic' });
         await page.reload();
         await expect(row).toContainText('휴식');
         await expect(row).toContainText('자율 행동');
         await expect(row.locator('.strategy-badge')).toHaveText('독려');
         await row.screenshot({ path: info.outputPath('auto-rest.png') });
+        const badge = row.locator('.strategy-badge');
+        const box = (await badge.boundingBox())!;
+        const cdp = await page.context().newCDPSession(page);
+        await cdp.send('Input.dispatchTouchEvent', {
+            type: 'touchStart',
+            touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }],
+        });
+        const tip = page.getByRole('tooltip');
+        await expect(tip).toHaveText('기력 부족 예상 · 실행 직전 0 / 필요 48');
+        await expect(picker).toBeHidden();
+        await page.screenshot({ path: info.outputPath('shortage-touch.png') });
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        await cdp.detach();
+        await expect(tip).toHaveCount(0);
+        await expect(picker).toBeHidden();
         await edit.tap();
         await picker.getByRole('button', { name: '군사', exact: true }).tap();
         await picker.getByRole('button', { name: '첩보', exact: true }).tap();

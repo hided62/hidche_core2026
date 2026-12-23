@@ -1,4 +1,26 @@
-import type { CommandPatternEntry, ReservedCommandRow } from './types';
+import type { CommandPatternEntry, PersonalStrategyStatus, ReservedCommandRow } from './types';
+
+// 현재 회복량이 유지되고 기력이 충분한 비책은 모두 발동한다고 가정한다.
+// 자율행동이나 교전 결과는 실행 전에는 알 수 없으므로 예약 가능 여부와는 분리한다.
+export const forecastStrategyShortages = (
+    rows: readonly Pick<ReservedCommandRow, 'index' | 'personalStrategy'>[],
+    status: Pick<PersonalStrategyStatus, 'energy' | 'cost' | 'capacity' | 'monthlyCharge'>,
+    nextTurnMonthOffset: 0 | 1,
+    selection: readonly Pick<ReservedCommandRow, 'index'>[] = []
+): Map<number, number> => {
+    const planned = new Set(selection.map((row) => row.index));
+    const shortages = new Map<number, number>();
+    const { cost, capacity, monthlyCharge } = status;
+    let energy = status.energy;
+    for (const row of rows) {
+        // 이번 달에 이미 행동했다면 첫 예약도 월말 회복을 한 번 거친다.
+        if (row.index > 0 || nextTurnMonthOffset) energy = Math.min(capacity, energy + monthlyCharge);
+        if (!row.personalStrategy && !planned.has(row.index)) continue;
+        if (energy < cost) shortages.set(row.index, energy);
+        else energy -= cost;
+    }
+    return shortages;
+};
 
 const jsonClone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 

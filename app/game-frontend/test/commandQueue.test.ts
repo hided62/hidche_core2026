@@ -4,12 +4,50 @@ import test from 'node:test';
 import {
     amplifyPattern,
     extractPattern,
+    forecastStrategyShortages,
     generalTurnEditorModeStorageKey,
     moveQueueRange,
     normalizedSelection,
     prepareCommandPattern,
     selectStep,
 } from '../src/components/command/commandQueue.ts';
+
+const strategyQueue = (...reserved: number[]) =>
+    Array.from({ length: 30 }, (_, index) =>
+        reserved.includes(index + 1) ? { index, personalStrategy: 'domestic' as const } : { index }
+    );
+const peace = { energy: 48, cost: 48, capacity: 200, monthlyCharge: 4 };
+
+void test('only spends funded strategies and recovers across all 30 turns', () => {
+    const queue = strategyQueue(1, 6, 13, 24, 25, 30);
+    assert.deepEqual(
+        [...forecastStrategyShortages(queue, peace, 0)],
+        [
+            [5, 20],
+            [23, 44],
+            [29, 20],
+        ]
+    );
+    // 1턴을 취소하면 6턴에 소모한 뒤에도 20이 남아 13턴은 그대로 발동할 수 있다.
+    assert.equal(forecastStrategyShortages(strategyQueue(6, 13), peace, 0).size, 0);
+});
+
+void test('credits the first boundary only for next month and respects the cap, war and unaffiliated rates', () => {
+    const queue = strategyQueue(1, 2);
+    const war = { ...peace, energy: 47, monthlyCharge: 1 };
+    assert.deepEqual([...forecastStrategyShortages(queue, war, 0)], [[0, 47]]);
+    assert.deepEqual([...forecastStrategyShortages(queue, war, 1)], [[1, 1]]);
+    assert.deepEqual([...forecastStrategyShortages(queue, { ...peace, monthlyCharge: 0 }, 0)], [[1, 0]]);
+    const full = { ...peace, energy: 200 };
+    assert.deepEqual([...forecastStrategyShortages(strategyQueue(20, 21, 22, 23, 24), full, 1)], [[23, 24]]);
+});
+
+void test('previews grouped reservations without double charging replacements or mutating saved orders', () => {
+    const queue = strategyQueue(1, 13, 25);
+    assert.deepEqual([...forecastStrategyShortages(queue, peace, 0, [{ index: 0 }, { index: 4 }])], [[4, 16]]);
+    assert.deepEqual(queue, strategyQueue(1, 13, 25));
+    assert.equal(forecastStrategyShortages(queue, peace, 0).size, 0);
+});
 
 void test('scopes the general turn editor mode to the stable server profile', () => {
     assert.equal(generalTurnEditorModeStorageKey('che:default', '/che/'), 'core2026:profile:che:general-turn-editor');

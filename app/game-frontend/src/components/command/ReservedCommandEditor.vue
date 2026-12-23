@@ -8,11 +8,8 @@ import {
     isCommandTargetSearchField,
     useCommandTargetSearchEnabled,
 } from '../../composables/useCommandTargetSearchEnabled';
-import {
-    formatPersonalStrategyName,
-    STRATEGY_LABEL,
-    type PersonalStrategy,
-} from '@sammo-ts/common/game/personalStrategy';
+import { STRATEGY_LABEL, type PersonalStrategy } from '@sammo-ts/common/game/personalStrategy';
+import PersonalStrategyBadge from './PersonalStrategyBadge.vue';
 import PersonalStrategyPicker from './PersonalStrategyPicker.vue';
 import DragSelect from './DragSelect.vue';
 import RecruitmentCommandForm from './RecruitmentCommandForm.vue';
@@ -20,6 +17,7 @@ import {
     amplifyPattern,
     CommandStorage,
     extractPattern,
+    forecastStrategyShortages,
     moveQueueRange,
     prepareCommandPattern,
     normalizedSelection,
@@ -41,6 +39,7 @@ const props = withDefaults(
     defineProps<{
         scope: 'general' | 'nation';
         strategy?: PersonalStrategyStatus;
+        nextTurnMonthOffset?: 0 | 1;
         revision?: number;
         rows: ReservedCommandRow[];
         commandTable: CommandTable | null;
@@ -60,6 +59,7 @@ const props = withDefaults(
     }>(),
     {
         strategy: undefined,
+        nextTurnMonthOffset: 0,
         revision: 0,
         editModeStorageKey: undefined,
         maxPushTurn: 6,
@@ -83,7 +83,9 @@ const emit = defineEmits<{
 }>();
 
 const strategy = computed(() => (props.scope === 'general' ? props.strategy : undefined));
-const reservedCount = computed(() => (strategy.value ? props.rows.filter((row) => row.personalStrategy).length : 0));
+const shortages = computed(() =>
+    strategy.value ? forecastStrategyShortages(props.rows, strategy.value, props.nextTurnMonthOffset) : undefined
+);
 const strategyPending = ref(false);
 const strategyFailed = ref(false);
 const pickerRevision = ref(0);
@@ -346,6 +348,11 @@ const hiddenStrategyCount = computed(() =>
 );
 const strategyRows = computed(() =>
     (quickTarget.value === null ? selectedIndices() : [quickTarget.value]).flatMap((index) => props.rows[index] ?? [])
+);
+const plannedShortageCount = computed(() =>
+    strategy.value
+        ? forecastStrategyShortages(props.rows, strategy.value, props.nextTurnMonthOffset, strategyRows.value).size
+        : 0
 );
 const saveStrategy = (personalStrategy: PersonalStrategy | null) => {
     const rows = strategyRows.value;
@@ -842,17 +849,14 @@ const clickOutsideMenu = (event: Event) => {
                                 >{{ visibleRowLabel(row) }}</span
                             >
                             <small v-if="row.autonomous && row.action === '휴식'">(자율 행동)</small>
-                            <button
+                            <PersonalStrategyBadge
                                 v-if="strategy && row.personalStrategy"
-                                class="strategy-badge"
-                                type="button"
-                                :data-strategy="row.personalStrategy"
-                                :aria-label="`${row.index + 1}턴 ${formatPersonalStrategyName(row.personalStrategy)} 예약 · 변경 또는 취소`"
-                                :title="`${formatPersonalStrategyName(row.personalStrategy)} 예약`"
+                                :turn="row.index + 1"
+                                :strategy="row.personalStrategy"
+                                :cost="strategy.cost"
+                                :shortage-energy="shortages?.get(row.index)"
                                 @click="togglePicker(row.index, true)"
-                            >
-                                {{ STRATEGY_LABEL[row.personalStrategy] }}
-                            </button>
+                            />
                         </div>
                     </div>
                     <div v-if="!editMode" class="edit-column">
@@ -975,7 +979,7 @@ const clickOutsideMenu = (event: Event) => {
                         <template v-if="strategy" #strategy>
                             <PersonalStrategyPicker
                                 :status="strategy"
-                                :reserved-count="reservedCount"
+                                :shortage-count="plannedShortageCount"
                                 :rows="strategyRows"
                                 :pending="strategyPending"
                                 :failed="strategyFailed"
@@ -1295,45 +1299,6 @@ const clickOutsideMenu = (event: Event) => {
 .action-column > div.has-strategy:has(small) .strategy-badge {
     grid-row: 1 / span 2;
 }
-.action-column .strategy-badge {
-    grid-column: 2;
-    grid-row: 1;
-    align-self: center;
-    display: grid;
-    place-items: center;
-    box-sizing: border-box;
-    padding: 0;
-    width: 36px;
-    height: 24px;
-    border-radius: 4px;
-    line-height: 1;
-    font-family: inherit;
-    font-size: var(--sammo-font-size-small);
-    font-weight: 700;
-    color: #ffe1c1;
-    border: 1px solid #ad664e;
-    background: #66372c;
-    cursor: pointer;
-}
-.strategy-badge[data-strategy='guard'] {
-    background: #194e73;
-    border-color: #5197c6;
-    color: #d4efff;
-}
-.strategy-badge[data-strategy='domestic'] {
-    background: #175549;
-    border-color: #45967e;
-    color: #abffe2;
-}
-.strategy-badge:hover {
-    filter: brightness(1.2);
-}
-.strategy-badge:focus-visible {
-    outline: 2px solid #ffe396;
-}
-.strategy-badge:active {
-    filter: brightness(0.85);
-}
 .action-column > div.autonomous {
     color: #aaffff;
 }
@@ -1378,7 +1343,7 @@ const clickOutsideMenu = (event: Event) => {
 .action-column > div.autonomous[data-autorun-tooltip]:focus {
     z-index: 25;
 }
-.action-column > div.autonomous[data-autorun-tooltip]:hover::after,
+.action-column > div.autonomous[data-autorun-tooltip]:hover:not(:has(.energy-warning:hover))::after,
 .action-column > div.autonomous[data-autorun-tooltip]:focus::after {
     opacity: 1;
     visibility: visible;
