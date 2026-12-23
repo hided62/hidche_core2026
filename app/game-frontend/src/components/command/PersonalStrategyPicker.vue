@@ -11,7 +11,7 @@ import type { PersonalStrategyStatus, ReservedCommandRow } from './types';
 const props = defineProps<{
     status: PersonalStrategyStatus;
     rows: ReservedCommandRow[];
-    reservedCount: number;
+    shortageCount: number;
     pending: boolean;
     failed: boolean;
     stale: boolean;
@@ -20,8 +20,6 @@ const emit = defineEmits<{ choose: [strategy: PersonalStrategy | null] }>();
 const domesticTargets = '농지 개간·상업 투자·치안 강화·수비 강화·성벽 보수·주민 선정·정착 장려·기술 연구';
 const selected = (key: PersonalStrategy) => props.rows.every((row) => row.personalStrategy === key);
 const count = computed(() => props.rows.filter((row) => row.personalStrategy).length);
-// 회복량이나 전투 성공 여부는 확정할 수 없어 현재 기력을 기준으로만 안내한다.
-const plannedCount = computed(() => props.reservedCount - count.value + props.rows.length);
 const hint = computed(() => {
     if (props.pending) return '비책 저장 중…';
     if (props.stale) return `${props.failed ? '저장 실패 · ' : ''}턴이 변경되었습니다. 다시 열어 주세요.`;
@@ -78,8 +76,8 @@ const description = (key: PersonalStrategy): string => {
                     {{ domesticTargets }}
                 </div>
             </div>
-            <div v-if="status.energy < plannedCount * status.cost" class="warning">
-                예약 후 {{ plannedCount }}칸 · 기력 부족 시 비책만 생략
+            <div v-if="shortageCount" class="warning">
+                예약 후 {{ shortageCount }}칸 부족 예상 · 기력 부족 시 비책만 생략
             </div>
         </template>
     </div>
