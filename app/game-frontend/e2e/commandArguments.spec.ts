@@ -5736,6 +5736,7 @@ test.describe('personal strategy · mobile card', () => {
                             textAlign,
                             alignContent,
                             margin: Math.min(text.left - x, x + width - text.right),
+                            verticalMargin: Math.min(text.top - y, y + height - text.bottom),
                         };
                     })
                 );
@@ -5746,6 +5747,8 @@ test.describe('personal strategy · mobile card', () => {
             expect(penalty!.y).toBe(troop!.y);
             expect(strategy!.y).toBe(troop!.y);
             expect(Math.min(penalty!.margin, strategy!.margin)).toBeGreaterThanOrEqual(2);
+            // 기력 텍스트가 셀 아래 경계에 붙으면 일부 브라우저에서 하단이 잘려 보인다(#24).
+            expect(strategy!.verticalMargin).toBeGreaterThanOrEqual(2);
             expect(
                 await grid.locator('.penalty-score > :first-child').evaluate((el) => el.scrollWidth - el.clientWidth)
             ).toBeLessThanOrEqual(1);
