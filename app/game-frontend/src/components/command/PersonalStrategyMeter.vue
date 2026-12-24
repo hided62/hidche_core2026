@@ -49,11 +49,18 @@ const details = computed(() => {
 </template>
 
 <style scoped>
+.strategy-meter {
+    display: block;
+    height: 100%;
+}
+
 .strategy-meter :deep(.rich-tooltip-trigger) {
     display: flex;
     align-items: center;
     justify-content: center;
     gap: 3px;
+    height: 100%;
+    line-height: 1;
 }
 
 .guard-active {
