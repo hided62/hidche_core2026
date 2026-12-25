@@ -121,7 +121,7 @@ const installFixture = async (page: Page, state: FixtureState): Promise<void> =>
             body: '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#8855aa"/></svg>',
         });
     });
-    await page.route('**/events**', async (route) => route.abort());
+    await page.route('**/api/events**', async (route) => route.abort());
     await page.route(`**${basePath}/api/trpc/**`, async (route) => {
         const operations = operationNames(route);
         const rawBody: unknown = route.request().postData() ? route.request().postDataJSON() : {};

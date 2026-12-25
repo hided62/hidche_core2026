@@ -20,7 +20,7 @@ const install = async (page: Page, routeName: string, clockCase: ClockCase, disp
     const calls: string[] = [];
     let voted = false;
     const endAt = new Date(game.getTime() + 20_000).toISOString();
-    await page.route('**/events**', (route) => route.abort());
+    await page.route('**/api/events**', (route) => route.abort());
     await page.route('**/image/**', (route) =>
         route.fulfill({
             contentType: 'image/svg+xml',

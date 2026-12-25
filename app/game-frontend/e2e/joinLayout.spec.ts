@@ -18,7 +18,7 @@ const installFixture = async (page: Page, state: FixtureState): Promise<void> =>
         localStorage.setItem('sammo-game-token', 'ga_join_layout');
         localStorage.setItem('sammo-game-profile', profile);
     }, gameProfile);
-    await page.route('**/events**', async (route) => route.abort());
+    await page.route('**/api/events**', async (route) => route.abort());
     await page.route('**/image/**', async (route) => {
         await route.fulfill({
             status: 200,
