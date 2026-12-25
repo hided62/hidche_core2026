@@ -1952,8 +1952,9 @@ test('shows the persisted official game index beside the scenario title without 
         expect(geometry.left).toBeGreaterThanOrEqual(geometry.mainLeft ?? 0);
         expect(geometry.right).toBeLessThanOrEqual(geometry.mainRight ?? viewport.width);
         expect(geometry.documentOverflow).toBeLessThanOrEqual(0);
-        expect(geometry.fontSize).toBe('25.6px');
-        expect(geometry.lineHeight).toBe('38.4px');
+        // e0942469부터 제목은 --sammo-font-size-title(24px) 단계를 쓰고, 줄 높이는 기본 1.5배를 따른다.
+        expect(geometry.fontSize).toBe('24px');
+        expect(geometry.lineHeight).toBe('36px');
         expect(geometry.fontFamily).toContain('Pretendard');
         await persistArtifact(page, `official-game-index-${viewport.width}`);
     }
@@ -2606,6 +2607,8 @@ test('main general card uses local turn time and command clock tracks corrected 
     await page.reload();
     const preopenClock = page.locator('[data-main-target="commands"] [data-command-current-time]').first();
     await expect(preopenClock).toHaveText('09:10:00');
+    // 시계 글자는 reload 직후 먼저 보이고 지도·기록·메시지 요청은 그 뒤에 이어진다. 네트워크가 잠잠해진 뒤에 개수를 잰다.
+    await page.waitForLoadState('networkidle');
     const operationsBeforePreopenBoundary = state.operations.length;
     await page.clock.runFor(1_500);
     await expect(preopenClock).toHaveText('09:10:00');
@@ -2666,6 +2669,10 @@ test('main header clock follows minute boundaries only while the turn engine is 
     await page.clock.runFor(25_000);
     await expect(clock).toHaveText('현재 시각: 08-13 09:01');
 
+    // 첫 표본이 30초를 넘기 전에는 분 경계를 지나도 요청이 없다.
+    expect(state.trpcRequests?.length ?? 0).toBe(initialRequestCount);
+    // 73e1743a부터 30초 지난 시계 표본은 lobby.info로 다시 받으므로, 서버 응답도 ping과 같은 엔진 상태를 돌려준다.
+    state.turnEngineRunning = false;
     await page.evaluate(() => {
         (window as unknown as { __emitMainRealtime: (type: string, value: unknown) => void }).__emitMainRealtime(
             'ping',
@@ -2689,6 +2696,7 @@ test('main header clock follows minute boundaries only while the turn engine is 
     await page.clock.runFor(81_000);
     await expect(clock).toHaveText('현재 시각: 08-13 09:01');
 
+    state.turnEngineRunning = true;
     await page.evaluate(() => {
         (window as unknown as { __emitMainRealtime: (type: string, value: unknown) => void }).__emitMainRealtime(
             'ping',
@@ -2702,6 +2710,8 @@ test('main header clock follows minute boundaries only while the turn engine is 
     await expect.poll(() => clock.evaluate((element) => getComputedStyle(element).color)).toBe('rgb(0, 255, 255)');
 
     await page.setViewportSize({ width: 500, height: 900 });
+    // 창 크기를 바꾼 직후에는 데스크톱 배치(명령 패널 650px)가 잠시 남으므로 모바일 배치로 바뀐 뒤에 잰다.
+    await expect(page.locator('.layout-mobile')).toBeVisible();
     const freshMobileGeometry = await clock.evaluate((element) => ({
         rect: element.getBoundingClientRect().toJSON(),
         overflow: element.scrollWidth - element.clientWidth,
@@ -2720,7 +2730,13 @@ test('main header clock follows minute boundaries only while the turn engine is 
             `${JSON.stringify({ stoppedDesktopGeometry, freshMobileGeometry }, null, 2)}\n`
         ),
     ]);
-    expect(state.trpcRequests?.length ?? 0).toBe(initialRequestCount);
+    // 추가 요청은 오래된 표본을 다시 받는 lobby.info뿐이고, 30초에 한 번을 넘지 않는다.
+    const clockRefreshes = (state.trpcRequests ?? [])
+        .slice(initialRequestCount)
+        .flatMap((request) => request.operations);
+    const elapsedMs = (await page.evaluate(() => Date.now())) - Date.parse('2026-08-13T00:00:00.000Z');
+    expect(clockRefreshes.filter((operation) => operation !== 'lobby.info')).toEqual([]);
+    expect(clockRefreshes.length).toBeLessThanOrEqual(Math.floor(elapsedMs / 30_000));
 });
 
 test('own messages stay deletable for five minutes of UTC+9 server time', async ({ page }) => {
@@ -3762,7 +3778,7 @@ test('the 939/940 boundary switches to the Ref-style 500px single document', asy
     await expect(page.locator('.legacy-game-info')).toContainText('현재: 185년 1월');
     await expect(page.locator('.legacy-game-info')).toContainText('턴: 10분');
     await expect(page.locator('.legacy-game-info')).not.toContainText('최근 턴:');
-    await expect(page.locator('.execution-status')).toHaveText('동작 시각: 기록 없음');
+    await expect(page.locator('.execution-status')).toHaveText('현재 시각: 08-13 09:00');
     await expect(page.locator('.tournament-status')).toHaveText('토너먼트: 베팅 진행중');
     await expect(page.locator('.vote-status')).toHaveText('설문: 진행 중인 설문 없음');
     const activityGeometry = await page.locator('.activity-status').evaluate((element) => {
@@ -5308,8 +5324,7 @@ for (const viewport of [
         await picker.getByRole('button', { name: '장비 매매', exact: true }).click();
         await picker.getByLabel('장비 종류', { exact: true }).selectOption('item');
         const equipment = picker.getByLabel('장비', { exact: true });
-        await equipment.click();
-        await equipment.press('Escape');
+        // 목록을 click과 Escape로 여닫지 않는다. macOS에서는 Escape가 페이지까지 전달되어 명령 입력 창이 닫힌다.
         expect(
             await equipment
                 .locator('option')
@@ -5378,8 +5393,7 @@ for (const viewport of [
         await picker.getByRole('button', { name: '장비 매매', exact: true }).click();
         await picker.getByLabel('장비 종류', { exact: true }).selectOption('item');
         const equipment = picker.getByLabel('장비', { exact: true });
-        await equipment.click();
-        await equipment.press('Escape');
+        // 목록을 click과 Escape로 여닫지 않는다. macOS에서는 Escape가 페이지까지 전달되어 명령 입력 창이 닫힌다.
         await equipment.selectOption({ label: '옥벽(보물) 판매' });
         await expect(equipment).toHaveValue('None');
         await expect(equipment.locator('option')).toHaveText(['옥벽(보물) 판매']);
@@ -6418,9 +6432,9 @@ for (const viewport of [
         await expect(page.locator('.game-shell__title')).toBeVisible({ timeout: 15_000 });
         await page.evaluate(() => document.fonts.ready);
         const status = page.locator('.execution-status:visible');
-        await expect(status).not.toContainText('복구 2배속');
+        await expect(status).not.toContainText('2배속');
         await page.clock.runFor(5_000);
-        await expect(status).toContainText('복구 2배속');
+        await expect(status).toContainText('2배속 · 게임 시간');
         const root = process.env.TURN_RECOVERY_ARTIFACT_DIR;
         const measure = () =>
             status.evaluate((element) => ({
@@ -6438,7 +6452,7 @@ for (const viewport of [
             await page.screenshot({ path: resolve(root, `recovering-${viewport.width}.png`), fullPage: true });
         }
         await page.clock.runFor(10_000);
-        await expect(status).not.toContainText('복구 2배속');
+        await expect(status).not.toContainText('2배속');
         await expect(status).toContainText('17:00');
         const after = await measure();
         expect(after.scrollWidth).toBeLessThanOrEqual(after.clientWidth + 1);
@@ -7016,7 +7030,7 @@ test.describe('page exit navigation', () => {
                     const copied = await context.newPage();
                     await copied.goto(href!);
                 } else {
-                    await survey.click(method === 'control' ? { modifiers: ['Control'] } : { button: 'middle' });
+                    await survey.click(method === 'control' ? { modifiers: ['ControlOrMeta'] } : { button: 'middle' });
                 }
                 const tab = await created;
                 await tab.bringToFront();
