@@ -1080,6 +1080,21 @@ describeDb('scenario database seed', () => {
             expect(store.getGeneralTurn(1, 29)).toEqual({ action: '휴식', args: {} });
             expect(await db.logEntry.count({ where: { text: { contains: '비책 「맹공」 발동' } } })).toBe(1);
             expect(await db.logEntry.count({ where: { text: { contains: '비책 「독려」 발동' } } })).toBe(1);
+            // 화면은 id 역순(최신순)으로 보여 준다. 저장한 뒤에도 발동 줄의 id가 명령 결과보다 작아야 한다.
+            for (const [generalId, activation, result] of [
+                [1, '비책 「맹공」 발동', '진격</>합니다.'],
+                [2, '비책 「응전」 발동', '아무것도 실행하지 않았습니다.'],
+                [3, '비책 「독려」 발동', '농지 개간을 <S>성공</>'],
+            ] as const) {
+                const rows = await db.logEntry.findMany({
+                    where: { generalId, scope: 'GENERAL', category: 'ACTION' },
+                    orderBy: { id: 'asc' },
+                    select: { text: true },
+                });
+                const activatedAt = rows.findIndex((row) => row.text.includes(activation));
+                expect(activatedAt, activation).toBeGreaterThanOrEqual(0);
+                expect(rows.findIndex((row) => row.text.includes(result))).toBeGreaterThan(activatedAt);
+            }
             expect(
                 await db.logEntry.count({
                     where: {

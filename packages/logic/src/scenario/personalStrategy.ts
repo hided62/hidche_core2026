@@ -129,12 +129,12 @@ export class PersonalStrategyTurn {
         };
     }
 
-    settle(meta: GeneralMeta, completed: boolean, log: (message: string) => void): GeneralMeta {
+    settle(meta: GeneralMeta, completed: boolean, log: (message: string, activated: boolean) => void): GeneralMeta {
         if (!this.reserved) return meta;
         const state = readPersonalStrategy(meta, this.rules);
         const label = formatPersonalStrategyName(this.reserved);
         const skip = (reason: string): GeneralMeta => {
-            log(`${label} 생략 · ${reason}`);
+            log(`${label} 생략 · ${reason}`, false);
             return meta;
         };
         if (!completed) return skip('장수 명령을 완료하지 못했습니다.');
@@ -161,7 +161,7 @@ export class PersonalStrategyTurn {
                 break;
         }
         state.energy -= this.rules.cost;
-        log(`${label} 발동`);
+        log(`${label} 발동`, true);
         return { ...meta, personalStrategy: state };
     }
 }
