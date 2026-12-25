@@ -7,7 +7,7 @@
 | Ref           | `dev-sam-ref.hided.net`                        | 공개 서비스 종료(410). 작업공간의 loopback 비교 Ref와 별개입니다.                               |
 | 로컬 E2E      | `dev-sam-e2e.hided.net`                        | 외부 Caddy TLS → 개발 호스트 `172.30.1.54:14999` HTTP → Docker Caddy입니다.                     |
 | 공개 개발     | `dev-sam2026.hided.net`                        | `ssh serv`의 `core2026-dev-sam2026`/`hidche_ng_my`입니다. 로컬 E2E `14999`와 다른 호스트입니다. |
-| sam Core 운영 | `sam.hided.net/gateway/`와 일곱 profile prefix | `ssh serv`의 `core2026-sam-production`/`hidche_core2026_my`입니다.                              |
+| sam Core 운영 | `sam.hided.net`의 `/gateway/`, `/docs/`와 일곱 profile prefix | `ssh serv`의 `core2026-sam-production`/`hidche_core2026_my`입니다.                              |
 | sam PHP 게임  | `sam.hided.net/sam/`                           | 2026-10-10 종료(410). `sam_hided_net`의 게시판·위키·DB는 유지합니다.                            |
 
 `dev-sam2026.hided.net`과 `sam.hided.net` Core prefix는 같은 Git 구현을 사용할 수
@@ -21,6 +21,12 @@
 `Host` header와 path prefix를 보존합니다. `handle_path`처럼 prefix를 제거하는
 설정을 사용하지 않습니다. Docker Caddy가 아래 활성 경로를 frontend와 API로
 분기합니다. 외부 상태 확인 경로는 `/gateway/api/healthz`입니다.
+
+운영 `/docs`와 `/docs/*`는 접두어를 보존해 Core 내부 Caddy로 전달합니다.
+`/docs`는 `/docs/`로 308 응답합니다. 내부 Caddy는 `docs/current` 아래의
+플레이어 가이드와 해시 자산만 직접 제공합니다. 이전 탭의 요청은 직전 게시본의
+해시 자산까지만 조회할 수 있습니다. 알 수 없는 페이지, 소스맵, 내부 manifest와
+개발 문서는 404로 끝나야 합니다. `/docs2`와 `/image/*`는 이 규칙에 포함되지 않습니다.
 
 E2E Docker stack은 다음 비밀이 아닌 값을 사용합니다.
 

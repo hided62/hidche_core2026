@@ -92,7 +92,7 @@ input-event 결과를 transaction으로 반영합니다. Redis pub/sub과 SSE는
 
 ## 도구 체인
 
-- Node.js `24.22.1`, pnpm `12.5.1`, Turbo
+- Node.js `24.24.0`, pnpm `12.30.1`, Turbo
 - TypeScript `6.0.3` compiler API와 TypeScript `7.0.2` native `tsc`
 - Vue CLI 전용 `typescript-native-bridge` (`6.0.3-bridge.18.tsgo.7.0.2`)
 - Fastify, tRPC, zod
@@ -231,7 +231,16 @@ pnpm docs:generate
 pnpm docs:dev
 pnpm docs:build
 pnpm docs:preview
+pnpm docs:build:player
 ```
+
+`docs:build`는 개발·운영 자료까지 포함한 전체판입니다. 공개 `/docs/`에는
+`docs:build:player`가 만든 `app/gateway-frontend/.player-docs/dist`만 사용합니다.
+[공개 목차](app/gateway-api/src/orchestrator/playerGuidePages.ts)에 등록한
+`docs/user/` 문서와 로컬 검색을 함께 빌드합니다. [예턴 연습](docs/user/TurnQueueDemo.vue)처럼
+Vue 예시를 추가할 때는 `tools/docs/build-player.mjs`의 복사 대상에도 명시하고
+게임 인증이나 실제 API 호출 없이 동작하게 만듭니다. 게시·복구는
+[Gateway 릴리스](docs/release-operations.md#플레이어-가이드-게시)에서 합니다.
 
 `docs:generate`는 등록된 장수·국가 command spec에서
 `docs/user/command-catalog.generated.md`를 만듭니다. 생성 파일은 직접

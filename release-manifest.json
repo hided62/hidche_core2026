@@ -1,7 +1,15 @@
 {
     "formatVersion": 1,
-    "controllerProtocol": 2,
+    "controllerProtocol": 3,
     "gatewaySchemaHead": "20261107000000_kakao_identity_link_history",
     "gameSchemaHead": "20261114020000_reserved_turn_slot_primary_keys",
-    "components": ["gateway-api", "gateway-frontend", "release-controller", "game-api", "game-engine", "game-frontend"]
+    "components": [
+        "gateway-api",
+        "gateway-frontend",
+        "player-docs",
+        "release-controller",
+        "game-api",
+        "game-engine",
+        "game-frontend"
+    ]
 }

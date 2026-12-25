@@ -1,0 +1,160 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { chromium } from '@playwright/test';
+import { pages } from './player-config.mjs';
+
+const origin = new URL(process.argv[2] || 'http://127.0.0.1:32180').origin;
+const output = process.argv[3] || 'test-results/player-guide';
+await fs.mkdir(output, { recursive: true });
+const browser = await chromium.launch();
+const expected = pages.map((name) => (name === 'index' ? '/docs/' : '/docs/' + name));
+const report = { origin, browser: browser.version(), pages: [], viewports: [], errors: [] };
+const snapshot = async (page, name) => {
+    await page.evaluate(() => document.fonts.ready);
+    const layout = await page.evaluate(() => ({
+        width: innerWidth,
+        height: innerHeight,
+        dpr: devicePixelRatio,
+        overflow: document.documentElement.scrollWidth - innerWidth,
+        elements: [
+            ...document.querySelectorAll(
+                '.VPNavBarTitle, .game-link, .VPDoc h1, .turn-demo, .demo-slot, .turn-demo button, .turn-demo select'
+            ),
+        ].map((el) => {
+            const style = getComputedStyle(el);
+            return {
+                tag: el.tagName,
+                text: el.innerText,
+                rect: el.getBoundingClientRect().toJSON(),
+                font: style.font,
+                display: style.display,
+                color: style.color,
+                cursor: style.cursor,
+                outline: style.outline,
+                align: style.alignItems,
+                background: style.backgroundColor,
+                opacity: style.opacity,
+            };
+        }),
+        images: [...document.images].map((img) => ({
+            width: img.naturalWidth,
+            height: img.naturalHeight,
+            fit: getComputedStyle(img).objectFit,
+        })),
+    }));
+    report.viewports.push({ name, ...layout });
+    await page.screenshot({ path: path.join(output, name + '.png') });
+    await fs.writeFile(path.join(output, name + '.html'), await page.content());
+    assert.ok(layout.overflow <= 1, name + ' overflow');
+};
+const attach = (page) => {
+    page.on('pageerror', (err) => report.errors.push(String(err)));
+    page.on('console', (msg) => {
+        if (msg.type() === 'error') report.errors.push(msg.text());
+    });
+    page.on('response', (res) => {
+        if (res.status() >= 400 || !res.url().startsWith(origin + '/docs/'))
+            report.errors.push(res.status() + ' ' + res.url());
+    });
+    page.setDefaultTimeout(8000);
+};
+try {
+    const page = await browser.newPage({
+        locale: 'ko-KR',
+        viewport: { width: 1280, height: 900 },
+        deviceScaleFactor: 1,
+    });
+    attach(page);
+    const redirect = await page.request.get(origin + '/docs', { maxRedirects: 0 });
+    assert.equal(redirect.status(), 308);
+    assert.equal(new URL(redirect.headers().location, origin).pathname, '/docs/');
+    for (const pathname of [
+        'developer/',
+        'admin-console',
+        'release-operations',
+        'play-audit-operations',
+        'index.md',
+        '.sammo-artifact.json',
+        'assets/missing.js',
+        'missing-page',
+    ]) {
+        const res = await page.request.get(origin + '/docs/' + pathname, { maxRedirects: 0 });
+        assert.equal(res.status(), 404, pathname);
+    }
+    const links = new Set();
+    const anchors = new Map();
+    for (const pathname of expected) {
+        const res = await page.goto(origin + pathname);
+        assert.equal(res.status(), 200, pathname);
+        await page.locator('h1').first().waitFor();
+        const text = await page.locator('body').innerText();
+        assert.doesNotMatch(text, /내부 키|생성 근거|관리자 콘솔|릴리스 운영|packages\/logic|core2026 핸드북/u);
+        assert.equal(await page.locator('a.game-link').getAttribute('href'), '/gateway/');
+        anchors.set(
+            pathname,
+            new Set(await page.locator('[id]').evaluateAll((nodes) => nodes.map((n) => n.id.normalize('NFC'))))
+        );
+        for (const l of await page
+            .locator('a[href]')
+            .evaluateAll((nodes) =>
+                nodes.map((a) => a.href).filter((url) => url.startsWith(location.origin + '/docs/'))
+            ))
+            links.add(l);
+        report.pages.push({ pathname, title: await page.title() });
+        if (pathname === '/docs/') await snapshot(page, 'desktop-home');
+    }
+    for (const link of links) {
+        const u = new URL(link);
+        assert.ok(anchors.has(u.pathname), link);
+        if (u.hash) assert.ok(anchors.get(u.pathname).has(decodeURIComponent(u.hash.slice(1)).normalize('NFC')), link);
+    }
+    report.links = links.size;
+    await page.goto(origin + '/docs/');
+    await page.getByRole('button', { name: '가이드 검색' }).first().click();
+    await page.locator('#localsearch-input').fill('예턴');
+    const hit = page.locator('.VPLocalSearchBox a[href*="/docs/time-and-turns"]').first();
+    await hit.waitFor();
+    await snapshot(page, 'search');
+    await hit.click();
+    await page.waitForURL('**/docs/time-and-turns#*');
+    assert.equal((await page.reload()).status(), 200);
+    for (const width of [1280, 390, 320]) {
+        await page.setViewportSize({ width, height: width === 1280 ? 900 : 800 });
+        await page.goto(origin + '/docs/time-and-turns');
+        const demo = page.locator('.turn-demo');
+        await demo.waitFor();
+        await demo.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+        const first = demo.getByLabel('1번째 명령', { exact: true });
+        assert.equal(await first.inputValue(), '모병');
+        assert.ok(await demo.getByRole('button', { name: '1번째 명령을 위로' }).isDisabled());
+        await snapshot(page, 'queue-' + width);
+        await first.selectOption({ label: '농지 개간' });
+        const up = demo.getByRole('button', { name: '2번째 명령을 위로' });
+        await up.hover();
+        await up.click();
+        assert.equal(await first.inputValue(), '훈련');
+        await demo.getByRole('button', { name: '한 턴 진행' }).click();
+        assert.equal(await first.inputValue(), '농지 개간');
+        assert.equal(await demo.getByLabel('3번째 명령', { exact: true }).inputValue(), '휴식');
+        assert.match(await demo.getByRole('status').innerText(), /14:13 · 농지 개간/u);
+        await page.keyboard.press('Tab');
+        await snapshot(page, 'advanced-' + width);
+        await demo.getByRole('button', { name: '처음으로' }).click();
+        assert.equal(await first.inputValue(), '모병');
+        if (width < 500) {
+            await page.locator('.VPLocalNav .menu').click();
+            await page.locator('.VPSidebar.open').waitFor();
+            await snapshot(page, 'menu-' + width);
+            await page.locator('.VPSidebar.open a[href="/docs/glossary"]').first().click();
+            await page.waitForURL('**/docs/glossary');
+        }
+    }
+    assert.deepEqual(report.errors, []);
+    console.log(
+        `Verified ${report.pages.length} pages, ${report.links} links, search, mobile navigation and turn queue on ${origin}`
+    );
+} finally {
+    await fs.writeFile(path.join(output, 'report.json'), JSON.stringify(report, null, 2));
+    await browser.close();
+}

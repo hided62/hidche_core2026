@@ -26,7 +26,8 @@ export const emitDeclarations = async ({ options }) => {
         sourceExports ? path.join(options.outDir, 'src') : options.outDir,
     ];
     await new Promise((resolve, reject) => {
-        const child = spawn('pnpm', args, { cwd: options.cwd, stdio: 'inherit' });
+        // pnpm 12 requires -w to run from a declared workspace, including for temporary consumers.
+        const child = spawn('pnpm', args, { cwd: path.resolve(import.meta.dirname, '../..'), stdio: 'inherit' });
         child.once('error', reject);
         child.once('close', (code, signal) => {
             if (code === 0) resolve(undefined);

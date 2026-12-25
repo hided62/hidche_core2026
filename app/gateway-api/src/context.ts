@@ -1,3 +1,4 @@
+import type { FrontendArtifactManager } from './orchestrator/frontendArtifactManager.js';
 import { AuthAttemptBudget, InMemoryAuthCounterStore } from './auth/attemptBudget.js';
 import type { GatewayFlushPublisher } from './auth/flushPublisher.js';
 import type { GatewaySessionService } from './auth/sessionService.js';
@@ -39,6 +40,7 @@ export interface GatewayApiContext {
     passwordEnvelope: PasswordEnvelopeService;
     profiles: GatewayProfileRepository;
     releases: GatewayReleaseRepository;
+    playerDocs?: Pick<FrontendArtifactManager, 'readCurrentReleaseId' | 'readPreviousReleaseId'>;
     orchestrator: GatewayOrchestratorHandle;
     profileStatus: GatewayProfileStatusService;
     authBudget: AuthAttemptBudget;
@@ -70,6 +72,7 @@ export const createGatewayApiContext = (options: {
     passwordEnvelope: PasswordEnvelopeService;
     profiles: GatewayProfileRepository;
     releases?: GatewayReleaseRepository;
+    playerDocs?: Pick<FrontendArtifactManager, 'readCurrentReleaseId' | 'readPreviousReleaseId'>;
     orchestrator: GatewayOrchestratorHandle;
     profileStatus: GatewayProfileStatusService;
     authBudget?: AuthAttemptBudget;
@@ -98,6 +101,7 @@ export const createGatewayApiContext = (options: {
     passwordEnvelope: options.passwordEnvelope,
     profiles: options.profiles,
     releases: options.releases ?? createGatewayReleaseRepository(options.prisma),
+    playerDocs: options.playerDocs,
     orchestrator: options.orchestrator,
     profileStatus: options.profileStatus,
     authBudget:

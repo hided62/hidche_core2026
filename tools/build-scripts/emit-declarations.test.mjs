@@ -60,7 +60,7 @@ test('native declarations preserve relative imports, subpaths and maps, and fail
             'pnpm',
             ['-w', 'tsc7', '-p', path.join(fixture, 'tsconfig.consumer.json'), '--noEmit', '--types', 'node'],
             {
-                cwd: fixture,
+                cwd: workspaceRoot,
                 stdio: 'pipe',
             }
         );

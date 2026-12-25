@@ -176,3 +176,7 @@ test-results/
 uploads/
 .release-dist/
 app/game-frontend/.release-build/
+
+# Player guide staging and public artifacts
+/tools/docs/.player-*/
+/app/gateway-frontend/.player-docs/

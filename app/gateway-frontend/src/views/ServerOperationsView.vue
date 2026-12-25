@@ -54,6 +54,7 @@ type Operation = {
 };
 
 type GatewayReleaseState = {
+    playerDocs?: { active: string | null; previous: string | null } | null;
     activeCommitSha?: string;
     activeWorkspace?: string;
     previousCommitSha?: string;
@@ -63,6 +64,7 @@ type GatewayReleaseState = {
 };
 
 type GatewayReleaseOperation = {
+    payload?: { target?: string; includePlayerDocs?: boolean };
     id: string;
     type: 'DEPLOY' | 'ROLLBACK';
     status: 'QUEUED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED';
@@ -202,7 +204,14 @@ const RESET_SCHEDULE_COPY = {
         help: '턴 진행을 시작합니다. 비우면 초기화가 완료되는 즉시 정식 오픈합니다.',
     },
 } as const;
+const releaseBusy = computed(
+    () =>
+        submitting.value ||
+        gatewayReleaseOperations.value.some((operation) => ['QUEUED', 'RUNNING'].includes(operation.status))
+);
+const docs = computed(() => gatewayReleaseState.value?.playerDocs);
 const gatewayForm = reactive({
+    includePlayerDocs: false,
     sourceMode: 'BRANCH' as 'BRANCH' | 'COMMIT',
     sourceRef: 'main',
     reason: '',
@@ -618,13 +627,28 @@ const requestDeploy = async () => {
     }
 };
 
+const validGuideSource = (ref: string) =>
+    gatewayForm.sourceMode === 'BRANCH' ? ref === 'main' : /^[a-f0-9]{40}$/u.test(ref);
+const guideSourceHint = '가이드를 게시할 때는 main 브랜치나 main 이력의 전체 커밋 SHA를 입력해 주세요.';
+
 const requestGatewayDeploy = async () => {
     clearStatus();
     if (!gatewayForm.sourceRef.trim()) return;
-    if (!window.confirm(`Gateway 전체를 ${gatewayForm.sourceRef.trim()} 버전으로 전환하시겠습니까?`)) return;
+    const withDocs = docs.value && gatewayForm.includePlayerDocs;
+    if (withDocs && !validGuideSource(gatewayForm.sourceRef.trim())) {
+        errorMessage.value = guideSourceHint;
+        return;
+    }
+    if (
+        !window.confirm(
+            `Gateway 전체를 ${gatewayForm.sourceRef.trim()} 버전으로 전환하시겠습니까?${withDocs ? ' 플레이어 가이드도 함께 게시합니다.' : ''}`
+        )
+    )
+        return;
     submitting.value = true;
     try {
         const operation = await adminClient.releases.requestGatewayDeploy.mutate({
+            includePlayerDocs: Boolean(withDocs),
             sourceMode: gatewayForm.sourceMode,
             sourceRef: gatewayForm.sourceRef.trim(),
             reason: gatewayForm.reason.trim() || undefined,
@@ -635,6 +659,48 @@ const requestGatewayDeploy = async () => {
         await loadState(true);
     } catch (error) {
         errorMessage.value = error instanceof Error ? error.message : 'Gateway 배포 요청에 실패했습니다.';
+    } finally {
+        submitting.value = false;
+    }
+};
+
+const requestPlayerDocs = async (rollback: boolean) => {
+    clearStatus();
+    const current = docs.value?.active;
+    const previous = docs.value?.previous;
+    const sourceRef = gatewayForm.sourceRef.trim();
+    if (releaseBusy.value || !docs.value) return;
+    const reason = gatewayForm.reason.trim() || undefined;
+    if (rollback && (!current || !previous)) return;
+    if (!rollback && !validGuideSource(sourceRef)) {
+        errorMessage.value = guideSourceHint;
+        return;
+    }
+    const question = rollback
+        ? `플레이어 가이드를 ${shortSha(previous ?? undefined)} 버전으로 복구하시겠습니까?`
+        : `${sourceRef} 버전의 플레이어 가이드만 빌드하고 게시하시겠습니까?`;
+    if (!window.confirm(question)) return;
+    submitting.value = true;
+    try {
+        const operation =
+            rollback && current && previous
+                ? await adminClient.releases.requestPlayerDocsRollback.mutate({
+                      expectedCurrent: current,
+                      previous,
+                      reason,
+                  })
+                : await adminClient.releases.requestPlayerDocsDeploy.mutate({
+                      sourceMode: gatewayForm.sourceMode,
+                      sourceRef,
+                      reason,
+                  });
+        selectedGatewayOperationId.value = operation.id;
+        message.value = rollback
+            ? '플레이어 가이드 복구를 등록했습니다.'
+            : '플레이어 가이드 빌드와 게시를 등록했습니다.';
+        await loadState(true);
+    } catch (error) {
+        errorMessage.value = error instanceof Error ? error.message : '플레이어 가이드 작업을 등록하지 못했습니다.';
     } finally {
         submitting.value = false;
     }
@@ -685,7 +751,14 @@ const cancelGatewayRelease = async (operation: GatewayReleaseOperation) => {
 
 const retryGatewayRelease = async (operation: GatewayReleaseOperation) => {
     clearStatus();
-    if (!window.confirm('같은 고정 커밋으로 Gateway 릴리스를 다시 실행하시겠습니까?')) return;
+    if (
+        !window.confirm(
+            operation.payload?.target === 'PLAYER_DOCS'
+                ? '같은 버전으로 문서 작업을 다시 실행하시겠습니까?'
+                : '같은 고정 커밋으로 Gateway 릴리스를 다시 실행하시겠습니까?'
+        )
+    )
+        return;
     try {
         const retried = await adminClient.releases.retry.mutate({ id: operation.id });
         selectedGatewayOperationId.value = retried.id;
@@ -1585,26 +1658,38 @@ onBeforeUnmount(() => {
                         }}</span>
                     </div>
                 </div>
-                <div class="grid gap-3 md:grid-cols-[auto_1fr_1fr]">
+                <div class="grid grid-cols-1 gap-3 md:grid-cols-[auto_minmax(0,1fr)_minmax(0,1fr)]">
                     <select
                         v-model="gatewayForm.sourceMode"
-                        class="rounded border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm"
+                        aria-label="배포 기준"
+                        class="min-w-0 rounded border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm"
                     >
                         <option value="BRANCH">브랜치</option>
                         <option value="COMMIT">커밋</option>
                     </select>
                     <input
                         v-model="gatewayForm.sourceRef"
-                        class="rounded border border-zinc-700 bg-zinc-950 px-3 py-2 font-mono text-sm"
+                        aria-label="브랜치 또는 전체 커밋 SHA"
+                        class="min-w-0 rounded border border-zinc-700 bg-zinc-950 px-3 py-2 font-mono text-sm"
                         placeholder="main 또는 full commit SHA"
                         data-testid="gateway-source-ref"
                     />
                     <input
                         v-model="gatewayForm.reason"
-                        class="rounded border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm"
+                        aria-label="배포 사유"
+                        class="min-w-0 rounded border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm"
                         placeholder="배포 사유"
                     />
                 </div>
+                <label v-if="docs" class="inline-flex items-center gap-2 text-sm">
+                    <input
+                        v-model="gatewayForm.includePlayerDocs"
+                        type="checkbox"
+                        :disabled="releaseBusy"
+                        data-testid="include-player-docs"
+                    />
+                    Gateway 배포 시 플레이어 가이드 함께 빌드
+                </label>
                 <div class="grid gap-3 md:grid-cols-2">
                     <button
                         class="rounded bg-violet-700 px-4 py-2 font-semibold hover:bg-violet-600 disabled:opacity-40"
@@ -1630,6 +1715,58 @@ onBeforeUnmount(() => {
                         이전 Gateway로 rollback
                     </button>
                 </div>
+                <section v-if="docs" class="space-y-3 border-t border-zinc-700 pt-4" data-testid="player-docs-panel">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <h4 class="font-semibold">플레이어 가이드</h4>
+                        <a
+                            v-if="docs.active"
+                            class="text-sm text-violet-300 underline"
+                            href="/docs/"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            >공개 가이드 열기 ↗</a
+                        >
+                    </div>
+                    <div class="flex flex-wrap gap-x-4 gap-y-1 text-xs text-zinc-400">
+                        <span
+                            >현재
+                            <code class="text-zinc-200">{{
+                                docs.active ? shortSha(docs.active) : '미게시'
+                            }}</code></span
+                        >
+                        <span
+                            >이전
+                            <code class="text-zinc-200">{{ docs.previous ? shortSha(docs.previous) : '-' }}</code></span
+                        >
+                    </div>
+                    <p class="text-sm break-keep text-zinc-300">
+                        위에서 main 브랜치나 main 이력의 커밋을 선택하세요. 문서만 게시하거나 복구해도 게임과 Gateway는
+                        계속 실행됩니다.
+                    </p>
+                    <div class="grid gap-3 md:grid-cols-2">
+                        <button
+                            type="button"
+                            class="rounded bg-teal-800 px-4 py-2 font-semibold hover:bg-teal-700 disabled:opacity-40"
+                            data-testid="request-player-docs-deploy"
+                            :disabled="releaseBusy || !gatewayForm.sourceRef.trim()"
+                            @click="requestPlayerDocs(false)"
+                        >
+                            문서만 빌드 및 게시
+                        </button>
+                        <button
+                            type="button"
+                            class="rounded border border-teal-700 px-4 py-2 font-semibold hover:bg-teal-950 disabled:opacity-40"
+                            data-testid="request-player-docs-rollback"
+                            :disabled="releaseBusy || !docs.previous || !docs.active || docs.previous === docs.active"
+                            @click="requestPlayerDocs(true)"
+                        >
+                            이전 문서로 복구
+                        </button>
+                    </div>
+                </section>
+                <p v-else-if="docs === null" class="text-amber-300">
+                    문서 버전을 읽지 못했습니다. 게시 경로와 파일을 확인해 주세요.
+                </p>
                 <div v-if="gatewayReleaseState?.lastError" class="text-sm text-red-300">
                     {{ gatewayReleaseState.lastError }}
                 </div>
@@ -1718,7 +1855,15 @@ onBeforeUnmount(() => {
                                 <tr class="border-b border-zinc-800 align-top">
                                     <td class="p-2">{{ formatTime(operation.createdAt) }}</td>
                                     <td class="p-2">
-                                        <div>{{ operation.type }}</div>
+                                        <div>
+                                            {{
+                                                operation.payload?.target === 'PLAYER_DOCS'
+                                                    ? operation.type === 'ROLLBACK'
+                                                        ? '문서 복구'
+                                                        : '문서 게시'
+                                                    : operation.type
+                                            }}
+                                        </div>
                                         <div
                                             class="mt-1 truncate font-mono text-[10px] text-zinc-500 sm:hidden"
                                             :title="operation.sourceRef"

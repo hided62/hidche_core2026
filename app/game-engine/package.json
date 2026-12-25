@@ -121,15 +121,15 @@
         "typecheck": "pnpm -w tsc7 -b app/game-engine/tsconfig.json"
     },
     "dependencies": {
-        "@prisma/client": "^7.10.0",
+        "@prisma/client": "^7.10.1",
         "@sammo-ts/common": "workspace:*",
         "@sammo-ts/infra": "workspace:*",
         "@sammo-ts/logic": "workspace:*",
-        "es-toolkit": "^1.43.0",
-        "zod": "^4.3.5"
+        "es-toolkit": "^1.54.0",
+        "zod": "^4.6.7"
     },
     "devDependencies": {
         "tsdown": "^0.23.0",
-        "vitest": "^5.0.1"
+        "vitest": "^5.1.2"
     }
 }

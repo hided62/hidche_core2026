@@ -1,0 +1,66 @@
+:root {
+    --vp-c-brand-1: #086354;
+    --vp-c-brand-2: #11584a;
+    --vp-c-brand-3: #14695a;
+    --vp-c-brand-soft: rgba(21, 127, 106, 0.12);
+    --vp-font-family-base: 'Pretendard', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', sans-serif;
+}
+.dark {
+    --vp-c-brand-1: #7edcc4;
+    --vp-c-brand-2: #16856c;
+    --vp-c-brand-3: #116955;
+}
+.game-link {
+    color: var(--vp-c-brand-1);
+    font-size: 14px;
+    font-weight: 600;
+    margin-left: 12px;
+    padding: 8px 0;
+    white-space: nowrap;
+}
+.game-link:hover {
+    text-decoration: underline;
+}
+.vp-doc :is(h1, h2, h3, p, li, td, th) {
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+}
+.vp-doc :is(h1, h2, h3) {
+    line-height: 1.4;
+}
+.vp-doc td,
+.vp-doc th {
+    min-width: 70px;
+    padding: 8px 10px;
+}
+@media (max-width: 430px) {
+    .VPNavBarTitle .title {
+        font-size: 14px;
+    }
+    .game-link {
+        margin-left: 4px;
+        font-size: 13px;
+    }
+}
+@media (max-width: 360px) {
+    .VPNavBar .wrapper {
+        padding-inline: 12px 4px;
+    }
+    .VPNavBar .VPNavBarTitle .title {
+        font-size: 13px;
+    }
+    .VPNavBar .content-body .VPNavBarHamburger {
+        margin-left: 0;
+    }
+}
+.VPDocAside .VPDocOutlineItem .outline-link {
+    white-space: normal;
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+    line-height: 1.5;
+    padding-block: 5px;
+}
+.turn-demo {
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+}

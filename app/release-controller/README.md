@@ -13,6 +13,12 @@
 5. 두 HTTP endpoint와 세 PM2 process가 모두 준비된 경우에만 현재·이전
    릴리스 상태를 게시합니다. 실패하면 이전 세 프로세스를 복구합니다.
 
+Protocol 3에서 `payload.target === 'PLAYER_DOCS'`인 작업은 별도로 처리합니다.
+정적 모드에서 고정 SHA로 공개 가이드만 빌드하거나 직전 artifact를 복원합니다.
+일반 DEPLOY는 명시적으로 `includePlayerDocs: true`가 지정될 때만 가이드를
+함께 게시합니다. [운영 매뉴얼](../../docs/release-operations.md#플레이어-가이드-게시)에
+Caddy 확인, 실패 시 복구와 업그레이드 순서가 있습니다.
+
 Controller는 PM2 자식으로 실행되지만 자신의 `args=daemon`과 PM2 identity를
 Gateway process 환경에 전달하지 않습니다. 이 값이 frontend 정의를 덮으면 Vite가
 의도한 preview port 대신 기본 개발 port로 실행될 수 있으므로, process `online`

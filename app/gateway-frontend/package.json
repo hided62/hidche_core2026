@@ -19,16 +19,16 @@
     },
     "dependencies": {
         "@sammo-ts/common": "workspace:*",
-        "@trpc/client": "^11.8.1",
-        "@trpc/server": "^11.8.1",
+        "@trpc/client": "^11.37.2",
+        "@trpc/server": "^11.37.2",
         "@vueuse/core": "^13.9.0",
         "date-fns": "^4.1.0",
-        "es-toolkit": "^1.43.0",
+        "es-toolkit": "^1.54.0",
         "mitt": "^3.0.1",
         "pinia": "^3.0.4",
-        "vue": "^3.5.42",
-        "vue-router": "^4.6.4",
-        "zod": "^4.3.5"
+        "vue": "^3.5.48",
+        "vue-router": "^4.6.5",
+        "zod": "^4.6.7"
     },
     "devDependencies": {
         "@sammo-ts/game-api": "workspace:*",
@@ -38,13 +38,13 @@
         "@sammo-ts/logic": "workspace:*",
         "@tailwindcss/vite": "^4.3.3",
         "@types/pg": "^8.21.0",
-        "@vitejs/plugin-vue": "^6.0.9",
+        "@vitejs/plugin-vue": "^6.1.2",
         "autoprefixer": "^10.5.4",
         "pg": "^8.23.0",
-        "postcss": "8.5.26",
+        "postcss": "8.5.35",
         "tailwindcss": "^4.3.3",
         "typescript": "6.0.3",
-        "vite": "^8.3.0",
-        "vue-tsc": "^3.3.9"
+        "vite": "^8.4.5",
+        "vue-tsc": "^3.4.4"
     }
 }

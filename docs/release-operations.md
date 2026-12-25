@@ -448,6 +448,37 @@ transaction의 계산·RNG·write 순서는 바뀌지 않지만 lock 보유 상�
    원인이 없는 상태에서만 마지막 복구 수단으로 `중지` 후 `재개`를 사용합니다. DB
    보존 배포는 health restart 버튼이 아닙니다.
 
+## 플레이어 가이드 게시
+
+정적 frontend 환경에서 전역 `admin.releases.manage` 권한이 있는 관리자가
+`/gateway/admin/releases`를 엽니다. `main` 브랜치 또는 그 이력에 포함된
+40자리 커밋 SHA를 지정하세요. 서버가 원격 이력과 `player-docs` 지원 여부를
+확인하고 요청을 전체 SHA로 고정합니다. 가이드의 Vue 코드도 게임과 같은
+출처에서 실행되므로 검토한 코드만 main에 넣어야 합니다.
+
+- **문서만 빌드 및 게시**는 Gateway 릴리스 큐에 `target=PLAYER_DOCS`인 작업을
+  추가합니다. 빌더는 필요할 때 frozen install 후 `pnpm docs:build:player`를
+  실행합니다. 문서 전용 작업은 migration, PM2 전환, Gateway 활성 SHA 변경,
+  게임 배포를 실행하지 않습니다. 진행·실패·중단·재시도 기록은 같은 화면에 남습니다.
+- **이전 문서로 복구**는 빌드 없이 직전 게시본을 재검증합니다. 요청 후 현재본 또는
+  직전본이 바뀌면 중단하므로 화면을 갱신하고 대상을 다시 확인하세요.
+- **Gateway 배포 시 플레이어 가이드 함께 빌드**를 선택하면 두 빌드를 모두
+  검증한 뒤 전환합니다. 일반 배포와 일괄 업데이트, Gateway rollback은 문서를
+  유지합니다. 함께 배포한 뒤 둘 다 되돌리려면 문서 복구도 별도로 요청합니다.
+
+공개 목차와 검색만 `/docs/`에 게시합니다. 전체판 `docs/.vitepress/dist`를
+공개 볼륨에 복사하지 마세요. 배포 시 정적 파일과 해시, 페이지 목록, 검색 자산,
+스크립트 정책을 확인하고 `docs/current`를 교체합니다. 내부 Caddy에서 홈과
+`time-and-turns`, 앱 JS의 응답 본문 및 `admin-console`의 404를 확인합니다.
+확인이 실패하면 기존 현재본과 직전본을 복원합니다. 읽기 전용 HTTPS 검사는
+`node tools/docs/verify-player.mjs https://sam.hided.net`으로 실행할 수 있습니다.
+결과와 화면은 `test-results/player-guide/`에 남습니다.
+
+첫 설치는 Docker builder의 고정 문서 명령과 내부 Caddy의 `/docs` 경로를 먼저
+준비합니다. 기존 환경은 controller protocol 3으로 [업그레이드](#controller-self-upgrade)한 뒤
+같은 버전의 Gateway를 배포하세요. 처음 게시한 문서가 내부에서 정상 응답하는지
+확인한 후 호스트 Caddy가 이 접두어를 전달하도록 합니다.
+
 ## Gateway 전체 배포
 
 Gateway는 자기 process를 직접 교체하지 않습니다. 관리자 화면에서 `Gateway
@@ -565,8 +596,8 @@ pnpm --filter @sammo-ts/release-controller self-upgrade COMMIT <full-sha>
 `release-manifest.json`의 `controllerProtocol`이 현재 controller가 지원하는
 값보다 높으면 일반 Gateway 배포는 시작 전에 실패합니다. Protocol 2부터
 release-controller가 `GatewayReleaseLog` 진행 로그를 저장하는 것이 계약입니다.
-로그 기능이 포함된 Gateway API/frontend만 먼저 배포하면 화면은 polling하지만
-구형 controller는 로그를 만들 수 있으므로, protocol 변경 commit은 위
+Protocol 3은 문서 전용 작업과 동시 게시 선택을 추가합니다. 구형 controller가
+문서 작업을 Gateway 전체 배포로 해석하지 않도록 protocol 변경 commit은 위
 `self-upgrade`로 controller를 먼저 전환한 뒤 Gateway 배포를 요청해야 합니다.
 명시적인 self-upgrade 경로만 다음 controller protocol의 manifest를 읽을 수 있고,
 schema head·component 검사는 그대로 수행합니다.

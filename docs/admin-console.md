@@ -112,6 +112,11 @@ Gateway 관리자 콘솔은 `/gateway/admin`에서 시작합니다. 공개 로�
   사용하며 외부 release-controller가 실행합니다. 선택한 릴리스 작업의 단계와
   명령 출력을 관리자 화면이 long polling으로 이어 받아 표시하며, 완료된 이력의
   로그도 다시 열 수 있습니다.
+- 정적 배포 환경의 Gateway 릴리스에서 **문서만 빌드 및 게시**를 누르면
+  `main` 또는 그 이력의 전체 SHA로 플레이어 가이드를 갱신합니다.
+  **이전 문서로 복구**는 화면에 표시된 직전 게시본으로 되돌립니다.
+  **Gateway 배포 시 플레이어 가이드 함께 빌드**를 선택한 경우에만 Gateway와
+  가이드를 같은 커밋으로 배포합니다. [게시 절차](./release-operations.md#플레이어-가이드-게시)를 참고하세요.
 - 일괄 업데이트는 `admin.releases.manage`가 있는 경우에만 Gateway를, 각
   `admin.profiles.deploy:<name>` 범위 안의 profile만 선택 대상으로 표시합니다.
   브랜치는 묶음 등록 시 서버에서 한 번 full commit SHA로 해석하며 Gateway를 먼저,
