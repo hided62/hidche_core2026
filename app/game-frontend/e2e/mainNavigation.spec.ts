@@ -602,7 +602,7 @@ const installFixture = async (page: Page | BrowserContext, state: NavigationFixt
         await page.route('**/image/**', handleImageRoute);
         await page.route('https://sam-image.hided.net/game/**', handleImageRoute);
     }
-    await page.route('**/events**', async (route) => {
+    await page.route('**/api/events**', async (route) => {
         await route.abort();
     });
     await page.route('**/gateway/api/navigation', async (route) => {
