@@ -1,0 +1,8 @@
+{
+    "extends": "../app/game-frontend/tsconfig.json",
+    "compilerOptions": {
+        "noEmit": true,
+        "types": ["node"]
+    },
+    "include": ["user/**/*.vue", "user/guide/**/*.ts", ".vitepress/theme/index.ts", "../app/game-frontend/src/env.d.ts"]
+}

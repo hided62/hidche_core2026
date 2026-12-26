@@ -1,4 +1,5 @@
 node_modules
+docs/user/.generated
 dist
 legacy
 pnpm-lock.yaml

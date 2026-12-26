@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { chromium } from '@playwright/test';
 import { pages } from './player-config.mjs';
+import { verifyCatalogSearch, verifyExercises, verifyGuideLookup } from './verify-interactions.mjs';
 
 const origin = new URL(process.argv[2] || 'http://127.0.0.1:32180').origin;
 const output = process.argv[3] || 'test-results/player-guide';
@@ -19,24 +20,33 @@ const snapshot = async (page, name) => {
         overflow: document.documentElement.scrollWidth - innerWidth,
         elements: [
             ...document.querySelectorAll(
-                '.VPNavBarTitle, .game-link, .VPDoc h1, .turn-demo, .demo-slot, .turn-demo button, .turn-demo select, .city-demo, .city-demo button, .city-demo [data-city-progress], .city-demo [role=status]'
+                '.VPNavBarTitle, .game-link, .VPDoc h1, .guide-hero, .guide-ui, .guide-ui :is(button, input, select, summary, svg, [role=status]), .comparison, .catalog-row, .demo-slot, .city-demo, .city-demo button, .city-demo [data-city-progress], .city-demo [role=status]'
             ),
-        ].map((el) => {
-            const style = getComputedStyle(el);
-            return {
-                tag: el.tagName,
-                text: el.innerText,
-                rect: el.getBoundingClientRect().toJSON(),
-                font: style.font,
-                display: style.display,
-                color: style.color,
-                cursor: style.cursor,
-                outline: style.outline,
-                align: style.alignItems,
-                background: style.backgroundColor,
-                opacity: style.opacity,
-            };
-        }),
+        ]
+            .filter((el) => el.getClientRects().length > 0)
+            .map((el) => {
+                const style = getComputedStyle(el);
+                return {
+                    tag: el.tagName,
+                    text: el.innerText?.slice(0, 200),
+                    rect: el.getBoundingClientRect().toJSON(),
+                    font: style.font,
+                    display: style.display,
+                    color: style.color,
+                    cursor: style.cursor,
+                    outline: style.outline,
+                    align: style.alignItems,
+                    background: style.backgroundColor,
+                    opacity: style.opacity,
+                    state: ['hover', 'focus', 'focus-visible', 'active', 'disabled', 'checked'].filter((selector) =>
+                        el.matches(':' + selector)
+                    ),
+                    pressed: el.getAttribute('aria-pressed'),
+                    value: el.value,
+                    pointer: style.pointerEvents,
+                    transition: style.transition,
+                };
+            }),
         images: [...document.images].map((img) => ({
             width: img.naturalWidth,
             height: img.naturalHeight,
@@ -62,6 +72,7 @@ const attach = (page) => {
 try {
     const page = await browser.newPage({
         locale: 'ko-KR',
+        timezoneId: 'Asia/Seoul',
         viewport: { width: 1280, height: 900 },
         deviceScaleFactor: 1,
     });
@@ -119,12 +130,17 @@ try {
     await hit.click();
     await page.waitForURL('**/docs/time-and-turns#*');
     assert.equal((await page.reload()).status(), 200);
+    await verifyCatalogSearch(page, origin);
     for (const width of [1280, 390, 320]) {
+        await page.emulateMedia({ colorScheme: width === 320 ? 'dark' : 'light' });
         await page.setViewportSize({ width, height: width === 1280 ? 900 : 800 });
+        await verifyExercises(page, origin, width, snapshot);
+        await verifyGuideLookup(page, origin, width, snapshot);
         await page.goto(origin + '/docs/command-catalog.generated');
         const catalog = page.locator('.vp-doc');
         const tables = catalog.locator('table');
         assert.equal(await tables.count(), 2);
+        assert.equal(await tables.locator('a[href*="/commands-and-timing#"]').count(), 70);
         assert.ok(await tables.evaluateAll((nodes) => nodes.every((table) => table.scrollWidth <= table.clientWidth)));
         const basic = (await tables.allInnerTexts()).join(' ');
         assert.match(basic, /농지 개간/);
@@ -194,9 +210,15 @@ try {
             await page.waitForURL('**/docs/glossary');
         }
     }
+    assert.deepEqual(
+        await page.evaluate(() =>
+            [...Object.keys(localStorage), ...Object.keys(sessionStorage)].filter((key) => !key.startsWith('vitepress'))
+        ),
+        []
+    );
     assert.deepEqual(report.errors, []);
     console.log(
-        `Verified ${report.pages.length} pages, ${report.links} links, search, mobile navigation, command catalog, city development and turn queue on ${origin}`
+        `Verified ${report.pages.length} pages, ${report.links} links, keyboard search, mobile navigation, catalogs and practice exercises on ${origin}`
     );
 } finally {
     await fs.writeFile(path.join(output, 'report.json'), JSON.stringify(report, null, 2));

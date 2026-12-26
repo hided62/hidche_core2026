@@ -70,8 +70,10 @@ const parseCommand = async (scope, key) => {
         );
     }
 
+    const suffix = key === 'cr_건국' ? '-거울세계' : '';
     return {
         key,
+        id: `${scope.id}-${actionName.replaceAll(' ', '')}${suffix}`,
         name: actionName,
         category,
         needsInput: reqArg === 'true',
@@ -99,13 +101,16 @@ const readScenario = (id) =>
         JSON.parse(await fs.readFile(path.join(workspaceRoot, 'resources/scenario', resource), 'utf8'))
     );
 
+const commandLink = ({ name, id, duration }) =>
+    `[${escapeCell(duration === '1턴' ? name : `${name}(${duration})`)}](./commands-and-timing.md#${id})`;
+
 const renderMenu = (groups, commands) => {
     const rows = Object.entries(groups).map(([category, keys]) => {
         const entries = keys.map((key) => commands.get(key));
         const column = (needsInput) =>
             entries
                 .filter((command) => command.needsInput === needsInput)
-                .map(({ name, duration }) => escapeCell(duration === '1턴' ? name : `${name}(${duration})`))
+                .map(commandLink)
                 .join(', ') || '—';
         return `| ${category} | ${column(false)} | ${column(true)} |`;
     });
@@ -128,7 +133,7 @@ ${rows.join('\n')}
 :::`;
 };
 
-export const generateCommandReference = async (outputPath, { player = false } = {}) => {
+export const collectCommandReference = async () => {
     const defaults = JSON.parse(await fs.readFile('resources/turn-commands/default.json', 'utf8'));
     const menu = await fs.readFile('app/game-api/src/turns/commandTable.ts', 'utf8');
     const small = await readScenario(1);
@@ -144,8 +149,13 @@ export const generateCommandReference = async (outputPath, { player = false } = 
         if (!override) assert.deepEqual([...ordered].sort(), [...defaults[scope.id]].sort(), scope.title);
         assert.equal(new Set(ordered).size, ordered.length, scope.title);
         for (const key of ordered) assert.ok(byKey.has(key), `등록되지 않은 명령: ${key}`);
-        generated.push({ scope, commands, byKey, count: ordered.length, table: renderMenu(groups, byKey) });
+        generated.push({ scope, commands, byKey, groups, count: ordered.length, table: renderMenu(groups, byKey) });
     }
+    return { small, generated };
+};
+
+export const generateCommandReference = async (outputPath, { player = false } = {}) => {
+    const { small, generated } = await collectCommandReference();
     const [general, nation] = generated;
     const research = (await readScenario(912)).const.availableChiefCommand.연구;
     const researchByDuration = Map.groupBy(
@@ -153,7 +163,10 @@ export const generateCommandReference = async (outputPath, { player = false } = 
         (command) => command.duration
     );
     const researchList = [...researchByDuration]
-        .map(([turns, commands]) => `- **${turns} 연속** · ${commands.map((command) => command.name).join(', ')}`)
+        .map(
+            ([turns, commands]) =>
+                `- **${turns} 연속** · ${commands.map(({ name, id }) => `[${name}](./commands-and-timing.md#${id})`).join(', ')}`
+        )
         .join('\n');
 
     const markdown = `---
@@ -165,7 +178,7 @@ ${player ? '' : '<!-- 이 파일은 tools/docs/generate-command-reference.mjs가
 
 **${small.title}** 기준 · [장수 명령](#general) · [국가 명령](#nation) · [시나리오별 차이](#special)
 
-괄호는 완료까지 필요한 턴 수입니다. 표시가 없으면 기본 1턴입니다.
+이름을 누르면 명령의 용도와 조건을 볼 수 있습니다. 괄호는 완료에 필요한 턴 수이며, 표시가 없으면 1턴입니다.
 [실행 조건](./commands-and-timing.md)은 신분과 자원, 시기에 따라 달라집니다.
 
 ## 장수 커맨드 · ${general.count}개 {#general}
@@ -190,15 +203,15 @@ ${nation.table}
 
 ### 무작위 세계
 
-- 장수의 **무작위 도시 건국**이 일반 건국을 대신합니다. 건국할 도시는 조건에 맞는 후보 중에서 정해집니다.
-- 국가의 **무작위 수도 이전(${nation.byKey.get('che_무작위수도이전').duration})**은 남은 횟수가 있을 때 공백지 중 한 곳으로 수도를 옮깁니다. 기존 **천도**도 있습니다.
+- 장수의 ${commandLink(general.byKey.get('che_무작위건국'))}이 일반 건국을 대신합니다. 건국할 도시는 조건에 맞는 후보 중에서 정해집니다.
+- 국가의 ${commandLink(nation.byKey.get('che_무작위수도이전'))}은 남은 횟수가 있을 때 공백지 중 한 곳으로 수도를 옮깁니다. 기존 **천도**도 있습니다.
 
 ### 거울세계
 
-- 장수의 **맹훈련**은 훈련과 사기를 함께 올립니다. **건국**은 이름이 같지만 현재 도시가 공백지인지 확인합니다.
-- 국가의 **인구이동**은 보급이 이어진 인접 아군 도시로 주민을 옮깁니다. **증축·감축**은 목록에서 빠집니다.
+- 장수의 ${commandLink(general.byKey.get('cr_맹훈련'))}은 훈련과 사기를 함께 올립니다. ${commandLink(general.byKey.get('cr_건국'))}은 이름이 같지만 현재 도시가 공백지인지 확인합니다.
+- 국가의 ${commandLink(nation.byKey.get('cr_인구이동'))}은 보급이 이어진 인접 아군 도시로 주민을 옮깁니다. **증축·감축**은 목록에서 빠집니다.
 
-### 다병종 {#research}
+### 다병종의 국가 연구 {#research}
 
 다병종의 국가 명령에는 **병종 연구**가 있습니다. 장수의 내정 명령인 **기술 연구**와 구분하세요.
 같은 연구를 완료 턴까지 연속으로 진행해야 합니다.

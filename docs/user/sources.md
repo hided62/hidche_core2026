@@ -1,9 +1,22 @@
 # 자료와 확인 범위
 
-이 안내서는 공개 게시판의 말과 경험을 처음 참가하는 사람의 언어로 풀고,
-현재 게임 규칙은 Core 코드와 대조했습니다. 조사일은 **2026-09-29**입니다.
-게시판 글은 역사적 경험·제안의 근거이며, 현재 설정이나 공식 운영 규정의 증명은
-아닙니다. 서버 공지와 실제 화면의 조건을 먼저 확인하세요.
+이 가이드의 기본 규칙은 **공백지 소형**을 기준으로 합니다. 실제 기수의 공지와 게임 화면에서
+현재 적용되는 조건을 먼저 확인하세요. 아래 게시판 자료는 2026년 9월 29일에 조사한
+경험담과 전략의 배경입니다. 작성 당시의 규칙과 현재 규칙이 다를 수 있습니다.
+
+## 도감과 연습의 범위
+
+- [시나리오 비교](./scenarios.md)는 가이드가 만들어질 때 각 시나리오의 설정과 공통 설정을 합쳐 읽습니다.
+  현재 개설된 서버 목록이나 접속 인원은 표시하지 않습니다.
+- [커맨드 이름과 턴 수](./command-catalog.generated.md)는 게임의 명령표와 시나리오별 목록을 따릅니다.
+  [명령 찾기](./commands-and-timing.md#lookup)의 설명은 실행할 때 확인할 사항을 요약합니다.
+  특정 장수의 현재 가능 여부나 소모량은 게임 안에서 확인하세요.
+- [성격](./personalities.md)·[특기](./traits.md)·[국가 성향](./national-traits.md)·[장비](./equipment.md)·
+  [병종](./troops.md)의 이름과 기본 설명은 같은 버전의 게임 자료에서 가져옵니다. 시나리오가 바뀌면
+  획득 가능한 장비, 특기 후보와 모집할 병종도 달라질 수 있습니다.
+- [첫 접속](./first-session.md), [병력 모집](./recruitment.md), [세수](./income-and-technology.md),
+  [보급](./map-and-supply.md), [수비](./battle-report.md) 연습은 예시 장수와 도시를 사용합니다.
+  실제 장수의 정보는 불러오지 않으며, 게임에 명령을 보내지 않습니다.
 
 ## 게시판에서 읽은 자료
 
@@ -42,16 +55,20 @@
 다음은 문서 편집자·개발자를 위한 근거입니다. 게임을 하기 위해 코드를 읽을
 필요는 없습니다. 경로는 `core2026` 저장소 기준입니다.
 
-| 내용                                           | 확인 위치                                                                                 |
-| ---------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| 모병·훈련·사기·이동·출병의 입력과 실행 조건    | `packages/logic/src/actions/turn/general/`, 생성 커맨드 목록                              |
-| 출병 보호 기간                                 | `che_출병.ts`의 예약·실행 constraint, `packages/logic/src/constraints/misc.ts`            |
-| 수도와 소유 도시 연결에 따른 보급·고립 손실    | `app/game-engine/src/turn/monthlyCitySupplyAction.ts`                                     |
-| 주둔·같은 국가 장수 위치·첩보에 따른 도시 정보 | `app/game-api/src/router/world/index.ts`의 `getCurrentCity`                               |
-| 세율 5%·30%의 내정·민심·인구 비교              | `app/game-engine/src/turn/monthlySemiAnnualAction.ts`                                     |
-| 세율에 비례하는 수입                           | `packages/logic/src/economy/nationIncome.ts`, `app/game-engine/src/turn/incomeHandler.ts` |
-| 적용 세율 확정                                 | `app/game-engine/src/turn/nationTurnMonthlyHandler.ts`, `nationTaxRate.ts`                |
-| 수비 설정의 표시와 선택지                      | `app/game-frontend/src/views/MyPageView.vue`                                              |
+| 내용                                           | 확인 위치                                                                                                          |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| 모병·훈련·사기·이동·출병의 입력과 실행 조건    | `packages/logic/src/actions/turn/general/`, 생성 커맨드 목록                                                       |
+| 출병 보호 기간                                 | `che_출병.ts`의 예약·실행 constraint, `packages/logic/src/constraints/misc.ts`                                     |
+| 수도와 소유 도시 연결에 따른 보급·고립 손실    | `app/game-engine/src/turn/monthlyCitySupplyAction.ts`                                                              |
+| 주둔·같은 국가 장수 위치·첩보에 따른 도시 정보 | `app/game-api/src/router/world/index.ts`의 `getCurrentCity`                                                        |
+| 세율 5%·30%의 내정·민심·인구 비교              | `app/game-engine/src/turn/monthlySemiAnnualAction.ts`                                                              |
+| 세율에 비례하는 수입                           | `packages/logic/src/economy/nationIncome.ts`, `app/game-engine/src/turn/incomeHandler.ts`                          |
+| 적용 세율 확정                                 | `app/game-engine/src/turn/nationTurnMonthlyHandler.ts`, `nationTaxRate.ts`                                         |
+| 수비 설정의 표시와 선택지                      | `app/game-frontend/src/views/MyPageView.vue`                                                                       |
+| 도감·시나리오·명령 비교와 항목별 검색          | `tools/docs/guide/`, `tools/docs/command-reference.mjs`, `tools/docs/guide-search.mjs`                             |
+| 장수 능력치·명령 예약·병력 입력                | `app/game-frontend/src/utils/generalStats.ts`와 `components/command/`의 `commandQueue.ts`, `RecruitmentAmount.vue` |
+| 수비 순서·병량 소모                            | `packages/logic/src/war/engine.ts`, `packages/logic/src/war/units/general.ts`                                      |
+| 실제 메뉴와 접근 조건                          | `resources/navigation.json`과 `app/game-frontend/src/components/main/mainNavigation.ts`                            |
 
 “장수 이동으로 도시 정보 밝히기”는 현재 조회·이동 코드로 확인했습니다. 직접
 설명하는 게시판 원문은 이번 표본에서 확보하지 못했습니다. “모병양파”는 게시판의
@@ -59,6 +76,10 @@
 30%를 권장하는 공략을 발견한 것으로 표시하지 않았습니다.
 
 ## 안내서를 고칠 때
+
+공백지 소형의 설명과 다른 시나리오의 추가·제외 사항을 구분합니다. `pnpm docs:generate`로
+자료를 다시 만든 다음 `pnpm docs:test`, `pnpm docs:typecheck`와 두 판의 빌드를 확인하세요.
+시나리오의 짧은 소개는 `tools/docs/guide/scenario-notes.ts`, 명령 설명은 `command-notes.ts`에 있습니다.
 
 새 용어는 원문에서 어떤 상황에 쓰였는지 보고, 뜻·행동·조건·손해를 함께 적습니다.
 규칙 숫자는 현재 코드와 서버 설정을 확인하고, 경험담의 효율 배수나 오래된 운영

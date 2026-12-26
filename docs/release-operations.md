@@ -455,6 +455,20 @@ transaction의 계산·RNG·write 순서는 바뀌지 않지만 lock 보유 상�
 확인하고 요청을 전체 SHA로 고정합니다. 가이드의 Vue 코드도 게임과 같은
 출처에서 실행되므로 검토한 코드만 main에 넣어야 합니다.
 
+### 도감과 연습이 추가된 판으로 전환할 때
+
+최초 게시 전에 `playerGuidePages.ts`의 확장된 공개 목록과 이전 목록을 모두
+검증하는 **release-controller부터 갱신**하세요. 이전 controller는 새 HTML을
+허용하지 않습니다. [controller 갱신](#controller-self-upgrade) 후 문서만 빌드하고
+게시할 수 있습니다. 이 변경으로 게임 서버의 재시작이나 DB 변경이 필요하지 않습니다.
+
+현재 검증기는 새 22쪽 전체와 종전 11쪽 전체를 각각 허용합니다. 중간에 일부만
+복사한 판이나 HTML과 `hashmap.json`의 페이지 목록이 다른 판은 거부합니다.
+이전 판으로 복구한 후에는 해당 판의 검증 명령을 사용하세요. 현재 Chromium 검증은
+새 도감과 연습 화면이 있는 것을 전제로 합니다.
+
+### 문서 게시와 복구 작업
+
 - **문서만 빌드 및 게시**는 Gateway 릴리스 큐에 `target=PLAYER_DOCS`인 작업을
   추가합니다. 빌더는 필요할 때 frozen install 후 `pnpm docs:build:player`를
   실행합니다. 문서 전용 작업은 migration, PM2 전환, Gateway 활성 SHA 변경,

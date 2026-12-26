@@ -1,17 +1,30 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
+import {
+    amplifyPattern,
+    extractPattern,
+    moveQueueRange,
+} from '../../app/game-frontend/src/components/command/commandQueue';
+import type { CommandPatternEntry } from '../../app/game-frontend/src/components/command/types';
+import GuidePanel from './guide/GuidePanel.vue';
 
 const choices = ['모병', '훈련', '사기 진작', '농지 개간', '휴식'];
-const initial = () => choices.slice(0, 3);
+const initial = () => [...choices.slice(0, 3), '휴식', '휴식', '휴식'];
 const queue = ref(initial());
 const elapsed = ref(0);
 const lastTurn = ref('');
+const advanced = ref(false);
+const selected = ref<number[]>([]);
+const clipboard = ref<CommandPatternEntry[]>([]);
+const feedback = ref('');
 const times = computed(() =>
-    queue.value.map((_, index) => {
+    queue.value.slice(0, advanced.value ? 6 : 3).map((_, index) => {
         const minute = (14 * 60 + 3 + (elapsed.value + index) * 10) % 1440;
         return [Math.floor(minute / 60), minute % 60].map((part) => String(part).padStart(2, '0')).join(':');
     })
 );
+const selection = computed(() => selected.value.toSorted((a, b) => a - b));
+const rows = computed(() => queue.value.map((action, index) => ({ action, index, args: {} })));
 
 function moveUp(index: number): void {
     if (index < 1 || index >= queue.value.length) return;
@@ -24,28 +37,74 @@ function advance(): void {
     lastTurn.value = `${times.value[0]} · ${queue.value[0]} 순서가 지났습니다.`;
     queue.value = [...queue.value.slice(1), '휴식'];
     elapsed.value += 1;
+    selected.value = [];
+    feedback.value = '';
+}
+
+function toggleMode() {
+    advanced.value = !advanced.value;
+    selected.value = advanced.value ? [0, 1] : [];
+    feedback.value = '';
+}
+
+function edit(operation: '복사하기' | '붙여넣기' | '반복하기' | '지우고 당기기' | '뒤로 밀기') {
+    const indexes = selection.value;
+    if (!indexes.length) return;
+    const pattern = extractPattern(rows.value, indexes);
+    if (operation === '복사하기') {
+        clipboard.value = pattern;
+    } else {
+        const size = queue.value.length;
+        const entries =
+            operation === '반복하기'
+                ? amplifyPattern(pattern, times.value.map((_, index) => index).slice(indexes[0]), size)
+                : operation === '붙여넣기'
+                  ? amplifyPattern(clipboard.value, indexes, size)
+                  : moveQueueRange(rows.value, indexes, operation === '뒤로 밀기' ? 'push' : 'pull');
+        for (const { turnList, action } of entries) {
+            for (const index of turnList) queue.value[index] = action;
+        }
+    }
+    feedback.value = `${indexes.map((index) => index + 1).join(', ')}번째 칸 · ${operation} 완료`;
+    selected.value = [];
 }
 
 function reset(): void {
     queue.value = initial();
     elapsed.value = 0;
     lastTurn.value = '';
+    advanced.value = false;
+    selected.value = [];
+    clipboard.value = [];
+    feedback.value = '';
 }
 </script>
 
 <template>
-    <section class="turn-demo vp-raw" aria-label="예턴 연습">
-        <div class="demo-heading">
-            <strong>예턴 연습</strong>
-            <span>10분 간격 · 3칸 예시</span>
-        </div>
+    <GuidePanel
+        class="turn-demo"
+        title="예턴 연습"
+        :caption="`10분 간격 · ${times.length}칸 예시`"
+        reset="처음으로"
+        @reset="reset"
+    >
         <div class="demo-slots">
             <div v-for="(time, index) in times" :key="index" class="demo-slot">
-                <time :datetime="time">{{ time }}</time>
+                <label>
+                    <input
+                        v-if="advanced"
+                        v-model="selected"
+                        type="checkbox"
+                        :value="index"
+                        :aria-label="`${index + 1}번째 칸 선택`"
+                    />
+                    <time :datetime="time">{{ time }}</time>
+                </label>
                 <select v-model="queue[index]" :aria-label="`${index + 1}번째 명령`">
                     <option v-for="choice in choices" :key="choice">{{ choice }}</option>
                 </select>
                 <button
+                    v-if="!advanced"
                     type="button"
                     :disabled="index === 0"
                     :aria-label="`${index + 1}번째 명령을 위로`"
@@ -55,111 +114,75 @@ function reset(): void {
                 </button>
             </div>
         </div>
-        <div class="demo-actions">
-            <button type="button" class="advance" @click="advance">한 턴 진행</button>
-            <button type="button" @click="reset">처음으로</button>
+        <div v-if="advanced" class="guide-block">
+            <strong>선택한 턴을</strong>
+            <div class="guide-actions">
+                <button
+                    v-for="option in ['복사하기', '붙여넣기', '반복하기', '지우고 당기기', '뒤로 밀기'] as const"
+                    :key="option"
+                    type="button"
+                    :disabled="!selected.length || (option === '붙여넣기' && !clipboard.length)"
+                    @click="edit(option)"
+                >
+                    {{ option }}
+                </button>
+            </div>
+            <div class="guide-hint" aria-live="polite">
+                {{ feedback || '첫 두 칸을 선택해 두었습니다. 반복하기를 눌러 보세요.' }}
+                {{ selected.length }}칸 선택 중
+            </div>
         </div>
-        <div class="demo-result" role="status">
+        <div class="guide-actions">
+            <button type="button" class="guide-main" @click="advance">한 턴 진행</button>
+            <button type="button" @click="toggleMode">{{ advanced ? '일반 모드' : '고급 모드' }}</button>
+        </div>
+        <div class="guide-status" role="status">
             <div v-if="lastTurn">{{ lastTurn }}</div>
             다음 차례는 <b>{{ times[0] }} · {{ queue[0] }}</b
             >입니다.
         </div>
-        <small>순서만 연습합니다. 실제 게임에 저장되거나 자원이 바뀌지 않습니다.</small>
-    </section>
+        <div class="guide-hint">
+            일반 모드에는 앞 3칸만 보입니다. 순서와 편집만 연습하며 실제 게임에 저장되거나 자원이 바뀌지 않습니다.
+        </div>
+    </GuidePanel>
 </template>
 
 <style scoped>
-.turn-demo {
-    margin: 20px 0 24px;
-    border: 1px solid var(--vp-c-divider);
-    border-radius: 12px;
-    padding: 16px;
-    background: var(--vp-c-bg-soft);
-    color: var(--vp-c-text-1);
-    font-size: 15px;
-}
-.demo-heading,
-.demo-actions,
-.demo-slot {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-}
-.demo-heading {
-    justify-content: space-between;
-    flex-wrap: wrap;
-}
-.demo-heading span,
-small {
-    color: var(--vp-c-text-2);
-    font-size: 13px;
-}
 .demo-slots {
     display: grid;
     gap: 8px;
     margin: 14px 0;
 }
+.demo-slot,
+.demo-slot label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
 .demo-slot time {
-    font-variant-numeric: tabular-nums;
     font-weight: 600;
-    min-width: 50px;
+    min-width: 46px;
 }
 .demo-slot:first-child time {
-    color: var(--vp-c-brand-1);
+    color: var(--guide-accent);
 }
-.turn-demo button,
-.turn-demo select {
-    border-radius: 7px;
-    padding: 6px 12px;
-    border: 1px solid var(--vp-c-divider);
-    background: var(--vp-c-bg);
-    color: var(--vp-c-text-1);
-    min-height: 40px;
-    cursor: pointer;
-    white-space: nowrap;
-}
-.turn-demo select {
-    appearance: auto;
+.guide-ui .demo-slot select {
     flex: 1;
-    min-width: 0;
-    font-size: 16px;
+    margin: 0;
+    padding-inline: 5px;
 }
-.turn-demo button:disabled {
-    opacity: 0.45;
-    cursor: default;
+.guide-ui .demo-slot button {
+    white-space: nowrap;
+    padding-inline: 8px;
 }
-.turn-demo button:not(:disabled):hover,
-.turn-demo select:hover {
-    border-color: var(--vp-c-brand-1);
-}
-.turn-demo :is(select, button):focus-visible {
-    outline: 2px solid var(--vp-c-brand-1);
-    outline-offset: 2px;
-}
-.turn-demo button.advance {
-    background: var(--vp-button-brand-bg);
-    color: var(--vp-button-brand-text);
-    border-color: transparent;
-    font-weight: 600;
-}
-.turn-demo button.advance:hover {
-    background: var(--vp-button-brand-hover-bg);
-}
-.demo-result {
-    margin-top: 12px;
-}
-small {
-    display: block;
-    line-height: 1.65;
-    margin-top: 6px;
-}
-@media (max-width: 400px) {
-    .turn-demo {
-        padding: 12px;
-    }
-    .turn-demo button,
-    .turn-demo select {
-        padding: 5px 8px;
-    }
+.guide-ui .demo-slot input {
+    appearance: auto;
+    width: 20px;
+    height: 20px;
+    min-height: 20px;
+    margin: 0;
+    padding: 0;
+    accent-color: var(--guide-accent);
+    cursor: pointer;
 }
 </style>
