@@ -962,7 +962,12 @@ describeDb('scenario database seed', () => {
                     meta: {
                         killturn: 100,
                         autorun_limit: 9999,
-                        personalStrategy: { energy: 44, guardTurns: 0, lastMonth: -1 },
+                        personalStrategy: {
+                            energy: prepaid ? 196 : 44,
+                            guardTurns: 0,
+                            attackTurns: prepaid ? 1 : 0,
+                            lastMonth: -1,
+                        },
                     },
                 },
             });
@@ -1029,7 +1034,10 @@ describeDb('scenario database seed', () => {
             ]);
             const farmAfter = world.getCityById(farm.id)!.agriculture;
             expect(farmAfter).toBeGreaterThan(100);
-            expect(world.getGeneralById(3)?.meta.personalStrategy).toMatchObject({ energy: 0 });
+            expect(world.getGeneralById(3)?.meta.personalStrategy).toMatchObject({
+                energy: prepaid ? 200 : 0,
+                attackTurns: 0,
+            });
             expect(logs.filter((text) => text.includes('비책 「응전」 소진'))).toEqual([
                 expect.stringContaining('이번 방어전 받는 피해 −20% · 주는 피해 +20%'),
             ]);
@@ -1059,7 +1067,7 @@ describeDb('scenario database seed', () => {
                 expect(await db.logEntry.count({ where: { text: { contains: '비책 「' } } })).toBe(0);
                 expect((await db.city.findUniqueOrThrow({ where: { id: farm.id } })).agriculture).toBe(100);
                 expect((await db.general.findUniqueOrThrow({ where: { id: 3 } })).meta).toMatchObject({
-                    personalStrategy: { energy: 44 },
+                    personalStrategy: { energy: prepaid ? 196 : 44, attackTurns: prepaid ? 1 : 0 },
                 });
                 expect(await db.generalTurn.findFirst({ where: { generalId: 3, turnIdx: 0 } })).toMatchObject({
                     actionCode: '휴식',
@@ -1125,8 +1133,14 @@ describeDb('scenario database seed', () => {
                 })
             ).toBe(1);
             expect(reloaded.snapshot.generals.find((row) => row.id === 3)?.meta.personalStrategy).toMatchObject({
-                energy: 0,
+                energy: prepaid ? 200 : 0,
+                attackTurns: 0,
             });
+            expect(
+                await db.logEntry.count({
+                    where: { generalId: 3, text: { contains: '비책 「맹공」 만료 · 기력 48 환급' } },
+                })
+            ).toBe(prepaid ? 1 : 0);
             expect(reloaded.snapshot.cities.find((row) => row.id === farm.id)?.agriculture).toBe(farmAfter);
             expect(store.getGeneralTurn(3, 0)).toEqual({ action: '휴식', args: {} });
         } finally {

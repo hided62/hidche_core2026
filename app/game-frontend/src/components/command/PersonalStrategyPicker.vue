@@ -33,7 +33,7 @@ const guardEffect = computed(
 const description = (key: PersonalStrategy): string => {
     switch (key) {
         case 'attack':
-            return `발동 턴 포함 ${ATTACK_TURNS}턴 내 첫 출병 · 장수·성벽에 주는 피해 +${props.status.attackPercent}%`;
+            return `발동 턴 포함 ${ATTACK_TURNS}턴 내 첫 출병 · 장수·성벽에 주는 피해 +${props.status.attackPercent}% · 출병 없이 만료 시 기력 전액 환급`;
         case 'guard':
             return `${GUARD_TURNS}턴 내 첫 방어전 · ${guardEffect.value}`;
         case 'domestic':
@@ -73,7 +73,7 @@ const description = (key: PersonalStrategy): string => {
                 <div>
                     {{ STRATEGY_LABEL.attack }} · {{ ATTACK_TURNS }}턴 내 첫 출병<br />장수·성벽 피해 +{{
                         status.attackPercent
-                    }}%
+                    }}% · 만료 시 전액 환급
                 </div>
                 <div>{{ STRATEGY_LABEL.guard }} · {{ GUARD_TURNS }}턴 내 첫 방어전<br />{{ guardEffect }}</div>
                 <div>

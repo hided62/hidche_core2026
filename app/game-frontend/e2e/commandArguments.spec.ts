@@ -5489,14 +5489,14 @@ for (const width of [1000, 500]) {
                 await expect(strategy).toContainText('기력 96 / 200 · 1회 48');
                 await expect(strategy.getByRole('button')).toHaveText(['맹공', '응전', '독려', '비책만 취소']);
                 await expect(strategy.locator('.strategy-effects > div').first()).toHaveText(
-                    '맹공 · 5턴 내 첫 출병장수·성벽 피해 +25%'
+                    '맹공 · 5턴 내 첫 출병장수·성벽 피해 +25% · 만료 시 전액 환급'
                 );
                 await expect(strategy).toContainText('응전 · 3턴 내 첫 방어전');
                 await expect(strategy).toContainText('받는 피해 −20% · 주는 피해 +20%');
                 const attack = strategy.getByRole('button', { name: '맹공', exact: true });
                 await expect(attack).toHaveAttribute(
                     'title',
-                    '발동 턴 포함 5턴 내 첫 출병 · 장수·성벽에 주는 피해 +25%'
+                    '발동 턴 포함 5턴 내 첫 출병 · 장수·성벽에 주는 피해 +25% · 출병 없이 만료 시 기력 전액 환급'
                 );
                 await expect(strategy.getByRole('button', { name: '독려', exact: true })).toBeEnabled();
                 await expect(strategy).toContainText('자율행동 포함');
@@ -5724,6 +5724,7 @@ test.describe('personal strategy · mobile card', () => {
         [192, 4, 0, '최대치까지 2개월'],
         [199, 1, 0, '최대치까지 1개월'],
         [200, 4, 0, '기력 회복 완료'],
+        [248, 4, 0, '환급으로 상한 초과 · 기력 200 미만에서 회복 재개'],
     ] as const) {
         test(`기력 ${energy}`, async ({ page }, info) => {
             await install(page, false, commandTable, 1, undefined, false, 5, {
@@ -5735,7 +5736,7 @@ test.describe('personal strategy · mobile card', () => {
             await page.goto(gamePath('/'));
             const grid = page.locator('[data-general-information-panel]:visible .general-basic-grid').first();
             const trigger = grid.locator('[data-rich-tooltip="personal-strategy"]');
-            await expect(trigger.getByRole('meter')).toHaveAttribute('aria-valuemax', '200');
+            await expect(trigger.getByRole('meter')).toHaveAttribute('aria-valuemax', String(Math.max(200, energy)));
             await expect(trigger).toHaveText(
                 `${energy}${guardTurns ? '' : '/200'}(${Math.floor(energy / 48)}회)${guardTurns ? '응전 3턴' : ''}`
             );

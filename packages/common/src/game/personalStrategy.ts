@@ -10,6 +10,10 @@ export const formatPersonalStrategyName = (key: PersonalStrategy): string => `�
 
 export const ATTACK_TURNS = 5;
 export const GUARD_TURNS = 3;
+
+// 월 회복은 상한까지만 적용하고 맹공 환급으로 넘친 기력은 소비할 때까지 보존한다.
+export const recoverStrategyEnergy = (energy: number, amount: number, capacity: number): number =>
+    energy >= capacity ? energy : Math.min(capacity, energy + amount);
 export const STRATEGY_DOMESTIC_ACTIONS = [
     'che_상업투자',
     'che_농지개간',

@@ -13,6 +13,7 @@ const guard = computed(() => (props.status.guardTurns ? `${STRATEGY_LABEL.guard}
 const summary = computed(() => `기력 ${props.status.energy}/${props.status.capacity} · 비책 ${uses.value}회분`);
 const remaining = computed(() => {
     const { energy, monthlyCharge, cost, capacity } = props.status;
+    if (energy > capacity) return `환급으로 상한 초과 · 기력 ${capacity} 미만에서 회복 재개`;
     if (energy === capacity) return '기력 회복 완료';
     if (!monthlyCharge) return '재야 · 회복 없음';
     const nextUse = cost - (energy % cost);
@@ -41,7 +42,7 @@ const details = computed(() => {
                 aria-label="현재 기력"
                 aria-valuemin="0"
                 :aria-valuenow="status.energy"
-                :aria-valuemax="status.capacity"
+                :aria-valuemax="Math.max(status.capacity, status.energy)"
                 :aria-valuetext="summary"
             >
                 {{ status.energy }}<span v-if="!attack && !guard" class="capacity">/{{ status.capacity }}</span>

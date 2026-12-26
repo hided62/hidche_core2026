@@ -46,7 +46,9 @@ describe('Bichaek personal strategy', () => {
         expect(resolvePersonalStrategyRules({ const: { personalStrategy: { enabled: false } } })).toBeUndefined();
         expect(resolvePersonalStrategyRules({ const: {} })).toBeUndefined();
         expect(readPersonalStrategy({}, rules)).toEqual({ energy: 0, attackTurns: 0, guardTurns: 0, lastMonth: -1 });
-        expect(readPersonalStrategy({ personalStrategy: { energy: 220, guardTurns: -2 } }, rules)).toMatchObject({
+        expect(
+            readPersonalStrategy({ personalStrategy: { energy: 220, attackTurns: 2, guardTurns: -2 } }, rules)
+        ).toMatchObject({
             energy: 200,
             guardTurns: 0,
         });
@@ -76,6 +78,52 @@ describe('Bichaek personal strategy', () => {
         expect(tick(19, 1, true)).toBe(200);
         expect(meta.personalStrategy).toMatchObject({ lastMonth: 19 });
     });
+    it('refunds exactly one cost, preserves overflow across months and resumes charging below capacity', () => {
+        let meta: GeneralMeta = { killturn: 100, personalStrategy: full };
+        const logs: string[] = [];
+        const step = (order?: 'attack' | 'guard') => {
+            const turn = new PersonalStrategyTurn(rules, order, readPersonalStrategy(meta, rules), '휴식');
+            meta = turn.settle(meta, true, (line) => logs.push(line));
+        };
+        const month = (n: number) => {
+            meta.personalStrategy = rechargePersonalStrategy(meta, rules, n, 1, false);
+        };
+        for (let cycle = 0; cycle < 4; cycle++) {
+            step('attack');
+            for (let i = 1; i <= 4; i++) {
+                month(cycle * 5 + i);
+                step();
+            }
+            month(cycle * 5 + 5);
+            expect(meta.personalStrategy).toMatchObject({ energy: Math.min(216 + cycle * 16, 248), attackTurns: 0 });
+        }
+        expect(logs.filter((line) => line.includes('환급'))).toHaveLength(4);
+        step('guard');
+        month(21);
+        expect(meta.personalStrategy).toMatchObject({ energy: 200, guardTurns: 3 });
+        step('attack');
+        month(22);
+        expect(meta.personalStrategy).toMatchObject({ energy: 156, attackTurns: 4 });
+    });
+
+    it('does not spend the refund on an unfunded order in the expiring turn', () => {
+        const state = { ...full, energy: 1, attackTurns: 1 };
+        const logs: string[] = [];
+        const turn = new PersonalStrategyTurn(rules, 'guard', state, '휴식');
+        const meta = turn.settle({ killturn: 100, personalStrategy: state }, true, (line) => logs.push(line));
+        expect(meta.personalStrategy).toMatchObject({ energy: 49, attackTurns: 0, guardTurns: 0 });
+        expect(logs).toContain('비책 「응전」 생략 · 기력 부족 (필요 48, 보유 1)');
+        const funded = { ...full, energy: 160, attackTurns: 1 };
+        const guard = new PersonalStrategyTurn(rules, 'guard', funded, '휴식');
+        expect(
+            guard.settle({ killturn: 100, personalStrategy: funded }, true, () => {}).personalStrategy
+        ).toMatchObject({
+            energy: 160,
+            attackTurns: 0,
+            guardTurns: 3,
+        });
+    });
+
     it('checks the executed command and spends at most four times at capacity', () => {
         let meta: GeneralMeta = { killturn: 100, personalStrategy: full };
         const execute = (action = 'che_상업투자', current = 990, gain = 8) => {

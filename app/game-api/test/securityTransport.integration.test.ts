@@ -1505,6 +1505,11 @@ integration('game API security over HTTP transport', () => {
                 data: { meta: { personalStrategy: { attackTurns: 4, guardTurns: 2 } } },
             });
             expect(await readOwner()).toHaveProperty('result.data.general.personalStrategy.attackTurns', 4);
+            await db.general.update({
+                where: { id: generalId },
+                data: { meta: { personalStrategy: { energy: 216, attackTurns: 0 } } },
+            });
+            expect(await readOwner()).toHaveProperty('result.data.general.personalStrategy.energy', 216);
             await db.general.update({ where: { id: generalId }, data: { meta: {} } });
             await db.diplomacy.create({ data: declaration });
             expect(await readOwner()).toMatchObject({

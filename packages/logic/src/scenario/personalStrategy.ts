@@ -4,6 +4,7 @@ import {
     canActivatePersonalStrategy,
     formatPersonalStrategyName,
     GUARD_TURNS,
+    recoverStrategyEnergy,
     type PersonalStrategy,
 } from '@sammo-ts/common';
 import { PersonalStrategyConfigSchema, type PersonalStrategyRules } from '../resources/scenarioSchema.js';
@@ -31,11 +32,14 @@ const readCounter = (value: unknown, max: number, fallback = 0): number =>
 
 export const readPersonalStrategy = (meta: unknown, rules: PersonalStrategyRules) => {
     const data = asRecord(asRecord(meta).personalStrategy);
+    const attackTurns = readCounter(data.attackTurns, ATTACK_TURNS - 1);
+    // 준비 중에는 이미 비용을 냈다. 환급으로 넘칠 수 있는 기력은 최대 한 번의 비용이다.
+    const maximum = attackTurns > 0 ? rules.capacity : rules.capacity + rules.cost;
     return {
-        energy: readCounter(data.energy, rules.capacity),
+        energy: readCounter(data.energy, maximum),
         lastMonth: readCounter(data.lastMonth, Number.MAX_SAFE_INTEGER, -1),
         // 맹공은 본인 턴 종료 시 정산하므로 저장되는 값은 앞으로 출병할 수 있는 턴 수다.
-        attackTurns: readCounter(data.attackTurns, ATTACK_TURNS - 1),
+        attackTurns,
         guardTurns: readCounter(data.guardTurns, GUARD_TURNS),
     };
 };
@@ -53,7 +57,7 @@ export const rechargePersonalStrategy = (
     const state = readPersonalStrategy(meta, rules);
     if (month <= state.lastMonth) return state;
     const amount = strategyMonthlyCharge(rules, nationId, atWar);
-    return { ...state, energy: Math.min(rules.capacity, state.energy + amount), lastMonth: month };
+    return { ...state, energy: recoverStrategyEnergy(state.energy, amount, rules.capacity), lastMonth: month };
 };
 
 // 한 개인 명령에만 존재하는 실행 기록이다. 부수 효과가 실제로 일어난 경우에만 실행 후 차감한다.
@@ -141,6 +145,8 @@ export class PersonalStrategyTurn {
 
     settle(meta: GeneralMeta, completed: boolean, log: (message: string, activated: boolean) => void): GeneralMeta {
         const state = readPersonalStrategy(meta, this.rules);
+        // 환급은 이 턴의 명령이 끝나고 지급한다. 이번 예약의 기력 판정에는 포함하지 않는다.
+        const availableEnergy = state.energy;
         // 앞선 맹공은 이번 예약·기력과 무관하다. 실패한 명령도 기간에는 포함한다.
         if (this.hasPreparedAttack && state.attackTurns > 0) {
             const label = formatPersonalStrategyName('attack');
@@ -148,7 +154,8 @@ export class PersonalStrategyTurn {
                 state.attackTurns = 0;
                 log(`${label} 소진 · 첫 출병`, false);
             } else if (--state.attackTurns === 0) {
-                log(`${label} 만료 · 출병 없이 ${ATTACK_TURNS}턴이 지났습니다.`, false);
+                state.energy += this.rules.cost;
+                log(`${label} 만료 · 기력 ${this.rules.cost} 환급`, false);
             }
             meta = { ...meta, personalStrategy: state };
         }
@@ -160,7 +167,8 @@ export class PersonalStrategyTurn {
         };
         if (!completed) return skip('장수 명령을 완료하지 못했습니다.');
         if (this.reserved === 'attack' && this.hasPreparedAttack) return skip('이미 맹공을 준비했습니다.');
-        if (state.energy < this.rules.cost) return skip(`기력 부족 (필요 ${this.rules.cost}, 보유 ${state.energy})`);
+        if (availableEnergy < this.rules.cost)
+            return skip(`기력 부족 (필요 ${this.rules.cost}, 보유 ${availableEnergy})`);
         if (!this.active) {
             const action = this.action.replace(/^(?:che|cr)_/u, '');
             if (this.reserved === 'domestic')
