@@ -2418,6 +2418,8 @@ export const createReservedTurnHandler = async (options: {
                     generalCommand.action
                 );
             }
+            // 발동 여부는 명령을 실행한 뒤에 정해진다. 발동 줄을 명령 기록보다 먼저 남기도록 위치를 기억해 둔다.
+            const strategyLogIndex = logs.length;
             const generalActionStartedAt = options.onActionProfiled ? process.hrtime.bigint() : 0n;
             const generalResult = isBlocked
                 ? {
@@ -2447,8 +2449,12 @@ export const createReservedTurnHandler = async (options: {
                     generalResult.completed &&
                     !generalResult.usedFallback &&
                     generalResult.actionKey === generalCommand.action;
-                const meta = personalStrategy.settle(currentGeneral.meta, completed, (message) =>
-                    logs.push(createGeneralActionLog(currentGeneral.id, message))
+                const meta = personalStrategy.settle(currentGeneral.meta, completed, (message, activated) =>
+                    logs.splice(
+                        activated ? strategyLogIndex : logs.length,
+                        0,
+                        createGeneralActionLog(currentGeneral.id, message)
+                    )
                 );
                 currentGeneral = { ...currentGeneral, meta };
                 worldOverlay?.syncGeneral(currentGeneral);
