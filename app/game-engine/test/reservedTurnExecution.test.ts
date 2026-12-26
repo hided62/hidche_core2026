@@ -289,7 +289,7 @@ describe('Reserved Turn Execution Integration', () => {
             } else if (action === 'che_기술연구') {
                 expect(plain.nation.meta.tech).toBeCloseTo(1.6);
                 expect(planned.nation.meta.tech).toBeCloseTo(23.29);
-                expect(planned.logs()).toContain('<C>23.29</> 상승');
+                expect(planned.logs()).toContain('<C>233</> 상승'); // 실제 증가량 23.29가 아니라 독려 반영 점수 137 × 1.7
                 expect(planned.actor).toMatchObject({
                     dedication: 137,
                     experience: 96,
@@ -316,7 +316,7 @@ describe('Reserved Turn Execution Integration', () => {
         const research = await run(48, true, 100, 'che_기술연구', 1, { tech: 12000, gennum: 20 });
         expect(research.nation.meta.tech).toBeCloseTo(12000 + (137 * 1.7) / 4 / 20, 9);
         expect(research.actor.dedication).toBe(137);
-        expect(research.logs()).toContain('<C>2.911</> 상승');
+        expect(research.logs()).toContain('<C>233</> 상승'); // 기술 제한·장수 수 나눗셈은 로그 점수에 반영하지 않음
         const full = await run(48, true, 100, 'che_주민선정', 1, { trust: 100 });
         expect(full.city.meta.trust).toBe(100);
         expect(full.logs()).toContain('주민 선정은 충분합니다.');
