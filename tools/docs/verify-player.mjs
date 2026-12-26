@@ -121,6 +121,19 @@ try {
     assert.equal((await page.reload()).status(), 200);
     for (const width of [1280, 390, 320]) {
         await page.setViewportSize({ width, height: width === 1280 ? 900 : 800 });
+        await page.goto(origin + '/docs/command-catalog.generated');
+        const catalog = page.locator('.vp-doc');
+        const tables = catalog.locator('table');
+        assert.equal(await tables.count(), 2);
+        assert.ok(await tables.evaluateAll((nodes) => nodes.every((table) => table.scrollWidth <= table.clientWidth)));
+        const basic = (await tables.allInnerTexts()).join(' ');
+        assert.match(basic, /농지 개간/);
+        assert.match(basic, /증축\(6턴\)/);
+        assert.doesNotMatch(basic, /맹훈련|무작위 도시 건국|인구이동|대검병 연구|NPC능동/);
+        assert.match(await catalog.innerText(), /거울세계[\s\S]*맹훈련[\s\S]*다병종[\s\S]*대검병 연구/);
+        await catalog.locator('a[href="#special"]').first().click();
+        await page.waitForURL('**/command-catalog.generated#special');
+        await snapshot(page, 'catalog-' + width);
         await page.goto(origin + '/docs/general-and-city');
         const city = page.getByRole('region', { name: '내정 연습' });
         const reset = city.getByRole('button', { name: '처음으로' });
@@ -183,7 +196,7 @@ try {
     }
     assert.deepEqual(report.errors, []);
     console.log(
-        `Verified ${report.pages.length} pages, ${report.links} links, search, mobile navigation, city development and turn queue on ${origin}`
+        `Verified ${report.pages.length} pages, ${report.links} links, search, mobile navigation, command catalog, city development and turn queue on ${origin}`
     );
 } finally {
     await fs.writeFile(path.join(output, 'report.json'), JSON.stringify(report, null, 2));

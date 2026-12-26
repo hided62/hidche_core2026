@@ -64,3 +64,16 @@
     word-break: keep-all;
     overflow-wrap: anywhere;
 }
+
+/* 커맨드 표의 두 글자 분류 옆에 명령 이름이 들어갈 공간을 확보한다. */
+.command-catalog .vp-doc :is(th, td):first-child {
+    min-width: auto;
+    white-space: nowrap;
+    text-align: center;
+    font-weight: 600;
+}
+@media (max-width: 480px) {
+    .command-catalog .vp-doc :is(th, td) {
+        padding: 8px 6px;
+    }
+}

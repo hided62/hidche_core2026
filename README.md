@@ -238,11 +238,11 @@ pnpm docs:build:player
 `docs:build:player`가 만든 `app/gateway-frontend/.player-docs/dist`만 사용합니다.
 [공개 목차](app/gateway-api/src/orchestrator/playerGuidePages.ts)에 등록한
 `docs/user/` 문서와 로컬 검색을 함께 빌드합니다. [예턴 연습](docs/user/TurnQueueDemo.vue)처럼
-Vue 예시를 추가할 때는 `tools/docs/build-player.mjs`의 복사 대상에도 명시하고
+Vue 예시를 추가할 때는 `tools/docs/player-config.mjs`의 alias에도 명시하고
 게임 인증이나 실제 API 호출 없이 동작하게 만듭니다. 게시·복구는
 [Gateway 릴리스](docs/release-operations.md#플레이어-가이드-게시)에서 합니다.
 
-`docs:generate`는 등록된 장수·국가 command spec에서
+`docs:generate`는 공백지 소형의 명령 설정과 게임 명령표, 시나리오별 차이를 반영해
 `docs/user/command-catalog.generated.md`를 만듭니다. 생성 파일은 직접
 수정하지 말아 주세요.
 
