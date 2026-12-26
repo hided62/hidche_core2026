@@ -2444,7 +2444,7 @@ export const createReservedTurnHandler = async (options: {
                     alternativeAction: null,
                     preparation: null,
                 });
-            if (personalStrategy && reserved.personalStrategy) {
+            if (personalStrategy && (reserved.personalStrategy || personalStrategy.hasPreparedAttack)) {
                 const completed =
                     generalResult.completed &&
                     !generalResult.usedFallback &&

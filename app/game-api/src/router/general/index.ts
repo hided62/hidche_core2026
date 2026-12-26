@@ -579,6 +579,7 @@ export const getGeneralContext = async (ctx: GameApiContext) => {
                       personalStrategy: {
                           ...rules,
                           energy: strategy.energy,
+                          attackTurns: strategy.attackTurns,
                           guardTurns: strategy.guardTurns,
                           monthlyCharge: strategyMonthlyCharge(rules, general.nationId, Boolean(atWar)),
                       },

@@ -1,5 +1,6 @@
 import {
     asRecord,
+    ATTACK_TURNS,
     canActivatePersonalStrategy,
     formatPersonalStrategyName,
     GUARD_TURNS,
@@ -33,6 +34,8 @@ export const readPersonalStrategy = (meta: unknown, rules: PersonalStrategyRules
     return {
         energy: readCounter(data.energy, rules.capacity),
         lastMonth: readCounter(data.lastMonth, Number.MAX_SAFE_INTEGER, -1),
+        // 맹공은 본인 턴 종료 시 정산하므로 저장되는 값은 앞으로 출병할 수 있는 턴 수다.
+        attackTurns: readCounter(data.attackTurns, ATTACK_TURNS - 1),
         guardTurns: readCounter(data.guardTurns, GUARD_TURNS),
     };
 };
@@ -56,7 +59,8 @@ export const rechargePersonalStrategy = (
 // 한 개인 명령에만 존재하는 실행 기록이다. 부수 효과가 실제로 일어난 경우에만 실행 후 차감한다.
 export class PersonalStrategyTurn {
     readonly active?: PersonalStrategy;
-    private fought = false;
+    readonly hasPreparedAttack: boolean;
+    private sortied = false;
     private extraDevelopment = 0;
     private forcedSuccess = false;
     private readonly defending = new Set<number>();
@@ -67,6 +71,7 @@ export class PersonalStrategyTurn {
         state: PersonalStrategyState,
         private readonly action: string
     ) {
+        this.hasPreparedAttack = state.attackTurns > 0;
         if (reserved && state.energy >= rules.cost && canActivatePersonalStrategy(action, reserved)) {
             this.active = reserved;
         }
@@ -103,6 +108,11 @@ export class PersonalStrategyTurn {
         return `받는 피해 −${this.rules.guardPercent}% · 주는 피해 +${this.rules.guardPercent}%`;
     }
 
+    // 경로 탐색 실패와 아군 도시 이동은 출병이 아니다. 실제 진격은 피해 계산 없이 끝나도 한 번이다.
+    beginSortie(): void {
+        this.sortied = this.action === 'che_출병';
+    }
+
     // 성벽에는 맹공만 적용한다. 응전은 첫 교전에서 소진해도 같은 출병의 남은 페이즈까지 유지한다.
     applyBattleDamage(
         deadDefender: number,
@@ -110,7 +120,6 @@ export class PersonalStrategyTurn {
         defender: { id: number; meta: GeneralMeta } | null,
         onGuard: () => void
     ): { deadDefender: number; deadAttacker: number } {
-        this.fought = true;
         if (defender && !this.defending.has(defender.id)) {
             const state = readPersonalStrategy(defender.meta, this.rules);
             if (state.guardTurns > 0) {
@@ -119,7 +128,8 @@ export class PersonalStrategyTurn {
                 onGuard();
             }
         }
-        const attack = this.active === 'attack' ? this.rules.attackPercent : 0;
+        const attack =
+            this.sortied && (this.hasPreparedAttack || this.active === 'attack') ? this.rules.attackPercent : 0;
         const guard = defender && this.defending.has(defender.id) ? this.rules.guardPercent : 0;
         // 125% × 80%처럼 상쇄되는 경우 부동소수점 오차로 올림 피해가 1 늘지 않도록 한다.
         const factor = (100 + attack) * (100 - guard);
@@ -130,27 +140,38 @@ export class PersonalStrategyTurn {
     }
 
     settle(meta: GeneralMeta, completed: boolean, log: (message: string, activated: boolean) => void): GeneralMeta {
-        if (!this.reserved) return meta;
         const state = readPersonalStrategy(meta, this.rules);
+        // 앞선 맹공은 이번 예약·기력과 무관하다. 실패한 명령도 기간에는 포함한다.
+        if (this.hasPreparedAttack && state.attackTurns > 0) {
+            const label = formatPersonalStrategyName('attack');
+            if (completed && this.sortied) {
+                state.attackTurns = 0;
+                log(`${label} 소진 · 첫 출병`, false);
+            } else if (--state.attackTurns === 0) {
+                log(`${label} 만료 · 출병 없이 ${ATTACK_TURNS}턴이 지났습니다.`, false);
+            }
+            meta = { ...meta, personalStrategy: state };
+        }
+        if (!this.reserved) return meta;
         const label = formatPersonalStrategyName(this.reserved);
         const skip = (reason: string): GeneralMeta => {
             log(`${label} 생략 · ${reason}`, false);
             return meta;
         };
         if (!completed) return skip('장수 명령을 완료하지 못했습니다.');
+        if (this.reserved === 'attack' && this.hasPreparedAttack) return skip('이미 맹공을 준비했습니다.');
         if (state.energy < this.rules.cost) return skip(`기력 부족 (필요 ${this.rules.cost}, 보유 ${state.energy})`);
         if (!this.active) {
             const action = this.action.replace(/^(?:che|cr)_/u, '');
-            if (this.reserved === 'attack') return skip(`「${action}」 실행 · 출병이 필요합니다.`);
             if (this.reserved === 'domestic')
                 return skip(
                     `「${action}」 실행 · 농업·상업·치안·수비·성벽 개발, 주민 선정, 정착 장려 또는 기술 연구가 필요합니다.`
                 );
-            return skip('은퇴 시에는 응전할 수 없습니다.');
+            return skip('은퇴 시에는 전투 비책을 준비할 수 없습니다.');
         }
         switch (this.active) {
             case 'attack':
-                if (!this.fought) return skip('전투가 발생하지 않았습니다.');
+                state.attackTurns = this.sortied ? 0 : ATTACK_TURNS - 1;
                 break;
             case 'guard':
                 if (state.guardTurns > 0) return skip(`이미 응전 태세입니다. 남은 기간 ${state.guardTurns}턴`);

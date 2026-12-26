@@ -6,6 +6,9 @@ import type { PersonalStrategyStatus } from './types';
 
 const props = defineProps<{ status: PersonalStrategyStatus }>();
 const uses = computed(() => Math.floor(props.status.energy / props.status.cost));
+const attack = computed(() =>
+    props.status.attackTurns ? `${STRATEGY_LABEL.attack} ${props.status.attackTurns}턴` : ''
+);
 const guard = computed(() => (props.status.guardTurns ? `${STRATEGY_LABEL.guard} ${props.status.guardTurns}턴` : ''));
 const summary = computed(() => `기력 ${props.status.energy}/${props.status.capacity} · 비책 ${uses.value}회분`);
 const remaining = computed(() => {
@@ -21,6 +24,7 @@ const remaining = computed(() => {
 const details = computed(() => {
     const { peaceCharge, warCharge, cost } = props.status;
     return [
+        ...(attack.value ? [`${attack.value} 남음 · 첫 출병에 소진`] : []),
         ...(guard.value ? [`${guard.value} 남음`] : []),
         remaining.value,
         `평시 +${peaceCharge} · 선포/전쟁 +${warCharge}`,
@@ -40,10 +44,17 @@ const details = computed(() => {
                 :aria-valuemax="status.capacity"
                 :aria-valuetext="summary"
             >
-                {{ status.energy }}<span v-if="!guard" class="capacity">/{{ status.capacity }}</span>
+                {{ status.energy }}<span v-if="!attack && !guard" class="capacity">/{{ status.capacity }}</span>
             </span>
-            <span class="uses">({{ uses }}회)</span>
-            <span v-if="guard" class="guard-active">{{ guard }}</span>
+            <template v-if="attack && guard">
+                <span class="attack-active">{{ STRATEGY_LABEL.attack }}{{ status.attackTurns }}</span>
+                <span class="guard-active">{{ STRATEGY_LABEL.guard }}{{ status.guardTurns }}</span>
+            </template>
+            <template v-else>
+                <span class="uses">({{ uses }}회)</span>
+                <span v-if="attack" class="attack-active">{{ attack }}</span>
+                <span v-if="guard" class="guard-active">{{ guard }}</span>
+            </template>
         </RichTooltip>
     </span>
 </template>
@@ -63,13 +74,17 @@ const details = computed(() => {
     line-height: 1;
 }
 
+.attack-active {
+    color: #ffcc99;
+}
+
 .guard-active {
     color: #a8ddff;
 }
 
 @container (width < 84px) {
     .capacity,
-    .uses:has(+ .guard-active) {
+    .uses:has(+ .attack-active, + .guard-active) {
         display: none;
     }
 }

@@ -707,9 +707,9 @@ describe('resolveWarBattle', () => {
             guardPercent: 20,
             domesticPercent: 70,
         } as const;
-        const state = { energy: 48, guardTurns: 0, lastMonth: 0 };
+        const state = { energy: 48, attackTurns: 0, guardTurns: 0, lastMonth: 0 };
         const run = (
-            mode: 'disabled' | 'none' | 'attack',
+            mode: 'disabled' | 'none' | 'attack' | 'prepared',
             {
                 attackTrait,
                 defenceTrait,
@@ -735,10 +735,11 @@ describe('resolveWarBattle', () => {
                 rice: 100000,
                 meta: { ...buildGeneral(90).meta, personalStrategy: { ...state, guardTurns: guard ? 3 : 0 } },
             }));
+            const current = mode === 'prepared' ? { ...state, attackTurns: 1, energy: 0 } : state;
             const strategy =
                 mode === 'disabled'
                     ? undefined
-                    : new PersonalStrategyTurn(rules, mode === 'attack' ? 'attack' : undefined, state, 'che_출병');
+                    : new PersonalStrategyTurn(rules, mode === 'attack' ? 'attack' : undefined, current, 'che_출병');
             const trace: WarBattleTraceEvent[] = [];
             const rng = new RandUtil(LiteHashDRBG.build('che5-war'));
             const roll = vi.spyOn(rng, 'nextRange');
@@ -773,7 +774,7 @@ describe('resolveWarBattle', () => {
                 rolls: roll.mock.calls,
                 first,
                 damage: Number(first.details.rawDeadDefender),
-                meta: strategy?.settle({ ...attacker.meta, personalStrategy: state }, true, () => {}),
+                meta: strategy?.settle({ ...attacker.meta, personalStrategy: current }, true, () => {}),
             };
         };
         const baseline = run('disabled');
@@ -782,6 +783,11 @@ describe('resolveWarBattle', () => {
         expect(none.trace).toEqual(baseline.trace);
         expect(none.rolls).toEqual(baseline.rolls);
         const attack = run('attack');
+        const prepared = run('prepared');
+        expect(prepared.trace).toEqual(attack.trace);
+        expect(prepared.rolls).toEqual(attack.rolls);
+        expect(prepared.battle).toEqual(attack.battle);
+        expect(prepared.meta?.personalStrategy).toMatchObject({ energy: 0, attackTurns: 0 });
         const charged = run('attack', { attackTrait: chargeTrait });
         expect(attack.damage).toBeCloseTo(baseline.damage * 1.25, 8);
         expect(charged.damage).toBeCloseTo(run('none', { attackTrait: chargeTrait }).damage * 1.25, 8);

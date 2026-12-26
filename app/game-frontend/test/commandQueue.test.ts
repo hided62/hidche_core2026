@@ -49,6 +49,24 @@ void test('previews grouped reservations without double charging replacements or
     assert.equal(forecastStrategyShortages(queue, peace, 0).size, 0);
 });
 
+void test('does not budget a second attack until the first sortie or expiry', () => {
+    const queue = Array.from({ length: 6 }, (_, index) => ({
+        index,
+        action: '휴식',
+        personalStrategy: 'attack' as const,
+    }));
+    assert.deepEqual([...forecastStrategyShortages(queue, peace, 0)], [[5, 20]]);
+    queue[3]!.action = 'che_출병';
+    assert.deepEqual(
+        [...forecastStrategyShortages(queue, { ...peace, attackTurns: 4, energy: 0 }, 0)],
+        [
+            [4, 16],
+            [5, 20],
+        ]
+    );
+    assert.deepEqual([...forecastStrategyShortages(queue, { ...peace, energy: 96 }, 0)], []);
+});
+
 void test('scopes the general turn editor mode to the stable server profile', () => {
     assert.equal(generalTurnEditorModeStorageKey('che:default', '/che/'), 'core2026:profile:che:general-turn-editor');
     assert.equal(generalTurnEditorModeStorageKey('che:2601', '/che/'), 'core2026:profile:che:general-turn-editor');

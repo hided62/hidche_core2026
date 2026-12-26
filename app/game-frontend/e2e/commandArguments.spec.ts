@@ -862,6 +862,7 @@ const install = async (
         energy: number;
         conflict?: boolean;
         autonomousRest?: boolean;
+        attackTurns?: number;
         guardTurns?: number;
         monthlyCharge?: number;
         nextTurnMonthOffset?: 0 | 1;
@@ -907,6 +908,7 @@ const install = async (
                           monthlyCharge: strategyFixture.monthlyCharge ?? 1,
                           peaceCharge: 4,
                           warCharge: 1,
+                          attackTurns: strategyFixture.attackTurns ?? 0,
                           guardTurns: strategyFixture.guardTurns ?? 2,
                           attackPercent: 25,
                           guardPercent: 20,
@@ -5487,12 +5489,15 @@ for (const width of [1000, 500]) {
                 await expect(strategy).toContainText('기력 96 / 200 · 1회 48');
                 await expect(strategy.getByRole('button')).toHaveText(['맹공', '응전', '독려', '비책만 취소']);
                 await expect(strategy.locator('.strategy-effects > div').first()).toHaveText(
-                    '맹공 · 출병 시 장수·성벽 피해 +25%'
+                    '맹공 · 5턴 내 첫 출병장수·성벽 피해 +25%'
                 );
                 await expect(strategy).toContainText('응전 · 3턴 내 첫 방어전');
                 await expect(strategy).toContainText('받는 피해 −20% · 주는 피해 +20%');
                 const attack = strategy.getByRole('button', { name: '맹공', exact: true });
-                await expect(attack).toHaveAttribute('title', '출병 시 모든 상대(장수·성벽)에게 주는 피해 +25%');
+                await expect(attack).toHaveAttribute(
+                    'title',
+                    '발동 턴 포함 5턴 내 첫 출병 · 장수·성벽에 주는 피해 +25%'
+                );
                 await expect(strategy.getByRole('button', { name: '독려', exact: true })).toBeEnabled();
                 await expect(strategy).toContainText('자율행동 포함');
                 await expect(strategy).toContainText(
@@ -5687,6 +5692,29 @@ test.describe('personal strategy · mobile card', () => {
         await expect(row.locator('.strategy-badge')).toHaveCount(0);
         await expect(row).toContainText('첩보');
     });
+
+    for (const guardTurns of [0, 2]) {
+        test(`준비한 맹공 잔여 턴 · 응전 ${guardTurns}턴`, async ({ page }, info) => {
+            await install(page, false, commandTable, 1, undefined, false, 5, {
+                energy: 152,
+                attackTurns: 4,
+                guardTurns,
+            });
+            await page.goto(gamePath('/'));
+            const cell = page.locator('[data-general-information-panel]:visible .strategy-value').first();
+            const trigger = cell.locator('[data-rich-tooltip="personal-strategy"]');
+            await expect(trigger).toHaveText(guardTurns ? '152맹공4응전2' : '152(3회)맹공 4턴');
+            await page.evaluate(() => document.fonts.ready);
+            await cell.screenshot({ path: info.outputPath('prepared.png') });
+            expect(
+                await trigger.evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)
+            ).toBe(true);
+            await trigger.tap();
+            const tip = page.locator('.tippy-box[data-theme~="sammo-rich"][data-state="visible"]:visible');
+            await expect(tip).toContainText('맹공 4턴 남음 · 첫 출병에 소진');
+            if (guardTurns) await expect(tip).toContainText('응전 2턴 남음');
+        });
+    }
 
     for (const [energy, monthlyCharge, guardTurns, recovery] of [
         [0, 0, 0, '재야 · 회복 없음'],
