@@ -8,6 +8,7 @@ export const STRATEGY_LABEL = { attack: '맹공', guard: '응전', domestic: '�
 >;
 export const formatPersonalStrategyName = (key: PersonalStrategy): string => `비책 「${STRATEGY_LABEL[key]}」`;
 
+export const ATTACK_TURNS = 5;
 export const GUARD_TURNS = 3;
 export const STRATEGY_DOMESTIC_ACTIONS = [
     'che_상업투자',
@@ -27,7 +28,6 @@ export const isPersonalStrategy = (value: unknown): value is PersonalStrategy =>
 export const canActivatePersonalStrategy = (action: string, strategy: PersonalStrategy): boolean => {
     switch (strategy) {
         case 'attack':
-            return action === 'che_출병';
         case 'guard':
             return action !== 'che_은퇴';
         case 'domestic':

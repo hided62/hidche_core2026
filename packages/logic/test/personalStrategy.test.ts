@@ -20,7 +20,7 @@ const rules = {
     guardPercent: 20,
     domesticPercent: 70,
 } as const;
-const full = { energy: rules.capacity, lastMonth: 0, guardTurns: 0 };
+const full = { energy: rules.capacity, lastMonth: 0, attackTurns: 0, guardTurns: 0 };
 
 describe('Bichaek personal strategy', () => {
     it('uses only validated scenario settings and fails closed for broken saves', () => {
@@ -45,7 +45,7 @@ describe('Bichaek personal strategy', () => {
         expect(resolvePersonalStrategyRules({ const: { personalStrategy: disabled } })).toBeUndefined();
         expect(resolvePersonalStrategyRules({ const: { personalStrategy: { enabled: false } } })).toBeUndefined();
         expect(resolvePersonalStrategyRules({ const: {} })).toBeUndefined();
-        expect(readPersonalStrategy({}, rules)).toEqual({ energy: 0, guardTurns: 0, lastMonth: -1 });
+        expect(readPersonalStrategy({}, rules)).toEqual({ energy: 0, attackTurns: 0, guardTurns: 0, lastMonth: -1 });
         expect(readPersonalStrategy({ personalStrategy: { energy: 220, guardTurns: -2 } }, rules)).toMatchObject({
             energy: 200,
             guardTurns: 0,
@@ -93,6 +93,7 @@ describe('Bichaek personal strategy', () => {
         const defender = { id: 2, meta: { killturn: 100, personalStrategy: { ...full, guardTurns: 1 } } };
         const actor = { killturn: 100, personalStrategy: full };
         const attack = new PersonalStrategyTurn(rules, 'attack', full, 'che_출병');
+        attack.beginSortie();
         let count = 0;
         const onGuard = () => count++;
         for (let n = 0; n < 5; n++) {
@@ -119,7 +120,7 @@ describe('Bichaek personal strategy', () => {
         });
         expect(count).toBe(1);
     });
-    it('uses the configured attack and guard rates independently and skips an empty sortie', () => {
+    it('uses the configured rates and consumes the first sortie even without a damage phase', () => {
         const actor = { killturn: 100, personalStrategy: full };
         const defender = { id: 2, meta: { killturn: 100, personalStrategy: { ...full, guardTurns: 3 } } };
         const attack = new PersonalStrategyTurn(
@@ -128,10 +129,55 @@ describe('Bichaek personal strategy', () => {
             full,
             'che_출병'
         );
+        attack.beginSortie();
         expect(attack.applyBattleDamage(100, 90, defender, () => {})).toEqual({ deadDefender: 77, deadAttacker: 117 });
         const noTargets = new PersonalStrategyTurn(rules, 'attack', full, 'che_출병');
         const messages: string[] = [];
-        expect(noTargets.settle(actor, true, (line) => messages.push(line))).toEqual(actor);
-        expect(messages).toEqual(['비책 「맹공」 생략 · 전투가 발생하지 않았습니다.']);
+        noTargets.beginSortie();
+        expect(noTargets.settle(actor, true, (line) => messages.push(line)).personalStrategy).toMatchObject({
+            energy: 152,
+            attackTurns: 0,
+        });
+        expect(messages).toEqual(['비책 「맹공」 발동']);
+    });
+
+    it('uses a prepaid attack on turn five with another order and never on the next sortie', () => {
+        let meta: GeneralMeta = { killturn: 100, personalStrategy: { ...full, energy: 96 } };
+        const events: string[] = [];
+        const log = (line: string) => events.push(line);
+        const start = new PersonalStrategyTurn(rules, 'attack', readPersonalStrategy(meta, rules), '휴식');
+        meta = start.settle(meta, true, log);
+        expect(meta.personalStrategy).toMatchObject({ energy: 48, attackTurns: 4 });
+        for (const [action, reserved, completed] of [
+            ['che_출병', undefined, false],
+            ['che_농지개간', 'attack', true],
+            ['che_출병', undefined, true], // 경로 없음
+        ] as const) {
+            const turn = new PersonalStrategyTurn(rules, reserved, readPersonalStrategy(meta, rules), action);
+            meta = turn.settle(meta, completed, log);
+        }
+        expect(meta.personalStrategy).toMatchObject({ energy: 48, attackTurns: 1 });
+        const last = new PersonalStrategyTurn(rules, 'guard', readPersonalStrategy(meta, rules), 'che_출병');
+        last.beginSortie();
+        expect(last.applyBattleDamage(100, 100, null, () => {}).deadDefender).toBe(125);
+        meta = last.settle(meta, true, log);
+        expect(meta.personalStrategy).toMatchObject({ energy: 0, attackTurns: 0, guardTurns: 3 });
+        expect(events).toEqual([
+            '비책 「맹공」 발동',
+            '비책 「맹공」 생략 · 이미 맹공을 준비했습니다.',
+            '비책 「맹공」 소진 · 첫 출병',
+            '비책 「응전」 발동',
+        ]);
+        const next = new PersonalStrategyTurn(rules, undefined, readPersonalStrategy(meta, rules), 'che_출병');
+        next.beginSortie();
+        expect(next.applyBattleDamage(100, 100, null, () => {}).deadDefender).toBe(100);
+    });
+    it('does not refresh a prepared attack on the sortie that consumes it', () => {
+        const state = { ...full, attackTurns: 2 };
+        const turn = new PersonalStrategyTurn(rules, 'attack', state, 'che_출병');
+        turn.beginSortie();
+        expect(turn.applyBattleDamage(100, 90, null, () => {}).deadDefender).toBe(125);
+        const result = turn.settle({ killturn: 100, personalStrategy: state }, true, () => {});
+        expect(result.personalStrategy).toEqual({ ...full, attackTurns: 0 });
     });
 });

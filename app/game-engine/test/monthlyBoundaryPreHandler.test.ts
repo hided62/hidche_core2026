@@ -150,7 +150,7 @@ describe('monthly pre-update boundary', () => {
             if (month === 1) {
                 expect(balances()).toEqual(
                     [1, 1, 1, 4, 0, undefined].map((energy) =>
-                        energy === undefined ? undefined : { energy, lastMonth: 2411, guardTurns: 0 }
+                        energy === undefined ? undefined : { energy, lastMonth: 2411, attackTurns: 0, guardTurns: 0 }
                     )
                 );
             }

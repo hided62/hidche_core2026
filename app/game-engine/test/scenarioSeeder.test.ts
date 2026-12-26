@@ -850,7 +850,8 @@ describeDb('scenario database seed', () => {
         }
     });
 
-    test('Bichaek settles battle and autonomous development once after a failed flush', async () => {
+    test.each([false, true])('Bichaek retries a failed flush once (prepaid attack %s)', async (prepaid) => {
+        const initialEnergy = prepaid ? 47 : 95;
         await seedScenarioToDatabase({
             scenarioId: 917,
             databaseUrl,
@@ -909,7 +910,12 @@ describeDb('scenario database seed', () => {
                         meta: {
                             killturn: 100,
                             defence_train: 0,
-                            personalStrategy: { energy: id === 1 ? 95 : 48, guardTurns: 0, lastMonth: -1 },
+                            personalStrategy: {
+                                energy: id === 1 ? initialEnergy : 48,
+                                attackTurns: id === 2 ? 4 : prepaid ? 1 : 0,
+                                guardTurns: 0,
+                                lastMonth: -1,
+                            },
                         },
                     },
                 });
@@ -967,7 +973,7 @@ describeDb('scenario database seed', () => {
                         turnIdx: 0,
                         actionCode: 'che_출병',
                         arg: { destCityId: target },
-                        personalStrategy: 'attack',
+                        personalStrategy: prepaid ? null : 'attack',
                     },
                     { generalId: 1, turnIdx: 1, actionCode: 'che_농지개간', arg: {}, personalStrategy: 'domestic' },
                     { generalId: 2, turnIdx: 0, actionCode: '휴식', arg: {}, personalStrategy: 'guard' },
@@ -1003,7 +1009,10 @@ describeDb('scenario database seed', () => {
                 }),
             });
             await world.advanceMonth(new Date(state.lastTurnTime.getTime() + state.tickSeconds * 1000));
-            expect(world.getGeneralById(1)?.meta.personalStrategy).toMatchObject({ energy: 96, lastMonth: 2280 });
+            expect(world.getGeneralById(1)?.meta.personalStrategy).toMatchObject({
+                energy: initialEnergy + 1,
+                lastMonth: 2280,
+            });
             await store.prepareTurnsForExecution(2);
             world.executeGeneralTurn(world.getGeneralById(2)!);
             expect(world.getGeneralById(2)?.meta.personalStrategy).toMatchObject({ energy: 1, guardTurns: 3 });
@@ -1015,7 +1024,7 @@ describeDb('scenario database seed', () => {
             const activations = logs.filter((text) => text.includes('」 발동'));
             expect(activations).toEqual([
                 expect.stringMatching(/비책 「응전」 발동$/),
-                expect.stringMatching(/비책 「맹공」 발동$/),
+                ...(prepaid ? [] : [expect.stringMatching(/비책 「맹공」 발동$/)]),
                 expect.stringMatching(/비책 「독려」 발동$/),
             ]);
             const farmAfter = world.getCityById(farm.id)!.agriculture;
@@ -1025,7 +1034,11 @@ describeDb('scenario database seed', () => {
                 expect.stringContaining('이번 방어전 받는 피해 −20% · 주는 피해 +20%'),
             ]);
             expect(world.getGeneralById(1)?.meta.personalStrategy).toMatchObject({ energy: 48 });
-            expect(world.getGeneralById(2)?.meta.personalStrategy).toMatchObject({ energy: 1, guardTurns: 0 });
+            expect(world.getGeneralById(2)?.meta.personalStrategy).toMatchObject({
+                energy: 1,
+                attackTurns: 3,
+                guardTurns: 0,
+            });
             const hooks = await createDatabaseTurnHooks(databaseUrl, world, { reservedTurns: store });
             const flush = () =>
                 hooks.hooks.flushChanges?.({
@@ -1053,11 +1066,11 @@ describeDb('scenario database seed', () => {
                     personalStrategy: 'domestic',
                 });
                 expect((await db.general.findUniqueOrThrow({ where: { id: 1 } })).meta).toMatchObject({
-                    personalStrategy: { energy: 95 },
+                    personalStrategy: { energy: initialEnergy, attackTurns: prepaid ? 1 : 0 },
                 });
                 expect(
                     (await db.generalTurn.findFirstOrThrow({ where: { generalId: 1, turnIdx: 0 } })).personalStrategy
-                ).toBe('attack');
+                ).toBe(prepaid ? null : 'attack');
                 await db.generalTurnRevision.update({
                     where,
                     data: { leaseOwner: original.leaseOwner, leaseExpiresAt: original.leaseExpiresAt },
@@ -1069,16 +1082,23 @@ describeDb('scenario database seed', () => {
             const reloaded = await loadTurnWorldFromDatabase({ databaseUrl });
             expect(reloaded.snapshot.generals.find((row) => row.id === 1)?.meta.personalStrategy).toMatchObject({
                 energy: 48,
+                attackTurns: 0,
                 lastMonth: 2280,
             });
             expect(reloaded.snapshot.generals.find((row) => row.id === 2)?.meta.personalStrategy).toMatchObject({
                 energy: 1,
+                attackTurns: 3,
                 guardTurns: 0,
             });
             await store.loadAll();
             expect(store.getGeneralTurn(1, 0)).toMatchObject({ action: 'che_농지개간', personalStrategy: 'domestic' });
             expect(store.getGeneralTurn(1, 29)).toEqual({ action: '휴식', args: {} });
-            expect(await db.logEntry.count({ where: { text: { contains: '비책 「맹공」 발동' } } })).toBe(1);
+            expect(await db.logEntry.count({ where: { text: { contains: '비책 「맹공」 발동' } } })).toBe(
+                prepaid ? 0 : 1
+            );
+            expect(await db.logEntry.count({ where: { text: { contains: '비책 「맹공」 소진' } } })).toBe(
+                prepaid ? 1 : 0
+            );
             expect(await db.logEntry.count({ where: { text: { contains: '비책 「독려」 발동' } } })).toBe(1);
             // 화면은 id 역순(최신순)으로 보여 준다. 저장한 뒤에도 발동 줄의 id가 명령 결과보다 작아야 한다.
             for (const [generalId, activation, result] of [
@@ -1086,6 +1106,7 @@ describeDb('scenario database seed', () => {
                 [2, '비책 「응전」 발동', '아무것도 실행하지 않았습니다.'],
                 [3, '비책 「독려」 발동', '농지 개간을 <S>성공</>'],
             ] as const) {
+                if (generalId === 1 && prepaid) continue;
                 const rows = await db.logEntry.findMany({
                     where: { generalId, scope: 'GENERAL', category: 'ACTION' },
                     orderBy: { id: 'asc' },

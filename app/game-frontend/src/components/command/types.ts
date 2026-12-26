@@ -4,6 +4,7 @@ export type PersonalStrategyStatus = {
     energy: number;
     capacity: number;
     cost: number;
+    attackTurns: number;
     guardTurns: number;
     monthlyCharge: number;
     peaceCharge: number;

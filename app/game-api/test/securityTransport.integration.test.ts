@@ -1490,6 +1490,7 @@ integration('game API security over HTTP transport', () => {
                             personalStrategy: {
                                 energy: 0,
                                 monthlyCharge: 4,
+                                attackTurns: 0,
                                 guardTurns: 0,
                                 attackPercent: 25,
                                 guardPercent: 20,
@@ -1499,6 +1500,12 @@ integration('game API security over HTTP transport', () => {
                     },
                 },
             });
+            await db.general.update({
+                where: { id: generalId },
+                data: { meta: { personalStrategy: { attackTurns: 4, guardTurns: 2 } } },
+            });
+            expect(await readOwner()).toHaveProperty('result.data.general.personalStrategy.attackTurns', 4);
+            await db.general.update({ where: { id: generalId }, data: { meta: {} } });
             await db.diplomacy.create({ data: declaration });
             expect(await readOwner()).toMatchObject({
                 result: { data: { general: { personalStrategy: { capacity: 200, cost: 48, monthlyCharge: 1 } } } },
