@@ -32,7 +32,7 @@ const guardEffect = computed(
 const description = (key: PersonalStrategy): string => {
     switch (key) {
         case 'attack':
-            return `출병 시 모든 상대(장수·성벽)에게 주는 피해 +${props.status.attackPercent}% · 돌격과 중첩`;
+            return `출병 시 모든 상대(장수·성벽)에게 주는 피해 +${props.status.attackPercent}%`;
         case 'guard':
             return `${GUARD_TURNS}턴 내 첫 방어전 · ${guardEffect.value}`;
         case 'domestic':
@@ -69,7 +69,7 @@ const description = (key: PersonalStrategy): string => {
         <div role="status" :class="{ warning: failed || stale }">{{ hint }}</div>
         <template v-if="!pending && !failed && !stale">
             <div class="strategy-effects">
-                <div>{{ STRATEGY_LABEL.attack }} · 출병 시 장수·성벽 피해 +{{ status.attackPercent }}% (돌격 중첩)</div>
+                <div>{{ STRATEGY_LABEL.attack }} · 출병 시 장수·성벽 피해 +{{ status.attackPercent }}%</div>
                 <div>{{ STRATEGY_LABEL.guard }} · {{ GUARD_TURNS }}턴 내 첫 방어전<br />{{ guardEffect }}</div>
                 <div>
                     {{ STRATEGY_LABEL.domestic }} · 성공 확정, 증가량 +{{ status.domesticPercent }}%<br />

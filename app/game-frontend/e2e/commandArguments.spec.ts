@@ -5486,10 +5486,13 @@ for (const width of [1000, 500]) {
                 expect(requests.filter((v) => JSON.stringify(v).includes('personalStrategy'))).toHaveLength(0);
                 await expect(strategy).toContainText('기력 96 / 200 · 1회 48');
                 await expect(strategy.getByRole('button')).toHaveText(['맹공', '응전', '독려', '비책만 취소']);
-                await expect(strategy).toContainText('맹공 · 출병 시 장수·성벽 피해 +25% (돌격 중첩)');
+                await expect(strategy.locator('.strategy-effects > div').first()).toHaveText(
+                    '맹공 · 출병 시 장수·성벽 피해 +25%'
+                );
                 await expect(strategy).toContainText('응전 · 3턴 내 첫 방어전');
                 await expect(strategy).toContainText('받는 피해 −20% · 주는 피해 +20%');
                 const attack = strategy.getByRole('button', { name: '맹공', exact: true });
+                await expect(attack).toHaveAttribute('title', '출병 시 모든 상대(장수·성벽)에게 주는 피해 +25%');
                 await expect(strategy.getByRole('button', { name: '독려', exact: true })).toBeEnabled();
                 await expect(strategy).toContainText('자율행동 포함');
                 await expect(strategy).toContainText(
