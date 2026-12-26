@@ -693,6 +693,8 @@ test('trait and injury explanations appear on pointer hover and keyboard focus',
     await expect(domestic.getByRole('tooltip')).toContainText('상업 특기');
 
     const war = page.locator('[data-directory-tooltip="special-war-10"]');
+    await expect(war).toHaveCSS('text-decoration-line', 'underline');
+    await expect(war).toHaveCSS('text-decoration-style', 'dotted');
     await war.focus();
     await expect(war.getByRole('tooltip')).toContainText('전투 특기 · 귀모');
     await expect(war.getByRole('tooltip')).toContainText('전투 특기');
