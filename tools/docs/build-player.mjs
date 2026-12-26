@@ -77,7 +77,6 @@ try {
     await fs.mkdir(configDir);
     await fs.writeFile(path.join(configDir, 'config.mjs'), "export { default } from '../../player-config.mjs';");
     await fs.cp(path.join(here, 'theme'), path.join(configDir, 'theme'), { recursive: true });
-    await fs.copyFile(path.join(source, 'TurnQueueDemo.vue'), path.join(root, 'TurnQueueDemo.vue'));
     for (const name of pages) {
         const output = path.join(root, `${name}.md`);
         if (name === 'command-catalog.generated') {

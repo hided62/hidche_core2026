@@ -1,3 +1,7 @@
+<script setup>
+import CityDevelopmentDemo from './CityDevelopmentDemo.vue'
+</script>
+
 # 장수와 도시, 내정
 
 [첫 안내](./index.md)를 읽었다면 이제 내 화면의 숫자를 살펴봅시다.
@@ -43,6 +47,13 @@
 현재 도시와 소속 국가, 보급, 비용 등 [명령별 조건](./commands-and-timing.md)을
 만족해야 합니다. 초과 개발은 효율이 낮아지므로 다음 세수 시점과 필요한 수치를
 확인해 예약하세요.
+
+### 내정 명령을 직접 골라 보기
+
+7월에 쌀을 더 거두려면 어떤 명령을 내려야 할까요? 아래에서 명령을 바꿔 가며
+같은 도시에서 어떤 수치가 달라지는지 비교해 보세요.
+
+<CityDevelopmentDemo />
 
 ## 도시 한도를 넘겨 개발하기
 

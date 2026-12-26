@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitepress';
 
 import {
@@ -13,6 +14,17 @@ export default defineConfig({
     description: '첫 접속부터 예턴 연습, 내정과 전쟁, 장수와 국가의 명령까지 살펴보세요.',
     base: '/docs/',
     cleanUrls: true,
+    // 공개 빌드의 임시 루트에서도 허용한 예시의 상대 import는 원본 Vue 파일 기준으로 해석한다.
+    vite: {
+        resolve: {
+            alias: {
+                './CityDevelopmentDemo.vue': fileURLToPath(
+                    new URL('../../docs/user/CityDevelopmentDemo.vue', import.meta.url)
+                ),
+                './TurnQueueDemo.vue': fileURLToPath(new URL('../../docs/user/TurnQueueDemo.vue', import.meta.url)),
+            },
+        },
+    },
     themeConfig: {
         siteTitle: '삼국지 모의전투 가이드',
         sidebar: sections.map(([text, items]) => ({

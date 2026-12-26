@@ -19,7 +19,7 @@ const snapshot = async (page, name) => {
         overflow: document.documentElement.scrollWidth - innerWidth,
         elements: [
             ...document.querySelectorAll(
-                '.VPNavBarTitle, .game-link, .VPDoc h1, .turn-demo, .demo-slot, .turn-demo button, .turn-demo select'
+                '.VPNavBarTitle, .game-link, .VPDoc h1, .turn-demo, .demo-slot, .turn-demo button, .turn-demo select, .city-demo, .city-demo button, .city-demo [data-city-progress], .city-demo [role=status]'
             ),
         ].map((el) => {
             const style = getComputedStyle(el);
@@ -121,6 +121,37 @@ try {
     assert.equal((await page.reload()).status(), 200);
     for (const width of [1280, 390, 320]) {
         await page.setViewportSize({ width, height: width === 1280 ? 900 : 800 });
+        await page.goto(origin + '/docs/general-and-city');
+        const city = page.getByRole('region', { name: '내정 연습' });
+        const reset = city.getByRole('button', { name: '처음으로' });
+        const metric = (label) => city.locator(`[data-city-progress="${label}"] .city-progress__text`);
+        assert.ok(await reset.isDisabled());
+        const initial = await city.locator('.city-grid').innerText();
+        for (const [command, label, before, after] of [
+            ['정착 장려', '주민', '32,000', '34,000'],
+            ['상업 투자', '상업', '600', '700'],
+            ['치안 강화', '치안', '720', '820'],
+            ['농지 개간', '농업', '300', '400'],
+        ]) {
+            const button = city.getByRole('button', { name: command });
+            await button.click();
+            assert.equal((await metric(label).innerText()).split(' / ')[0], after);
+            assert.ok(
+                (await city.getByRole('status').innerText()).includes(`${command} · ${label} ${before} → ${after}`)
+            );
+        }
+        assert.equal(await metric('치안').innerText(), '720 / 900');
+        assert.ok(
+            await city
+                .locator('.city-progress__text')
+                .evaluateAll((cells) => cells.every((el) => el.scrollWidth <= el.clientWidth))
+        );
+        await city.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+        await snapshot(page, 'city-' + width);
+        await reset.click();
+        assert.ok(await reset.isDisabled());
+        assert.equal(await city.locator('.city-grid').innerText(), initial);
+
         await page.goto(origin + '/docs/time-and-turns');
         const demo = page.locator('.turn-demo');
         await demo.waitFor();
@@ -152,7 +183,7 @@ try {
     }
     assert.deepEqual(report.errors, []);
     console.log(
-        `Verified ${report.pages.length} pages, ${report.links} links, search, mobile navigation and turn queue on ${origin}`
+        `Verified ${report.pages.length} pages, ${report.links} links, search, mobile navigation, city development and turn queue on ${origin}`
     );
 } finally {
     await fs.writeFile(path.join(output, 'report.json'), JSON.stringify(report, null, 2));
