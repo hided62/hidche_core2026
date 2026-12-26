@@ -97,6 +97,8 @@ export class ActionDefinition<
     resolve(context: TechResearchContext<TriggerState>, _args: TechResearchArgs): GeneralActionOutcome<TriggerState> {
         const result = this.command.resolve(context, context.rng);
         let techScore = context.personalStrategy?.boostDomestic(result.score, result.forcedSuccess) ?? result.score;
+        // 로그는 기존 방식대로 점수 기준으로 표시한다. 연도 제한과 장수 수 나눗셈은 실제 증가량에만 적용한다.
+        const logScore = techScore;
         const currentTech = readTech(context.nation);
         const relYear = context.relYear ?? 0;
         const techLevelIncYear = this.env.techLevelIncYear ?? 5;
@@ -148,10 +150,7 @@ export class ActionDefinition<
             result.score
         );
 
-        // 독려가 적용되면 연도 제한과 장수 수를 반영한 실제 국가 기술 증가량을 표시한다.
-        const scoreText = (
-            context.personalStrategy?.domesticApplied ? delta : Math.round(result.score)
-        ).toLocaleString();
+        const scoreText = Math.round(logScore).toLocaleString();
         const josaUl = JosaUtil.pick(ACTION_NAME, '을');
         if (result.pick === 'fail') {
             context.addLog(
