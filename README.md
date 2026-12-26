@@ -92,16 +92,17 @@ input-event 결과를 transaction으로 반영합니다. Redis pub/sub과 SSE는
 
 ## 도구 체인
 
-- Node.js `24.24.0`, pnpm `12.30.1`, Turbo
-- TypeScript `6.0.3` compiler API와 TypeScript `7.0.2` native `tsc`
-- Vue CLI 전용 `typescript-native-bridge` (`6.0.3-bridge.18.tsgo.7.0.2`)
+- Node.js `26.15.1` LTS, pnpm `12.31.0`, Turbo `2.11.17`
+- TypeScript `6.0.3` compiler API와 TypeScript `7.1.2` native `tsc`
+- Vue CLI 전용 `typescript-native-bridge` (`6.0.3-tsgo.7.1.2.bridge.2`)
+- tsdown `0.23.12`, Vite `8.4.6`, 선언 생성과 Oxlint용 tsrs `7.1.0`
 - Fastify, tRPC, zod
 - Vue 3, Pinia, Vue Router, Vite
 - PostgreSQL, Prisma, Redis
 - Vitest, Playwright/Chromium
 - VitePress
 
-Node.js는 `.nvmrc`에서 24.x로 고정합니다. 의존성 설치와 검증에는
+Node.js는 `.nvmrc`에서 26.15.1로 고정합니다. 의존성 설치와 검증에는
 `package.json`과 `pnpm-lock.yaml`을 함께 사용해 주세요. 모든 workspace package는
 내부 전용(`private`)이므로 manifest의 `0.0.0`은 배포 버전이 아닙니다. 배포 source는
 full Git commit으로 고정하고, 실험 릴리스 같은 milestone은 annotated Git tag로
@@ -112,6 +113,11 @@ toast로 한 번 안내합니다.
 
 ## 개발 환경
 
+[Node 26](https://nodejs.org/en/blog/release/v26.15.1)은 Corepack을 번들하지 않습니다.
+새 환경에서는 `fnm install`과 `fnm use` 후
+`npm install --global corepack@0.37.0 && corepack enable pnpm`을 한 번 실행합니다.
+첫 설치에는 `pnpm install --frozen-lockfile`로 store를 채워 주세요.
+
 ```sh
 fnm use
 pnpm test:bootstrap
@@ -119,7 +125,7 @@ cp .env.example .env
 CI=1 pnpm typecheck
 ```
 
-현재 호스트의 `fnm use`는 `.nvmrc`의 Node 24를 적용합니다. nvm을 사용하는 다른
+현재 호스트의 `fnm use`는 `.nvmrc`의 Node 26을 적용합니다. nvm을 사용하는 다른
 환경에서는 같은 위치에서 `nvm use`를 사용합니다.
 
 `test:bootstrap`은 새 worktree에서 offline frozen install, game/Gateway Prisma

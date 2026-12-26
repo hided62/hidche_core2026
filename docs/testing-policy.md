@@ -58,7 +58,8 @@ Vue 타입 검사와 `vite build`를 직접 실행합니다. 이 경로는 root 
 브라우저 test를 먼저 실행하면 제품 코드와 무관한 module/type 오류가 발생할 수
 있습니다.
 
-Node 24 환경을 활성화한 뒤 저장소 root에서 다음 한 명령으로 준비합니다.
+새 환경은 [Node와 pnpm 준비](./build-performance.md#node와-pnpm-준비)에서 Corepack과 pnpm store를 준비합니다.
+이미 준비된 호스트에서는 저장소 root에서 실행합니다.
 
 ```sh
 fnm use
@@ -66,7 +67,7 @@ pnpm test:bootstrap
 ```
 
 현재 호스트는 `fnm use`가 `.nvmrc`를 읽습니다. nvm 환경에서는 `nvm use`로 같은
-Node 24 계약을 적용합니다.
+Node 26 계약을 적용합니다.
 
 `test:bootstrap`은 다음 순서를 고정합니다.
 
@@ -126,16 +127,16 @@ profile, viewport와 fixture를 결과에 기록합니다.
 
 ### 준비 실패와 제품 실패 구분
 
-| 증상                                                                           | 먼저 확인할 항목                                        | 처리                                                                                      |
-| ------------------------------------------------------------------------------ | ------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `pnpm: command not found`                                                      | `.nvmrc`의 Node 24가 활성화됐는지                       | 현재 호스트는 `fnm use`; nvm 환경은 `nvm use`; shim이 없으면 `corepack enable` 후 재실행  |
-| Corepack 하위 실행에서 pnpm version mismatch                                   | package script 안에서 다른 Corepack pnpm이 재호출됐는지 | Node 24 적용 후 직접 `pnpm test:bootstrap` 실행; `corepack pnpm test:bootstrap` 중첩 금지 |
-| `Cannot find module '../prisma/generated/...'` 또는 새 Prisma field 부재       | generated client가 현재 checkout schema와 같은지        | `pnpm test:prepare`                                                                       |
-| `Failed to resolve import '@sammo-ts/common'`, `@sammo-ts/logic` 또는 `TS6305` | upstream `dist`가 현재 checkout source로 build됐는지    | `pnpm test:prepare`; 계속되면 실패 package의 `build`를 단독 실행해 실제 오류 확인         |
-| `Process from config.webServer was not able to start`                          | 위 준비 오류와 frontend build의 숨겨진 stderr           | 준비 후 `pnpm --filter <frontend> build`를 단독 실행                                      |
-| `EADDRINUSE` 또는 server timeout                                               | 다른 worktree의 151xx listener                          | 해당 Playwright port 환경 변수로 고유 port 지정; config 임시 수정 금지                    |
-| browser executable 부재                                                        | Playwright가 표시한 cache path                          | `pnpm exec playwright install chromium`                                                   |
-| `node_modules/.modules.yaml` `EACCES`                                          | 기존 checkout의 소유권이 다른 작업에서 바뀌었는지       | 소유권을 임의 변경하지 말고 같은 commit의 깨끗한 worktree에서 준비·검증                   |
+| 증상                                                                           | 먼저 확인할 항목                                        | 처리                                                                                                                            |
+| ------------------------------------------------------------------------------ | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm: command not found`                                                      | `.nvmrc`의 Node 26이 활성화됐는지                       | 현재 호스트는 `fnm use`; nvm 환경은 `nvm use`; shim이 없으면 [Corepack 설치](./build-performance.md#node와-pnpm-준비) 후 재실행 |
+| Corepack 하위 실행에서 pnpm version mismatch                                   | package script 안에서 다른 Corepack pnpm이 재호출됐는지 | Node 26 적용 후 직접 `pnpm test:bootstrap` 실행; `corepack pnpm test:bootstrap` 중첩 금지                                       |
+| `Cannot find module '../prisma/generated/...'` 또는 새 Prisma field 부재       | generated client가 현재 checkout schema와 같은지        | `pnpm test:prepare`                                                                                                             |
+| `Failed to resolve import '@sammo-ts/common'`, `@sammo-ts/logic` 또는 `TS6305` | upstream `dist`가 현재 checkout source로 build됐는지    | `pnpm test:prepare`; 계속되면 실패 package의 `build`를 단독 실행해 실제 오류 확인                                               |
+| `Process from config.webServer was not able to start`                          | 위 준비 오류와 frontend build의 숨겨진 stderr           | 준비 후 `pnpm --filter <frontend> build`를 단독 실행                                                                            |
+| `EADDRINUSE` 또는 server timeout                                               | 다른 worktree의 151xx listener                          | 해당 Playwright port 환경 변수로 고유 port 지정; config 임시 수정 금지                                                          |
+| browser executable 부재                                                        | Playwright가 표시한 cache path                          | `pnpm exec playwright install chromium`                                                                                         |
+| `node_modules/.modules.yaml` `EACCES`                                          | 기존 checkout의 소유권이 다른 작업에서 바뀌었는지       | 소유권을 임의 변경하지 말고 같은 commit의 깨끗한 worktree에서 준비·검증                                                         |
 
 준비 명령이 성공한 뒤 발생한 assertion, browser console, request 또는 geometry
 차이만 제품/fixture 분석 대상으로 올립니다. 넓은 suite 실패는 변경 없는 동일

@@ -82,14 +82,13 @@ server build는 기존 Turbo cache를 재사용할 수 있지만, 자원 보호�
 - Runtime process는 10초 이전의 불안정 종료에 대해 최대 5회, 2초 간격으로만
   자동 재시작합니다. Readiness는 예상 process 수가 정확하고 모든 restart count가
   0일 때만 성공합니다.
-- Root와 server package의 `tsdown`은 0.23.0 계열로 통일하고 선언 파일 플러그인은
-  `rolldown-plugin-dts` 0.27.13으로 고정합니다. 0.28 계열은 infra 선언 파일 빌드에서
-  `renderStatement` 오류가 재현됐습니다. Docker runtime의
-  Node heap/Rayon 상한을 상속한 동일 toolchain으로 초기 Gateway와 profile
-  worktree를 빌드하여 구형 Rolldown의 과도한 native thread 생성을 피합니다.
+- Node 26.15.1 LTS builder에서 대상 commit의 `packageManager`와 frozen lockfile을
+  따릅니다. 현재 pnpm 12.31.0, tsdown 0.23.12, Turbo 2.11.17을 사용합니다.
+  서버 선언은 별도 hook에서 생성하므로 이전 선언 bundler 강제 고정은 해제했습니다.
+  기존 Node 24 runtime과 호환되도록 JS 출력 target은 node22로 유지합니다.
+  장기 실행 프로세스를 교체하지 않고 builder만 갱신할 수 있습니다.
 - Profile, Gateway와 controller self-upgrade의 server package build는 Turbo DAG를
-  사용합니다. 실행 중인 game/Gateway process와 4 GiB runtime을 공유하는 기본
-  동시성은 1이며, 더 큰 격리 build host에서는 `RELEASE_TURBO_CONCURRENCY`를 측정 후
+  사용합니다. 4 GiB 격리 builder의 기본 동시성은 1이며, 더 큰 격리 build host에서는 `RELEASE_TURBO_CONCURRENCY`를 측정 후
   2 이상으로 올릴 수 있습니다. 기본 local cache는 원래 Core checkout의
   `.turbo/release-cache`이므로 commit별 worktree가 달라도 재사용됩니다. 별도
   persistent 경로가 필요하면 controller/orchestrator 환경에 `TURBO_CACHE_DIR`을
@@ -106,7 +105,7 @@ server build는 기존 Turbo cache를 재사용할 수 있지만, 자원 보호�
   일반 개발용 `pnpm --filter <frontend> build`도 Vue 타입 검사를 한 번 실행합니다.
   일반 Turbo build는 이 내장 검사와 별도 frontend `typecheck`를 중복 실행하지 않습니다.
   Vue CLI는 [빌드 도구](build-performance.md)의 전용 bridge를 사용하고, server 선언 파일은
-  고정 native TypeScript가 파일별로 생성합니다. 선언·JS source map은 유지합니다.
+  고정 tsrs가 파일별로 생성합니다. 선언·JS source map은 유지합니다.
   `NODE_OPTIONS`와 `RAYON_NUM_THREADS`는 출력에는 영향을 주지 않는 resource 제한으로
   build child에 전달됩니다.
 - `TURN_DAEMON_NODE_OPTIONS`가 설정되어 있으면 Gateway orchestrator는 그 값을

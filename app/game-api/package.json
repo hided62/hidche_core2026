@@ -27,7 +27,7 @@
     },
     "devDependencies": {
         "@types/sanitize-html": "2.16.2",
-        "tsdown": "^0.23.0",
+        "tsdown": "^0.23.12",
         "vitest": "^5.1.2"
     },
     "dependencies": {
