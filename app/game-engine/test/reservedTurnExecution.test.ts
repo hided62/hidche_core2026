@@ -457,11 +457,12 @@ describe('Reserved Turn Execution Integration', () => {
         expect(prepared.logs()).toContain('비책 「맹공」 발동');
         expect(prepared.actor.meta.personalStrategy).toMatchObject({ energy: 0, attackTurns: 4 });
         expect(prepared.city).toEqual(disabledAuto.city);
-        for (const attackTurns of [3, 2, 1, 0]) {
+        for (const attackTurns of [3, 2, 1]) {
             expect(prepared.step().meta.personalStrategy).toMatchObject({ energy: 0, attackTurns });
         }
-        expect(prepared.logs()).toContain('비책 「맹공」 만료 · 출병 없이 5턴이 지났습니다.');
-        prepared.step();
+        expect(prepared.step().meta.personalStrategy).toMatchObject({ energy: 48, attackTurns: 0 });
+        expect(prepared.logs()).toContain('비책 「맹공」 만료 · 기력 48 환급');
+        expect(prepared.step().meta.personalStrategy).toMatchObject({ energy: 48, attackTurns: 0 });
         expect(prepared.logs().match(/비책 「맹공」 만료/g)).toHaveLength(1);
         const guard = await run(48, true, 100, '휴식', 1, { autorun: 'guard' });
         expect(guard.actor.meta.personalStrategy).toMatchObject({ energy: 0, guardTurns: 3 });

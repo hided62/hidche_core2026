@@ -1,4 +1,4 @@
-import { ATTACK_TURNS } from '@sammo-ts/common/game/personalStrategy';
+import { ATTACK_TURNS, recoverStrategyEnergy } from '@sammo-ts/common/game/personalStrategy';
 import type { CommandPatternEntry, PersonalStrategyStatus, ReservedCommandRow } from './types';
 
 // 현재 회복량이 유지되고 기력이 충분한 비책은 모두 발동한다고 가정한다.
@@ -16,7 +16,7 @@ export const forecastStrategyShortages = (
     let attackTurns = status.attackTurns ?? 0;
     for (const row of rows) {
         // 이번 달에 이미 행동했다면 첫 예약도 월말 회복을 한 번 거친다.
-        if (row.index > 0 || nextTurnMonthOffset) energy = Math.min(capacity, energy + monthlyCharge);
+        if (row.index > 0 || nextTurnMonthOffset) energy = recoverStrategyEnergy(energy, monthlyCharge, capacity);
         // 선택창에서 종류를 정하기 전에는 기존처럼 1회분을 가정한다.
         const preview = planned.has(row.index);
         const attack = !preview && row.personalStrategy === 'attack';
@@ -27,7 +27,10 @@ export const forecastStrategyShortages = (
                 if (attack) attackTurns = ATTACK_TURNS;
             }
         }
-        if (attackTurns > 0) attackTurns = row.action === 'che_출병' ? 0 : attackTurns - 1;
+        if (attackTurns > 0) {
+            if (row.action === 'che_출병') attackTurns = 0;
+            else if (--attackTurns === 0) energy += cost;
+        }
     }
     return shortages;
 };

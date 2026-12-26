@@ -55,7 +55,7 @@ void test('does not budget a second attack until the first sortie or expiry', ()
         action: '휴식',
         personalStrategy: 'attack' as const,
     }));
-    assert.deepEqual([...forecastStrategyShortages(queue, peace, 0)], [[5, 20]]);
+    assert.deepEqual([...forecastStrategyShortages(queue, peace, 0)], []);
     queue[3]!.action = 'che_출병';
     assert.deepEqual(
         [...forecastStrategyShortages(queue, { ...peace, attackTurns: 4, energy: 0 }, 0)],
@@ -65,6 +65,22 @@ void test('does not budget a second attack until the first sortie or expiry', ()
         ]
     );
     assert.deepEqual([...forecastStrategyShortages(queue, { ...peace, energy: 96 }, 0)], []);
+});
+
+void test('refunds after the last eligible order and preserves excess energy across a month boundary', () => {
+    const queue = strategyQueue(1, 2, 3);
+    const expiring = { ...peace, energy: 0, attackTurns: 1 };
+    assert.deepEqual(
+        [...forecastStrategyShortages(queue, expiring, 0)],
+        [
+            [0, 0],
+            [2, 8],
+        ]
+    );
+    const repeated = strategyQueue(1, 2, 3, 4, 5, 6);
+    assert.deepEqual([...forecastStrategyShortages(repeated, { ...peace, energy: 248 }, 1)], [[5, 24]]);
+    const later = strategyQueue(2, 3, 4, 5, 6, 7);
+    assert.deepEqual([...forecastStrategyShortages(later, { ...peace, energy: 200, attackTurns: 1 }, 0)], [[6, 24]]);
 });
 
 void test('scopes the general turn editor mode to the stable server profile', () => {
