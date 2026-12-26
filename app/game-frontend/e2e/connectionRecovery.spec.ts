@@ -24,7 +24,8 @@ const installRecoveryFixture = async (page: Page) => {
     );
     await page.route(gameTrpcRoute, async (route) => {
         const operations = operationNames(route);
-        if (operations.includes('lobby.info')) {
+        // 최초 시계 표본과 인증이 한 batch로 올 수 있다. 인증 후 로비 조회부터 장애를 재현한다.
+        if (operations.includes('lobby.info') && !operations.includes('auth.status')) {
             lobbyRequests += 1;
             if (unavailable) {
                 await route.fulfill({

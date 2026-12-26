@@ -116,7 +116,7 @@ test('web push settings are default-off and remain configurable while delivery i
     const bounds = await table.boundingBox();
     expect(bounds?.width).toBe(550);
     const serviceWorkerScope = await page.evaluate(async () => (await navigator.serviceWorker.ready).scope);
-    expect(serviceWorkerScope).toBe('http://127.0.0.1:15130/gateway/');
+    expect(serviceWorkerScope).toBe(new URL('/gateway/', page.url()).href);
     const pwaAssets = await page.evaluate(async () => {
         const [manifest, worker] = await Promise.all([fetch('/gateway/manifest.webmanifest'), fetch('/gateway/sw.js')]);
         return {
