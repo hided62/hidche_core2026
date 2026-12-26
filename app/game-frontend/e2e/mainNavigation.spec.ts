@@ -4702,6 +4702,8 @@ test('places the joined refresh controls and lobby below the turn editor without
             };
         });
 
+    // Pretendard를 받기 전 Linux 대체 글꼴에서는 당기기·미루기 단추가 두 줄이 되어 패널이 21px 높아진다.
+    await page.evaluate(() => document.fonts.ready);
     let layout = await measure();
     const leftColumn = await page.evaluate(() => {
         const map = document.querySelector<HTMLElement>('[data-main-target="map"]');
