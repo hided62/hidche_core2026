@@ -462,6 +462,36 @@ describe('Reserved Turn Execution Integration', () => {
         expect(guard.city).toEqual(disabledAuto.city);
     });
 
+    it('records strategy activation before the command result and omission after it', async () => {
+        const run = await createStrategyRunner();
+        const lines = (runner: { logs: () => string }) => runner.logs().split('\n');
+        const domesticResult = [expect.stringContaining('농지 개간을'), expect.stringContaining('승급')];
+        const restResult = '아무것도 실행하지 않았습니다.';
+
+        const activated = await run(200);
+        expect(lines(activated)).toEqual(['비책 「독려」 발동', ...domesticResult]);
+        const stepLines = () => {
+            const recorded = lines(activated).length;
+            activated.step();
+            return lines(activated).slice(recorded);
+        };
+        expect(stepLines()).toEqual(['비책 「응전」 발동', restResult]);
+        expect(stepLines()).toEqual([
+            restResult,
+            expect.stringContaining('비책 「응전」 생략 · 이미 응전 태세입니다.'),
+        ]);
+        expect(stepLines()).toEqual([restResult]);
+        // 턴을 시작할 때 남는 만료 줄은 새 발동 줄보다도 앞선다.
+        activated.store.setGeneralTurn(1, 0, { action: '휴식', args: {}, personalStrategy: 'guard' });
+        expect(stepLines()).toEqual([expect.stringContaining('비책 「응전」 만료'), '비책 「응전」 발동', restResult]);
+
+        const insufficient = await run(47);
+        expect(lines(insufficient)).toEqual([
+            ...domesticResult,
+            expect.stringContaining('비책 「독려」 생략 · 기력 부족'),
+        ]);
+    });
+
     it('should execute reserved turns and update world state', async () => {
         // 1. Setup World Data
         const generals: TurnGeneral[] = [
