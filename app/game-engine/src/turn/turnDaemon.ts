@@ -825,11 +825,7 @@ const createTurnDaemonRuntimeWithLease = async (
     }
 
     const stateManager = new EngineStateManager();
-    stateManager.register('world', {
-        capture: () => world.captureState(),
-        restore: (captured) => world.restoreState(captured),
-        inspect: () => world.inspectState(),
-    });
+    stateManager.register('world', world.createTransactionParticipant());
     if (reservedTurnStoreHandle) {
         stateManager.register('reservedTurns', {
             capture: () => reservedTurnStoreHandle.store.captureTransactionState(),

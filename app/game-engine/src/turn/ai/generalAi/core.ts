@@ -1,3 +1,4 @@
+import { filterDiplomacy, filterGenerals } from '../worldQueries.js';
 import { snapshotEffectiveAiPolicy } from './effectivePolicy.js';
 import { observeAiRng, type AiDecisionTraceObserver, type AiTraceStep } from './trace.js';
 import type {
@@ -133,7 +134,7 @@ export const resolveLegacyAiStatsWithModules = (
                   worldView: {
                       listGenerals: () => worldRef.listGenerals(),
                       listGeneralsByCity: (cityId: number) =>
-                          worldRef.listGenerals().filter((candidate) => candidate.cityId === cityId),
+                          filterGenerals(worldRef, (candidate) => candidate.cityId === cityId),
                       listNations: () => worldRef.listNations(),
                   },
               }
@@ -808,7 +809,7 @@ export class GeneralAI {
                           worldView: {
                               listGenerals: () => this.worldRef!.listGenerals(),
                               listGeneralsByCity: (cityId: number) =>
-                                  this.worldRef!.listGenerals().filter((candidate) => candidate.cityId === cityId),
+                                  filterGenerals(this.worldRef!, (candidate) => candidate.cityId === cityId),
                               listNations: () => this.worldRef!.listNations(),
                           },
                       }
@@ -945,9 +946,10 @@ export class GeneralAI {
         this.categorizeNationCities();
 
         const nationId = this.nation.id;
-        const nationGenerals = this.worldRef
-            .listGenerals()
-            .filter((general) => general.nationId === nationId && general.id !== this.general.id);
+        const nationGenerals = filterGenerals(
+            this.worldRef,
+            (general) => general.nationId === nationId && general.id !== this.general.id
+        );
 
         const userGenerals: Record<number, TurnGeneral> = {};
         const userCivilGenerals: Record<number, TurnGeneral> = {};
@@ -1213,16 +1215,15 @@ export class GeneralAI {
         const minChiefLevel = this.nation.level >= 6 ? 5 : this.nation.level >= 4 ? 7 : this.nation.level >= 2 ? 9 : 11;
         let chiefSet = readMetaNumber(asRecord(this.nation.meta), 'chief_set', 0);
         const initialChiefSet = chiefSet;
-        const generals = this.worldRef
-            .listGenerals()
-            .filter((candidate) => candidate.nationId === this.nation!.id)
-            .sort((left, right) => {
+        const generals = filterGenerals(this.worldRef, (candidate) => candidate.nationId === this.nation!.id).sort(
+            (left, right) => {
                 const leftScore = left.stats.leadership * 2 + left.stats.strength + left.stats.intelligence;
                 const rightScore = right.stats.leadership * 2 + right.stats.strength + right.stats.intelligence;
                 // Ref's nation query returns primary-key order and uasort keeps
                 // that order when the raw-stat score ties.
                 return rightScore - leftScore || left.id - right.id;
-            });
+            }
+        );
         const effectiveOfficerLevel = new Map(generals.map((candidate) => [candidate.id, candidate.officerLevel]));
 
         let userChiefCount = 0;
@@ -1524,9 +1525,10 @@ export class GeneralAI {
         const yearMonth = joinYearMonth(this.world.currentYear, this.world.currentMonth);
         const startYearMonth = joinYearMonth(this.startYear + 2, 5);
 
-        const warTargets = this.worldRef
-            .listDiplomacy()
-            .filter((entry) => entry.fromNationId === nationId && (entry.state === 0 || entry.state === 1));
+        const warTargets = filterDiplomacy(
+            this.worldRef,
+            (entry) => entry.fromNationId === nationId && (entry.state === 0 || entry.state === 1)
+        );
 
         if (yearMonth <= startYearMonth) {
             this.dipState = warTargets.length === 0 ? d평화 : d선포;

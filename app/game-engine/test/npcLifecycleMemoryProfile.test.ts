@@ -212,10 +212,7 @@ profileDescribe('NPC 생성·사망 장기 구동 메모리 프로파일', () =>
             scenario === 'death-drain' ? baseGeneralCount + cycles * batchSize : baseGeneralCount;
         const { world, reservedTurns, templateGenerals } = await createProfileWorld(initialGeneralCount);
         const stateManager = new EngineStateManager();
-        stateManager.register('world', {
-            capture: () => world.captureState(),
-            restore: (snapshot) => world.restoreState(snapshot),
-        });
+        stateManager.register('world', world.createTransactionParticipant());
         stateManager.register('reservedTurns', {
             capture: () => reservedTurns.captureTransactionState(),
             restore: (snapshot) => reservedTurns.restoreState(snapshot),

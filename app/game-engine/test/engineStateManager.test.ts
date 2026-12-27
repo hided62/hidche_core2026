@@ -136,11 +136,7 @@ describe('EngineStateManager', () => {
     it('restores the world entities, nested metadata, checkpoint and dirty journal', async () => {
         const world = buildWorld();
         const manager = new EngineStateManager();
-        manager.register('world', {
-            capture: () => world.captureState(),
-            restore: (snapshot) => world.restoreState(snapshot),
-            inspect: () => world.inspectState(),
-        });
+        manager.register('world', world.createTransactionParticipant());
         const before = manager.inspect();
 
         await expect(
@@ -180,6 +176,62 @@ describe('EngineStateManager', () => {
         expect(manager.inspect()).toEqual(before);
         expect(world.peekDirtyState().logs).toEqual([]);
         expect(world.listEvents()).toEqual([]);
+    });
+
+    it('isolates nested mutations and can restore the same daemon savepoint more than once', () => {
+        const world = buildWorld();
+        const manager = new EngineStateManager();
+        manager.register('world', world.createTransactionParticipant());
+        const config = world.getWorldConfig();
+        const general = world.getGeneralById(1)!;
+        config.tick = 100n;
+        config.optional = undefined;
+        const shared = { amount: 0.125 };
+        general.meta.first = shared;
+        general.meta.second = shared;
+        const before = world.captureState();
+        const saved = manager.capture();
+
+        for (let i = 0; i < 2; i++) {
+            const current = world.getGeneralById(1)!;
+            current.turnTime.setTime(0);
+            current.stats.strength = 0;
+            (current.meta.first as typeof shared).amount = 0;
+            config.tick = 0n;
+            delete config.optional;
+            config.extra = 'partial';
+            world.addGeneral({ ...current, id: 2 });
+            world.removeGeneral(1);
+            world.consumeDirtyState();
+            manager.restore(saved);
+
+            expect(world.getWorldConfig()).toBe(config);
+            expect(world.captureState()).toStrictEqual(before);
+            expect(world.getGeneralById(1)!.meta.first).toBe(world.getGeneralById(1)!.meta.second);
+            expect(world.getGeneralById(1)!.meta.first).not.toBe(shared);
+        }
+    });
+
+    it('reuses exactly the same legacy scan order when a failed creation is retried', async () => {
+        const world = buildWorld();
+        const manager = new EngineStateManager();
+        manager.register('world', {
+            capture: () => world.captureState(),
+            restore: (saved) => world.restoreState(saved),
+        });
+        const create = () => {
+            expect(world.addGeneral({ ...world.getGeneralById(1)!, id: 2 })).toBe(true);
+            return world.getGeneralById(2)!.meta.legacyScanOrder;
+        };
+        let attemptedOrder: unknown;
+        await expect(
+            manager.transaction(() => {
+                attemptedOrder = create();
+                throw new Error('simulated write failure');
+            })
+        ).rejects.toThrow('simulated write failure');
+        expect(world.getGeneralById(2)).toBeNull();
+        expect(await manager.transaction(create)).toBe(attemptedOrder);
     });
 
     it('restores the concrete state-store checkpoint when a flush transaction fails', async () => {

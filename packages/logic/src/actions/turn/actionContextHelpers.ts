@@ -20,11 +20,10 @@ export interface NationSummary {
     averageDex?: [number, number, number, number, number];
 }
 
-export const buildWorldSummary = (world: ActionContextWorldRef | null): WorldSummary => {
-    if (!world) {
-        return { totalGeneralCount: 0, totalNpcCount: 0 };
-    }
-    const generals = world.listGenerals();
+export const buildWorldSummary = (world: ActionContextWorldRef | null): WorldSummary =>
+    summarizeGenerals(world?.listGenerals() ?? []);
+
+export const summarizeGenerals = (generals: readonly General[]): WorldSummary => {
     if (generals.length === 0) {
         return { totalGeneralCount: 0, totalNpcCount: 0 };
     }
