@@ -132,6 +132,71 @@ pnpm balance:survey --axes war --samples 64 --attack-goal line-loss --out "$D/li
   `report.json`의 `cases[].means`, `change`, `winners`, `allocation`에서 원 단위 평균,
   조정 전후 차이, 우위 후보와 배분을 확인한다. 단일 결정값은 표본 하나로 보존한다.
 
+## 병종을 고를 이유가 적은지 확인하기
+
+전체 조사에서 우위가 적은 병종을 **같은 병종군 안에서, 그 병종을 얻는 시점에**
+다시 비교한다. CHE 전용이며 양측이 병종별 주 능력치에 맞춰 장수를 배치한다.
+같은 장수가 병종을 바꿨을 때의 효과는 위 조사의 같은 능력치 배분끼리 본다.
+
+```sh
+D=test-results/balance-lab
+M=tools/balance-lab/matchups.mjs
+A=tools/balance-lab/diagnose.mjs
+node "$M" --suite field --samples 256 --jobs 4 --out "$D/field"
+node "$M" --suite specialist --tech 3000 --samples 256 --jobs 4 --out "$D/expert"
+node "$M" --suite magic --tech 3000 --samples 256 --jobs 4 --out "$D/magic"
+node "$M" --suite budget --tech 3000 --samples 256 --jobs 4 --out "$D/budget"
+node "$M" --suite siege --samples 256 --jobs 4 --out "$D/siege"
+node "$M" --suite garrison --tech 1000,3000 --samples 256 --jobs 4 --out "$D/guard"
+node "$A" --from "$D/field" > "$D/field.json"
+node "$A" --from "$D/field" --half 0 --margin 0.05 > "$D/even-5pp.json"
+# 다른 suite에도 같은 분석 명령을 쓴다. 국가 성향은 위 balance:survey의 원 측정 디렉터리를 준다.
+node "$A" --from "$D/before" > "$D/nation.json"
+```
+
+- `--tech`는 양측 기술(기본 0,1000,2000,3000, 허용 0~12000)이다. CHE 지도와
+  `isCrewTypeAvailable`에 연도 200, 시작 180을 넣어 도시별·전체 해금을 구한다.
+  양국이 모든 도시를 동시에 보유하는 세계를 가정하지 않는다. 해당 단계에서 가능한
+  상대를 하나씩 대입한다. 실제 점령 빈도·조달 경로·훈련 턴 수는 반영하지 않는다.
+- 각 장수의 통무지는 보·궁·기 90/90/30, 귀 90/30/90, 차 150/30/30이다.
+  `equal`은 양측 7000명, `capacity`는 통솔 한도, `draft`는 금 900·쌀 5000·가용 인구
+  20000에서 실제 징병 계산으로 정한 인원이다. 훈련·사기는 전부 100으로 맞춘다.
+- `field`는 각 단계의 모든 공수 대진을 위 세 조건에서 겨룬다. `specialist`는 양측
+  병종군 특기(보병·궁병·기병·귀병·공성)를 붙인 7000명과 동일 금 대진이다.
+  `magic`은 특기 7000명에서 귀병군의 전투 특기만 집중(`focus`) 또는 신산(`scheme`)으로 바꾼다.
+  `budget`은 무특기 징병의 금을 600(`low`), 1200(`middle`), 1500(`high`)으로 바꾼다.
+- `siege`는 성방·성벽을 각각 2000, 5000, 10000으로 두고 수비 장수 없이 비교한다. `field` 세 조건과
+  특기 7000명을 쓴다. `garrison`은 차병이 성방·성벽 5000과 수비 장수 1명을 공격한다.
+  양측 7000명, 수비만 2500명(`thin`), 동일 금을 비교한다.
+- `--seed` 기본값은 `niches-v1`이다. `[seed, 기술, 표본 번호]`를 JSON으로 직렬화해
+  대진·조건 간 같은 난수열에서 시작한다. 표본 수 2~1024(기본 64), worker 1~8(기본 2).
+  새 디렉터리에 실행 정보와 `matchups.json`을 쓴다. 한 전투를 공수 양쪽에서 읽는다.
+  두 관점이나 여러 상대를 독립 표본처럼 합산하지 않는다.
+
+### 진단 결과 읽기
+
+`diagnose.mjs`는 완료와 SHA-256을 확인하고 JSON을 표준 출력으로 보낸다.
+기본 허용폭은 0.02(2%p)다. `--half 0`은 짝수 표본, `--half 1`은 홀수 표본이다.
+
+- `family`의 `pool`은 기본 5종(`base`), 어느 한 도시를 소유해도 얻는 병종(`common`),
+  모든 해금 병종(`all`)이다. 상대 병종과 공격·수비별로 각 군의 최고 교환차를 비교한다.
+  전부 허용폭 안이면 제외하고 공동 우위는 나눈다. `share`는 상대 병종별 동일 비중,
+  `byArm`은 상대 병종군별로 같은 총 가중치를 준 결과다.
+- `unit`의 `open`은 전체, `familyExchange`는 동군, `local`은 그 병종이 열리는 모든 단일
+  도시에서 함께 열리는 동군 대안(`linked`)과의 교환차 비교다. 동군의 적 손실률
+  `familyLoss`와 아군 잔존율 `familyKept`도 함께 본다. 비교 대상이 없으면 null이다.
+  `near`는 최고값에서 허용폭 이내인 과제 수(전원 동률 포함), `sole`은 최선의 다른
+  대안보다 허용폭을 초과해 앞선 수다. `meanGap`은 대안 최고값과의 차이의 평균이다.
+  `kills`와 `rice`는 한 전투의 평균 상대 손실 인원과 아군 쌀 소비량이다.
+- `siege`는 성벽 HP 피해 `damage`와 장수 잔존율 `kept` 등을 보여 준다. 성벽 선제공격이
+  있는 경우 중복된 성벽 보고를 더하지 않는다. 공성 결과에는 야전 허용폭을 적용하지 않는다.
+- 국가 성향은 농상·기술·수성·치안·민심 및 인구 내정·금·쌀·양의 인구 증가·계략·전략에
+  대해 중립 대비 이득 +1, 손해 −1, 무효과 0을 준다. 성과와 비용 등 같은 방향의 효과는
+  한 번만 센다. 각 목표의 중요도를 0~1과 0~2로 각각 전수 조합한다. 모두 0인 경우를
+  제외하고 중립을 넘는 조합에 한해 단독 1위 `sole`, 공동 포함 `top`, 동률 분할 비중
+  `share`, 가장 작은 가중치 합의 단독 1위 예시 `example`을 기록한다. 효과 크기와
+  실제 정책 수요는 원 조사의 원값과 함께 확인한다. 이 수치는 실제 선택률을 예측하지 않는다.
+
 ## 기존 대조 실험
 
 ```sh
