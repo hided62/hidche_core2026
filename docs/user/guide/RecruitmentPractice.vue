@@ -20,6 +20,9 @@ const unit = computed(() => {
     const current = personnel.find((item) => item.id === id.value)!;
     return { ...current, baseCost: current.cost * tech.value.cost };
 });
+// 소형은 정수 기본 단가에 소수 둘째 자리까지의 기술 계수를 곱한다.
+// 표시 단가만 0.01금 단위로 다루고 게임 견적에는 보정한 원래 값을 전달한다.
+const priceHundredths = computed(() => Math.round(unit.value.baseCost * 100));
 const capacity = computed(() => ({
     fullLeadership: leadership.value,
     currentCrewTypeId: regular.id,
@@ -33,6 +36,19 @@ watch([capacity, id], fill, { immediate: true });
 const valid = computed(
     () => Number.isSafeInteger(amount.value * 100) && Number.isInteger(amount.value) && amount.value > 0
 );
+const roundingDifferences = computed(() => {
+    if (!valid.value) return [];
+    const differences: string[] = [];
+    for (const hire of [false, true]) {
+        const total = amount.value * priceHundredths.value * (hire ? 2 : 1);
+        const quote = estimateRecruitmentGold(amount.value, unit.value.baseCost, hire);
+        // 예: 보병 2등급 20칸은 234.00000000000003금을 올려 235금으로 표시한다.
+        if (Number.isSafeInteger(total) && total % 100 === 0 && quote === total / 100 + 1) {
+            differences.push(`${hire ? '모병' : '징병'} ${(total / 100).toLocaleString('ko-KR')}금`);
+        }
+    }
+    return differences;
+});
 const changed = computed(() => existing.value > 0 && id.value !== regular.id);
 const room = computed(() => leadership.value * 100 - (changed.value ? 0 : existing.value));
 const reset = () => {
@@ -95,7 +111,9 @@ const reset = () => {
                 <span>공격 {{ unit.attack + tech.ability }} · 방어 {{ unit.defence + tech.ability }}</span>
             </div>
             <div class="guide-hint">
-                징병 표시 단가 {{ unit.baseCost.toFixed(1) }}금 · 기술 보정 전 {{ unit.cost }}금
+                징병 단가 {{ priceHundredths / 100 }}금 ({{ unit.cost }}금 ×
+                {{ tech.cost.toLocaleString('ko-KR') }})<br />
+                모병 단가 {{ (priceHundredths * 2) / 100 }}금 (징병 단가의 2배)
             </div>
             <div class="guide-grid">
                 <button type="button" :aria-pressed="!mercenary" @click="mercenary = false">징병</button>
@@ -114,6 +132,10 @@ const reset = () => {
                 <div>
                     같은 수를 {{ mercenary ? '징병' : '모병' }}하면 예상
                     {{ estimateRecruitmentGold(amount, unit.baseCost, !mercenary).toLocaleString('ko-KR') }}금입니다.
+                </div>
+                <div v-if="roundingDifferences.length" class="guide-hint">
+                    표시 단가로 계산하면 {{ roundingDifferences.join(' · ') }}입니다. 이 경우 게임 견적은 소수 계산
+                    오차까지 올려 1금 높게 표시됩니다.
                 </div>
                 <div v-if="changed" class="guide-error">병종이 바뀌므로 기존 보병은 소집 해제됩니다.</div>
                 <div v-if="amount * 100 > room" class="guide-error">

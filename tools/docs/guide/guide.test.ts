@@ -143,6 +143,15 @@ void test('각 병종표는 원본의 모든 병종을 한 번씩 싣고 소형 
     assert.equal(practice.technology.at(-1)?.level, 12);
 });
 
+void test('소형 모집 연습의 기술 보정 단가는 모든 병종에서 0.01금 단위로 표시할 수 있다', () => {
+    for (const unit of practice.personnel) {
+        for (const tech of practice.technology) {
+            const price = unit.cost * tech.cost;
+            assert.ok(Math.abs(price - Math.round(price * 100) / 100) < 1e-10, `${unit.name} ${tech.level}등급`);
+        }
+    }
+});
+
 void test('지도별 모든 출발지·목적지 쌍의 최단 거리가 게임의 연결선 탐색과 같다', async () => {
     for (const [key, name] of Object.entries(mapNames)) {
         const map = await loadMapDefinitionByName(key);

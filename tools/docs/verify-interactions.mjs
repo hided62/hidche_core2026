@@ -87,8 +87,41 @@ export async function verifyExercises(page, origin, width, snapshot) {
     await open('recruitment');
     const amount = guide.getByRole('spinbutton');
     const gold = guide.locator('output');
+    const technology = select(guide, '국가 기술');
     await expect(amount).toHaveValue('45');
     await expect(gold).toHaveText('405금');
+    await technology.selectOption({ label: '1등급' });
+    await expect(guide).toContainText('징병 단가 10.35금');
+    await expect(guide).toContainText('모병 단가 20.7금');
+    await expect(guide).toContainText('9금 × 1.15');
+    for (const [quantity, draft, hire] of [
+        ['45', '466금', '932금'],
+        ['20', '207금', '414금'],
+    ]) {
+        await amount.fill(quantity);
+        await expect(gold).toHaveText(draft);
+        await expect(guide).toContainText(`모병하면 예상 ${hire}`);
+        await button(guide, '모병').click();
+        await expect(gold).toHaveText(hire);
+        await expect(guide).toContainText(`징병하면 예상 ${draft}`);
+        await button(guide, '징병').click();
+    }
+    await show(guide, 'recruitment-price');
+    await technology.selectOption({ label: '2등급' });
+    await expect(guide).toContainText('징병 단가 11.7금');
+    await expect(gold).toHaveText('235금');
+    await expect(guide).toContainText('징병 234금');
+    await expect(guide).toContainText('모병 468금');
+    await expect(guide).toContainText('소수 계산 오차');
+    await amount.fill('5');
+    await expect(gold).toHaveText('59금');
+    await expect(guide).toContainText('모병하면 예상 118금');
+    await expect(guide).toContainText('표시 단가로 계산하면 모병 117금');
+    await technology.selectOption({ label: '9등급' });
+    await expect(guide).toContainText('징병 단가 21.15금 (9금 × 2.35)');
+    await expect(guide).not.toContainText('소수 계산 오차');
+    await reset.click();
+    await expect(guide).not.toContainText('소수 계산 오차');
     await button(guide, '절반').click();
     await expect(amount).toHaveValue('30');
     await button(guide, '가득').click();
@@ -99,7 +132,7 @@ export async function verifyExercises(page, origin, width, snapshot) {
     await select(guide, '병종').selectOption({ label: '청주병' });
     await expect(amount).toHaveValue('60');
     await expect(guide).toContainText('기술력 1,000 이상 필요');
-    await select(guide, '국가 기술').selectOption({ label: '1등급' });
+    await technology.selectOption({ label: '1등급' });
     await expect(guide).not.toContainText('현재 등급이 낮습니다');
     await expect(guide).toContainText('중원 지역');
     await button(guide, '채우기').hover();
