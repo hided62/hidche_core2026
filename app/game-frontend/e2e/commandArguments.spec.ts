@@ -5561,6 +5561,13 @@ for (const width of [1000, 500]) {
             await expect(rows.nth(3).locator('.strategy-badge')).toHaveText('독려');
             expect(requests.at(-1)).toMatchObject({ turnList: [2, 3], personalStrategy: 'domestic' });
             await editor.getByRole('button', { name: '일반 모드', exact: true }).click();
+            const bottomActions = editor.locator('.bottom-actions');
+            const actionSize = () =>
+                bottomActions.evaluate((bar) => ({
+                    height: bar.getBoundingClientRect().height,
+                    widths: Array.from(bar.children, (child) => child.getBoundingClientRect().width),
+                }));
+            const initialSize = await actionSize();
             await editor.getByRole('button', { name: '펼치기', exact: true }).click();
             await editor.getByRole('button', { name: '30턴 명령 입력', exact: true }).click();
             await strategyTab.click();
@@ -5569,7 +5576,10 @@ for (const width of [1000, 500]) {
             await expect(rows.nth(29).getByRole('button')).toHaveAccessibleDescription(/실행 직전 29 /);
             expect(requests.at(-1)).toMatchObject({ turnList: [29], personalStrategy: 'guard' });
             await editor.getByRole('button', { name: '접기', exact: true }).click();
-            await expect(editor.getByRole('button', { name: /펼치기.*비책 1/ })).toBeVisible();
+            const expand = editor.getByRole('button', { name: /펼치기.*비책 1/ });
+            await expect(expand).toBeVisible();
+            expect(await actionSize()).toEqual(initialSize);
+            expect(await expand.evaluate((button) => button.scrollWidth <= button.clientWidth)).toBe(true);
             await page.goto(gamePath('/my-page'));
             const panel = page.locator('[data-general-information-panel]').first();
             const personalGrid = panel.locator('.general-basic-grid');

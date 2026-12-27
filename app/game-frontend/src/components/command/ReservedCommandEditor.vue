@@ -1257,11 +1257,6 @@ const clickOutsideMenu = (event: Event) => {
 .action-column > div:nth-child(even) {
     background: #071638;
 }
-.hidden-strategies {
-    color: #a8ffed;
-    font-size: var(--sammo-font-size-smaller);
-    margin-inline-start: 3px;
-}
 .action-column > div.has-strategy {
     grid-template-columns: minmax(0, 1fr) 36px;
     column-gap: 1px;
@@ -1374,6 +1369,18 @@ const clickOutsideMenu = (event: Event) => {
     grid-template-columns: repeat(3, 1fr);
     gap: 4px;
     padding-top: 3px;
+}
+.bottom-actions > button:has(.hidden-strategies) {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    padding-inline: 0;
+    white-space: nowrap;
+}
+.hidden-strategies {
+    color: #a8ffed;
+    font-size: var(--sammo-font-size-smaller);
 }
 .bottom-shift-control {
     display: flex;
