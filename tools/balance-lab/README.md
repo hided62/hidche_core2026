@@ -143,6 +143,7 @@ D=test-results/balance-lab
 M=tools/balance-lab/matchups.mjs
 A=tools/balance-lab/diagnose.mjs
 node "$M" --suite field --samples 256 --jobs 4 --out "$D/field"
+node "$M" --suite assignment --tech 3000 --samples 128 --seed niches-assignment --jobs 4 --out "$D/assignment"
 node "$M" --suite specialist --tech 3000 --samples 256 --jobs 4 --out "$D/expert"
 node "$M" --suite magic --tech 3000 --samples 256 --jobs 4 --out "$D/magic"
 node "$M" --suite budget --tech 3000 --samples 256 --jobs 4 --out "$D/budget"
@@ -169,12 +170,16 @@ node "$A" --from "$D/before" > "$D/nation.json"
   `--suite budget --gold 1566,1827`처럼 서로 다른 양의 정수를 나열하면 기본 세 예산을
   지정한 금액으로 대체한다. 결과의 조건 이름은 `gold-1566`, `gold-1827`이다.
   양측 모두 최소 징병 인원 100명을 채울 수 있어야 한다.
+- `assignment`는 이미 정해진 장수에게 어떤 병종이 유리한지 본다. 양측 7000명,
+  무특기로 평가할 장수의 능력치를 통무(`martial`)·통지(`scholar`)·통솔(`command`) 중
+  하나로 고정한다. 상대는 계속 병종에 맞춘다. 7000명을 지휘할 수 없는 통솔 30 배분은 뺀다.
+  공수별로 별도 전투를 치르며 고정한 쪽(`fixedRole`)의 결과만 사용한다.
 - `siege`는 성방·성벽을 각각 2000, 5000, 10000으로 두고 수비 장수 없이 비교한다. `field` 세 조건과
   특기 7000명을 쓴다. `garrison`은 차병이 성방·성벽 5000과 수비 장수 1명을 공격한다.
   양측 7000명, 수비만 2500명(`thin`), 동일 금을 비교한다.
 - `--seed` 기본값은 `niches-v1`이다. `[seed, 기술, 표본 번호]`를 JSON으로 직렬화해
   대진·조건 간 같은 난수열에서 시작한다. 표본 수 2~1024(기본 64), worker 1~8(기본 2).
-  새 디렉터리에 실행 정보와 `matchups.json`을 쓴다. 한 전투를 공수 양쪽에서 읽는다.
+  새 디렉터리에 실행 정보와 `matchups.json`을 쓴다. 대칭 야전은 한 전투를 공수 양쪽에서 읽는다.
   두 관점이나 여러 상대를 독립 표본처럼 합산하지 않는다.
 
 ### 진단 결과 읽기
@@ -185,7 +190,10 @@ node "$A" --from "$D/before" > "$D/nation.json"
 - `family`의 `pool`은 기본 5종(`base`), 어느 한 도시를 소유해도 얻는 병종(`common`),
   모든 해금 병종(`all`)이다. 상대 병종과 공격·수비별로 각 군의 최고 교환차를 비교한다.
   전부 허용폭 안이면 제외하고 공동 우위는 나눈다. `share`는 상대 병종별 동일 비중,
-  `byArm`은 상대 병종군별로 같은 총 가중치를 준 결과다.
+  `byArm`은 상대 병종군별로 같은 총 가중치를 준 결과다. `loss`와 `kept`에는 각각 적 손실률과
+  아군 잔존율로 같은 비교를 한 결과가 있다. `mixedSole`은 아래의 가중치 비교에서 해당 군의
+  병종 하나가 다른 군의 모든 병종을 앞설 수 있는 과제 수다. 같은 군의 여러 병종이 앞서도
+  한 번만 센다. 과제 수는 `tasks`이며 목표별로 전원 동률을 뺀 수는 `active`다.
 - `unit`의 `open`은 전체, `familyExchange`는 동군, `local`은 그 병종이 열리는 모든 단일
   도시에서 함께 열리는 동군 대안(`linked`)과의 교환차 비교다. 동군의 적 손실률
   `familyLoss`와 아군 잔존율 `familyKept`도 함께 본다. 비교 대상이 없으면 null이다.

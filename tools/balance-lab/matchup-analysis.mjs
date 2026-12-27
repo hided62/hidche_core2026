@@ -22,7 +22,7 @@ export function readBattle(row, half = null) {
             },
         ];
     const exchange = killed / defend - dead / attack;
-    return [
+    const sides = [
         { ...common, role: 'attack', opponent, exchange, loss: killed / defend, kills: killed },
         {
             tech,
@@ -38,6 +38,8 @@ export function readBattle(row, half = null) {
             rice: otherSpent,
         },
     ];
+    // 장수 배분을 고정한 대진에서 상대는 병종에 맞는 배분을 쓴다. 평가 대상만 남긴다.
+    return row.fixedRole ? sides.filter((s) => s.role === row.fixedRole) : sides;
 }
 
 // 지역 병종을 해금하는 어느 한 도시를 가져도 함께 얻는 동군 병종. CHE의 기술·단일 도시·지역 요건에 한한다.
@@ -87,6 +89,48 @@ function roleShares(groups, tasks, margin) {
     return result;
 }
 
+// 같은 군의 여러 병종이 앞서도 한 과제의 몫은 한 번만 배분한다.
+function familyScores(tasks, ids, arm, groups, margin) {
+    const eligible = Object.groupBy(ids, arm);
+    const families = Object.keys(eligible).map(Number);
+    const compare = (metric) => {
+        const winners = [];
+        for (const t of tasks) {
+            const scores = families.map((family) => Math.max(...eligible[family].map((id) => t[id][metric])));
+            const best = Math.max(...scores);
+            if (best - Math.min(...scores) <= margin + 1e-12) continue;
+            const opponent = t[ids[0]].opponent;
+            winners.push({
+                weight: 1 / groups[arm(opponent)].length,
+                leaders: families.filter((_, i) => best - scores[i] <= margin + 1e-12),
+            });
+        }
+        const weight = winners.reduce((s, w) => s + w.weight, 0);
+        return families.map((family) => {
+            const wins = winners.filter((w) => w.leaders.includes(family));
+            return {
+                active: winners.length,
+                near: wins.length,
+                sole: wins.filter((w) => w.leaders.length === 1).length,
+                share: winners.length ? wins.reduce((s, w) => s + 1 / w.leaders.length, 0) / winners.length : null,
+                byArm: weight ? wins.reduce((s, w) => s + w.weight / w.leaders.length, 0) / weight : null,
+            };
+        });
+    };
+    const exchange = compare('exchange');
+    const loss = compare('loss');
+    const kept = compare('kept');
+    return families.map((family, i) => {
+        const rivals = ids.filter((id) => arm(id) !== family);
+        // 한 병종이 두 목표를 함께 달성해야 한다. 동군의 서로 다른 최고값을 섞지 않는다.
+        const mixedSole = tasks.filter((t) => {
+            const others = rivals.map((id) => t[id]);
+            return eligible[family].some((id) => leadsAtSomeWeight(t[id], others, margin));
+        }).length;
+        return { family, ...exchange[i], loss: loss[i], kept: kept[i], tasks: tasks.length, mixedSole };
+    });
+}
+
 export function comparisons(data, { half = null, margin = 0.02 } = {}) {
     const { rows, units, stages } = data;
     const lookup = new Map(units.map((u) => [u.id, u]));
@@ -106,44 +150,8 @@ export function comparisons(data, { half = null, margin = 0.02 } = {}) {
                 Object.fromEntries(list.map((r) => [r.unit, r]))
             );
             for (const [pool, ids] of Object.entries({ base: BASE_UNITS, common, all })) {
-                // 각 군에서 해당 과제를 가장 잘 수행하는 병종 한 개의 점수를 쓴다.
-                const best = tasks.map((task) =>
-                    Object.entries(Object.groupBy(ids, arm)).map(([family, group]) => [
-                        Number(family),
-                        Math.max(...group.map((id) => task[id].exchange)),
-                    ])
-                );
-                const winners = best
-                    .map((entries, index) => {
-                        const scores = entries.map(([, v]) => v);
-                        const max = Math.max(...scores);
-                        const opponent = tasks[index][all[0]].opponent;
-                        return {
-                            weight: 1 / groups[arm(opponent)].length,
-                            leaders:
-                                max - Math.min(...scores) <= margin + 1e-12
-                                    ? []
-                                    : entries.filter(([, v]) => max - v <= margin + 1e-12).map(([k]) => k),
-                        };
-                    })
-                    .filter((w) => w.leaders.length);
-                const weight = winners.reduce((s, w) => s + w.weight, 0);
-                for (const family of Object.keys(groups).map(Number)) {
-                    const wins = winners.filter((w) => w.leaders.includes(family));
-                    summary.family.push({
-                        tech,
-                        profile,
-                        pool,
-                        family,
-                        active: winners.length,
-                        near: wins.length,
-                        sole: wins.filter((w) => w.leaders.length === 1).length,
-                        share: winners.length
-                            ? wins.reduce((s, w) => s + 1 / w.leaders.length, 0) / winners.length
-                            : null,
-                        byArm: weight ? wins.reduce((s, w) => s + w.weight / w.leaders.length, 0) / weight : null,
-                    });
-                }
+                for (const result of familyScores(tasks, ids, arm, groups, margin))
+                    summary.family.push({ tech, profile, pool, ...result });
             }
             const shares = roleShares(groups, tasks, margin);
             for (const id of all) {

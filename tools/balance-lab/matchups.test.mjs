@@ -64,6 +64,37 @@ test('고정 인원, 통솔 한도, 양측 실제 징병비와 병종 특기를 
     assert.ok(early.attackerGeneral.crew > late.attackerGeneral.crew);
 });
 
+test('장수 고정 대진은 지정한 공수 쪽만 읽고 상대 장수 배분을 유지한다', () => {
+    const stage = stages[0];
+    const plan = matchupPlan([stage], 'assignment');
+    assert.equal(plan.length, 3 * 2 * stage.all.length ** 2);
+    const input = plan.filter((p) => p.profile === 'scholar' && p.unit === 1100 && p.opponent === 1500);
+    assert.equal(input.length, 2);
+    for (const cell of input) {
+        const payload = runner.setup(cell, 's');
+        const attack = cell.fixedRole === 'attack';
+        assert.equal(payload.attackerGeneral.intel, attack ? 90 : 30);
+        assert.equal(payload.defenderGenerals[0].leadership, attack ? 150 : 90);
+        assert.equal(payload.defenderGenerals[0].intel, attack ? 30 : 90);
+        const records = readBattle(runner.measure(cell, 's', 2));
+        assert.equal(records.length, 1);
+        assert.equal(records[0].role, cell.fixedRole);
+        assert.equal(records[0].unit, attack ? 1100 : 1500);
+    }
+    const rows = plan.map((cell) => ({
+        ...cell,
+        attack: 7000,
+        defend: 7000,
+        values: [[0, cell.fixedRole === 'attack' ? 700 : 0, 0, 0, 0, 0]],
+    }));
+    const result = comparisons({ stages: [stage], units: unitSet.crewTypes, rows });
+    assert.equal(result.unit.length, 3 * stage.all.length);
+    for (const u of result.unit) {
+        assert.equal(u.tasks, stage.all.length * 2);
+        assert.ok(Math.abs(u.exchange - 0.05) < 1e-12);
+    }
+});
+
 test('임의 예산으로 통솔 한도 전후의 병력을 측정하고 잘못된 목록을 거부한다', () => {
     const candidates = [{ tech: 3000, all: [1305, 1307] }];
     const plan = matchupPlan(candidates, 'budget', [900, 1827]);
@@ -130,6 +161,45 @@ test('동군 경쟁자가 없는 경우와 과제 차이가 없는 경우는 우
     assert.equal(base[0].active, 2);
     assert.equal(base[0].sole, 1);
     for (const key of ['share', 'byArm']) assert.ok(Math.abs(base.reduce((s, r) => s + r[key], 0) - 1) < 1e-10);
+});
+
+test('두 병종이 공동 선두여도 동군은 한 번만 세고 서로 다른 최고값을 합치지 않는다', () => {
+    const stage = stages[1];
+    const rows = matchupPlan([stage], 'field')
+        .filter((r) => r.profile === 'equal')
+        .map((r) => ({
+            ...r,
+            attack: 1000,
+            defend: 1000,
+            values: [[0, [1301, 1302].includes(r.unit) ? 600 : 500, 0, 0, 0, 0]],
+        }));
+    const result = () =>
+        comparisons({ stages: [stage], units: unitSet.crewTypes, rows }).family.find(
+            (f) => f.pool === 'all' && f.family === 3
+        );
+    const cavalry = result();
+    assert.equal(cavalry.tasks, stage.all.length * 2);
+    assert.equal(cavalry.mixedSole, stage.all.length);
+    assert.equal(cavalry.loss.sole, stage.all.length);
+    assert.equal(cavalry.loss.share, 1);
+    assert.equal(cavalry.kept.share, null);
+    for (const row of rows) {
+        // 서로 다른 두 기병은 적 손실률과 아군 잔존율이 각각 60/10, 10/60이다.
+        // 보병의 58.5/58.5를 이기려면 두 기병의 최고값을 잘못 합쳐야 한다.
+        const [loss, kept] =
+            row.unit === 1301
+                ? [600, 100]
+                : row.unit === 1302
+                  ? [100, 600]
+                  : row.unit === 1100
+                    ? [585, 585]
+                    : [300, 300];
+        row.values[0] = [1000 - kept, loss, 0, 0, 0, 0];
+    }
+    const split = result();
+    assert.equal(split.loss.near, stage.all.length);
+    assert.equal(split.kept.near, stage.all.length);
+    assert.equal(split.mixedSole, 0);
 });
 
 test('중간 가중치에서만 생기는 단독 우위와 정확히 허용폭인 경계를 구별한다', () => {

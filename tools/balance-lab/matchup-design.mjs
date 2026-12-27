@@ -26,6 +26,7 @@ const specialist = { 1: 'che_보병', 2: 'che_궁병', 3: 'che_기병', 4: 'che_
 const wizard = { focus: 'che_집중', scheme: 'che_신산' };
 const budgets = { draft: 900, 'expert-draft': 900, low: 600, middle: 1200, high: 1500 };
 export const suites = {
+    assignment: ['martial', 'scholar', 'command'],
     field: ['equal', 'draft', 'capacity'],
     specialist: ['expert', 'expert-draft'],
     magic: ['focus', 'scheme'],
@@ -55,6 +56,10 @@ export function matchupPlan(stages, suite, gold) {
                 } else if (suite === 'garrison') {
                     if (nativeBuild(unit) !== 'command') continue;
                     for (const opponent of all) rows.push({ tech, ...options, unit, opponent, wall: 5000 });
+                } else if (suite === 'assignment') {
+                    for (const opponent of all)
+                        for (const fixedRole of ['attack', 'defend'])
+                            rows.push({ tech, ...options, unit, opponent, fixedRole });
                 } else {
                     for (const opponent of all) rows.push({ tech, ...options, unit, opponent });
                 }
@@ -68,7 +73,7 @@ export async function makeRunner(logic, CommandResolver, unitSet) {
     const war = await logic.loadWarTraitModules([...logic.WAR_TRAIT_KEYS]);
     const economy = economicTools(logic, CommandResolver, [], war, []);
     const classes = new Map(unitSet.crewTypes.map((u) => [u.id, u.armType]));
-    function setup({ tech, profile, unit, opponent, wall, wallet = budgets[profile] }, seed) {
+    function setup({ tech, profile, unit, opponent, wall, fixedRole, wallet = budgets[profile] }, seed) {
         const enemy = opponent ?? 1100;
         const patch = (id) => {
             const arm = classes.get(id);
@@ -81,8 +86,8 @@ export async function makeRunner(logic, CommandResolver, unitSet) {
             wall,
             unit,
             opponent: enemy,
-            build: nativeBuild(unit),
-            opponentBuild: nativeBuild(enemy),
+            build: fixedRole === 'attack' ? profile : nativeBuild(unit),
+            opponentBuild: fixedRole === 'defend' ? profile : nativeBuild(enemy),
             commonPatch: patch(unit),
             opponentPatch: patch(enemy),
             budget: profile === 'capacity' ? 'capacity' : 'equal-crew',
