@@ -1,0 +1,10 @@
+{
+    "needs": {
+        "attack": 4,
+        "defend": 4,
+        "siege": 2,
+        "mobilize": 2,
+        "attrition": 2,
+        "recruit": 2
+    }
+}

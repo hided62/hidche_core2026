@@ -54,34 +54,7 @@ export function economicTools(logic, CommandResolver, items, war, nations) {
     function quote(payload, nation, time, unit, { gold = 5000, rice = 5000, population = 20000 } = {}) {
         const context = domainContext(payload, nation, time);
         const resolver = new CommandResolver(modules(payload, nation), {});
-        const capacity = resolver.resolveFullLeadership(context) * 100;
-        // Search the actual rounded resolver costs; population constraint uses the trait-adjusted draw.
-        let low = 99,
-            high = Math.floor(resolver.resolveLeadership(context) * 100);
-        const feasible = (amount) => {
-            const cost = resolver.getCost(context, unit.id, amount, unit);
-            return (
-                cost.gold <= gold &&
-                cost.rice <= rice &&
-                resolver.getRecruitPopulation(context, cost.applied) <= population
-            );
-        };
-        while (low < high) {
-            const middle = Math.ceil((low + high) / 2);
-            if (feasible(middle)) low = middle;
-            else high = middle - 1;
-        }
-        if (low < 100) return { capacity, crew: 0, gold: 0, rice: 0, population: 0, train: 0, atmos: 0 };
-        const cost = resolver.getCost(context, unit.id, low, unit);
-        return {
-            capacity,
-            crew: cost.applied,
-            gold: cost.gold,
-            rice: cost.rice,
-            population: resolver.getRecruitPopulation(context, cost.applied),
-            train: resolver.getTrain(context, unit),
-            atmos: resolver.getAtmos(context, unit),
-        };
+        return quoteRecruitment(resolver, context, unit, { gold, rice, population });
     }
     function recruit(payload, cell) {
         const reports = new Map();
@@ -312,4 +285,33 @@ export function nationPlans(profiles) {
             })
         )
     );
+}
+
+export function quoteRecruitment(resolver, context, unit, { gold, rice, population }) {
+    const capacity = resolver.resolveFullLeadership(context) * 100;
+    // Search the actual rounded resolver costs; population constraint uses the trait-adjusted draw.
+    let low = 99,
+        high = Math.floor(resolver.resolveLeadership(context) * 100);
+    const feasible = (amount) => {
+        const cost = resolver.getCost(context, unit.id, amount, unit);
+        return (
+            cost.gold <= gold && cost.rice <= rice && resolver.getRecruitPopulation(context, cost.applied) <= population
+        );
+    };
+    while (low < high) {
+        const middle = Math.ceil((low + high) / 2);
+        if (feasible(middle)) low = middle;
+        else high = middle - 1;
+    }
+    if (low < 100) return { capacity, crew: 0, gold: 0, rice: 0, population: 0, train: 0, atmos: 0 };
+    const cost = resolver.getCost(context, unit.id, low, unit);
+    return {
+        capacity,
+        crew: cost.applied,
+        gold: cost.gold,
+        rice: cost.rice,
+        population: resolver.getRecruitPopulation(context, cost.applied),
+        train: resolver.getTrain(context, unit),
+        atmos: resolver.getAtmos(context, unit),
+    };
 }

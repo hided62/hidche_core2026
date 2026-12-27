@@ -1,14 +1,12 @@
-import { createHash } from 'node:crypto';
+import { buildEngine, root, sourceDigest } from './runtime.mjs';
 import { execFileSync } from 'node:child_process';
-import { mkdir, readFile, writeFile, readdir, open } from 'node:fs/promises';
-import { fileURLToPath } from 'node:url';
+import { mkdir, readFile, writeFile, open } from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { DESIGN_VERSION, BUILDS, buildPlan, makePayload, observe, summarize } from './design.mjs';
 import { FOLLOWUP_SUITES, buildFollowupPlan } from './followup.mjs';
 import { economicTools, nationPlans, lifecycleProfiles, strategyPlans } from './economy.mjs';
 
-const root = fileURLToPath(new URL('../../', import.meta.url));
 const { values } = parseArgs({
     options: {
         suite: { type: 'string', default: 'units' },
@@ -28,10 +26,7 @@ if (
 )
     throw new Error('Unknown suite');
 const out = path.resolve(root, values.out ?? `test-results/balance-lab/${values.suite}`);
-// Build before importing; a previous branch's dist must never become measurement evidence.
-for (const pkg of ['common', 'logic']) {
-    execFileSync('pnpm', ['--filter', `@sammo-ts/${pkg}`, 'build'], { cwd: root, stdio: ['ignore', 'ignore', 'pipe'] });
-}
+buildEngine();
 const logic = await import('../../packages/logic/dist/index.js');
 const common = await import('../../packages/common/dist/index.js');
 const unitSet = logic.parseUnitSetDefinition(
@@ -72,26 +67,7 @@ if (values.match)
         `${cell.key}/${cell.build}/${cell.mode}/${cell.role}/${cell.budget ?? ''}`.includes(values.match)
     );
 if (!cells.length) throw new Error('No experiment cells selected');
-async function hashTree(directories) {
-    const hash = createHash('sha256');
-    const walk = async (relative) => {
-        for (const entry of (await readdir(path.join(root, relative), { withFileTypes: true })).sort((a, b) =>
-            a.name.localeCompare(b.name)
-        )) {
-            const child = path.join(relative, entry.name);
-            if (entry.isDirectory()) await walk(child);
-            else if (entry.isFile()) hash.update(child).update(await readFile(path.join(root, child)));
-        }
-    };
-    for (const dir of directories) await walk(dir);
-    return hash.digest('hex');
-}
-const sourceHash = await hashTree([
-    'packages/common/src',
-    'packages/logic/src',
-    'resources/unitset',
-    'tools/balance-lab',
-]);
+const sourceHash = await sourceDigest();
 const manifest = {
     design: DESIGN_VERSION,
     suite: values.suite,
@@ -276,12 +252,7 @@ try {
 } finally {
     await raw.close();
 }
-const finalHash = await hashTree([
-    'packages/common/src',
-    'packages/logic/src',
-    'resources/unitset',
-    'tools/balance-lab',
-]);
+const finalHash = await sourceDigest();
 if (finalHash !== sourceHash) throw new Error('Source changed during run; result is not complete');
 await writeFile(path.join(out, 'summary.json'), JSON.stringify(summary, null, 2));
 const coverage = [...catalog.items, ...catalog.war].map((entry) => {

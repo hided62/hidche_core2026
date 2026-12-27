@@ -1,0 +1,8 @@
+{
+    "needs": {
+        "development": 8,
+        "strategy": 1,
+        "income": 3,
+        "growth": 2
+    }
+}

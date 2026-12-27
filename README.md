@@ -27,6 +27,7 @@
 | `packages/infra`               | gateway/game Prisma schema, migration, PostgreSQL·Redis client |
 | `packages/tools-scripts`       | resource schema 생성과 검증                                    |
 | `resources`                    | scenario, map, unit set, turn-command profile                  |
+| `tools/balance-lab`            | [밸런스 측정과 검증](tools/balance-lab/README.md)              |
 | `tools/integration-tests`      | PostgreSQL·Redis 및 ref↔core 차등 검증                         |
 | `tools/frontend-legacy-parity` | Chromium 기반 화면·상호작용 비교                               |
 | `tools/legacy-db-migration`    | 레거시 장기보존 데이터 이관 CLI                                |
