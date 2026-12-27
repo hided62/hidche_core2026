@@ -5,6 +5,7 @@ import { startAuditRetentionWorker } from '../playAudit/retentionWorker.js';
 import { createPlayAuditHandler, initializeAuditCollection } from '../playAudit/collection.js';
 import { randomUUID } from 'node:crypto';
 import { createRuntimePauseGate } from './runtimePauseGate.js';
+import { startClockProjectionWorker } from './clockProjectionWorker.js';
 
 import {
     resolveScenarioStartYear,
@@ -526,35 +527,25 @@ const createRealtimeRuntime = async (options: {
 }): Promise<{
     redisConnector: RedisConnector | null;
     hooks?: TurnDaemonHooks;
-    stopClockProjectionWorker: () => void;
+    stopClockProjectionWorker?: () => Promise<void>;
 }> => {
     const redisConfig = resolveRedisConfig(options.redisUrl);
     if (!redisConfig) {
-        return { redisConnector: null, hooks: options.hooks, stopClockProjectionWorker: () => {} };
+        return { redisConnector: null, hooks: options.hooks };
     }
 
     const redisConnector = createRedisConnector(redisConfig);
     await redisConnector.connect();
     const redisClient = redisConnector.client;
     const clockProjectionWorkerId = `turn-daemon:${options.profileName}:${randomUUID()}`;
-    let clockProjectionInFlight = false;
-    let clockProjectionStopped = false;
-    const recoverClockProjection = async (): Promise<void> => {
-        if (!options.applyClockProjection || clockProjectionInFlight || clockProjectionStopped) return;
-        clockProjectionInFlight = true;
-        try {
-            if (await options.applyClockProjection(redisClient, clockProjectionWorkerId)) {
-                options.onClockProjectionApplied?.();
-            }
-        } finally {
-            clockProjectionInFlight = false;
-        }
-    };
-    await recoverClockProjection().catch(() => undefined);
-    const clockProjectionTimer = options.applyClockProjection
-        ? setInterval(() => void recoverClockProjection().catch(() => undefined), 1_000)
+    const project = options.applyClockProjection;
+    const clockProjectionWorker = project
+        ? await startClockProjectionWorker(async () => {
+              if (await project(redisClient, clockProjectionWorkerId)) {
+                  options.onClockProjectionApplied?.();
+              }
+          })
         : null;
-    clockProjectionTimer?.unref();
     const realtimeChannel = buildGameEventChannel(options.profileName);
     const revisionKey = buildGameReadModelRevisionKey(options.profileName);
     const domainRevisionKey = buildGameReadModelDomainRevisionKey(options.profileName);
@@ -600,7 +591,7 @@ const createRealtimeRuntime = async (options: {
         },
         publishCommandEvents: async (result) => {
             if (result.type === 'messageRespond' && result.ok && result.action === 'raiseInvader') {
-                await recoverClockProjection();
+                await clockProjectionWorker?.recover();
             }
             try {
                 const changes = options.takeCommittedReadModelChangeReceipt?.()?.changes;
@@ -624,10 +615,7 @@ const createRealtimeRuntime = async (options: {
     return {
         redisConnector,
         hooks,
-        stopClockProjectionWorker: () => {
-            clockProjectionStopped = true;
-            if (clockProjectionTimer) clearInterval(clockProjectionTimer);
-        },
+        stopClockProjectionWorker: clockProjectionWorker?.stop,
     };
 };
 
@@ -731,7 +719,6 @@ const createTurnDaemonRuntimeWithLease = async (
         }));
     let worldRef: InMemoryTurnWorld | null = null;
     let redisConnector: RedisConnector | null = null;
-    let stopClockProjectionWorker = () => {};
     let applyClockProjection: DatabaseTurnHooks['applyClockProjection'] | undefined;
     let synchronizeClockAuthority: DatabaseTurnHooks['synchronizeClockAuthority'] | undefined;
     let prepareClockRecovery: DatabaseTurnHooks['prepareRealtimeRecovery'] | undefined;
@@ -1050,7 +1037,6 @@ const createTurnDaemonRuntimeWithLease = async (
     });
     redisConnector = realtimeRuntime.redisConnector;
     hooks = realtimeRuntime.hooks;
-    stopClockProjectionWorker = realtimeRuntime.stopClockProjectionWorker;
     // 복구 창이 DB에 저장되고 projection worker가 구성된 뒤에만 독립 worker를 허용한다.
     // RECONCILING 상태이면 기존 revision/phase fence가 outbox 완료까지 계속 차단한다.
     await turnDaemonLease?.markClockReady();
@@ -1075,7 +1061,7 @@ const createTurnDaemonRuntimeWithLease = async (
 
     const baseClose = close;
     close = async () => {
-        stopClockProjectionWorker();
+        await realtimeRuntime.stopClockProjectionWorker?.();
         const baseResults = await Promise.allSettled([baseClose()]);
         // queue 임대 정리 실패도 다른 연결/worker의 종료를 막지 않게 한다.
         const results = await Promise.allSettled([
