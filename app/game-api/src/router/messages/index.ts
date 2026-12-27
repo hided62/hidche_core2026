@@ -35,6 +35,7 @@ import { getOwnedGeneral } from '../shared/general.js';
 import { resolveNationPermission } from '../nation/shared.js';
 import { respondToDiplomaticMessage } from '../../messages/diplomaticResponse.js';
 import { executeInputEvent } from '../../inputEventBoundary.js';
+import { loadMessageContacts } from './contacts.js';
 
 const zMessageType = z.enum(['private', 'public', 'national', 'diplomacy']);
 
@@ -201,49 +202,7 @@ export const messagesRouter = router({
         .input(z.object({ generalId: z.number().int().positive() }))
         .query(async ({ ctx, input }) => {
             await getOwnedGeneral(ctx, input.generalId);
-            const [nations, generals] = await Promise.all([
-                ctx.db.nation.findMany({
-                    select: { id: true, name: true, color: true, meta: true },
-                    orderBy: { id: 'asc' },
-                }),
-                ctx.db.general.findMany({
-                    where: { npcState: { lt: 2 } },
-                    select: {
-                        id: true,
-                        name: true,
-                        nationId: true,
-                        officerLevel: true,
-                        npcState: true,
-                        meta: true,
-                        penalty: true,
-                    },
-                    orderBy: { id: 'asc' },
-                }),
-            ]);
-            const nationMeta = new Map(nations.map((nation) => [nation.id, nation.meta]));
-            const grouped = new Map<number, Array<[number, string, number]>>();
-            for (const general of generals) {
-                let flags = 0;
-                if (general.officerLevel === 12) flags |= 1;
-                if (general.npcState === 1) flags |= 2;
-                if (resolveNationPermission(general, nationMeta.get(general.nationId) ?? {}, false) === 4) flags |= 4;
-                const list = grouped.get(general.nationId) ?? [];
-                list.push([general.id, general.name, flags]);
-                grouped.set(general.nationId, list);
-            }
-            const nationList = [
-                { id: 0, name: '재야', color: '#000000', meta: {} },
-                ...nations.filter((nation) => nation.id !== 0),
-            ];
-            return {
-                nation: nationList.map((nation) => ({
-                    nationId: nation.id,
-                    mailbox: MESSAGE_MAILBOX_NATIONAL_BASE + nation.id,
-                    name: nation.name,
-                    color: nation.color,
-                    general: grouped.get(nation.id) ?? [],
-                })),
-            };
+            return loadMessageContacts(ctx.db);
         }),
     readLatest: wallAuthedProcedure
         .input(
