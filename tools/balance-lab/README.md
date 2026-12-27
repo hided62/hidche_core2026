@@ -5,7 +5,7 @@
 게임 수치나 알고리즘은 바꾸지 않는다. Ref 동일성 test를 대체하지 않는다.
 
 ```sh
-fnm use 24
+fnm use
 node --test tools/balance-lab/*.test.mjs
 node tools/balance-lab/run.mjs --suite units --samples 64 --out test-results/balance-lab/units-64
 node tools/balance-lab/run.mjs --suite items --samples 32 --out test-results/balance-lab/items-32
@@ -19,6 +19,56 @@ CLI는 common/logic을 먼저 build하여 오래된 dist를 측정하지 않는�
 `--plan`은 build/catalog/설계만 출력한다. `--match 1100/martial`처럼 key/build/mode/role/budget
 부분 문자열로 후속 정밀 실험을 좁힐 수 있다. `--seed`는 실험용 문자열이다.
 표본수는 cell별 독립 seed 수이며 공수와 treatment/control은 같은 seed를 사용한다.
+
+## 최적화 전후의 전투 재현
+
+두 Core checkout을 같은 Node 버전으로 준비하고 변경한 checkout의 루트에서 실행한다.
+`BASELINE`은 비교할 Core checkout의 절대 경로다. 두 번 모두 같은 설계 파일을 쓰며
+각 작업 디렉터리의 common과 logic을 빌드하고 해당 CHE 병종 자원을 읽는다.
+
+```sh
+fnm use
+mkdir -p test-results
+replay="$PWD/tools/balance-lab/battle-replay.mjs"
+(cd "${BASELINE:?}" && node "$replay") > test-results/battle-before.jsonl
+node "$replay" > test-results/battle-after.jsonl
+diff -u test-results/battle-before.jsonl test-results/battle-after.jsonl
+```
+
+두 실행의 종료 코드와 행 수를 먼저 확인한다. 각 행은 한 조건의 수비 순서, 고정 seed
+세 번의 난수 호출·인자·반환값, 전투 단계·결과와 최종 요약·로그를 순서대로 해시한다.
+첫 seed를 마지막에 다시 써서 난수·단계·결과가 달라지면 즉시 실패한다. `--suite units`처럼
+범위를 좁힐 수 있다. 기본 실행은 CHE 7개 실험군이다. `items`는 장착 키 조회를 검증하므로
+일반 장비도 포함한다.
+차이가 나면 해당 suite와 id의 입력을 `buildPlan`과 `makePayload`로 복원해 분석한다.
+해시 일치는 해당 입력의 Core 간 비교다. PHP와의 비교는 별도 차등 검증으로 수행한다.
+
+같은 CHE 조건의 첫 seed를 PHP 차등 시험에 사용하려면 `--ref-fixtures`를 지정한다.
+이 모드는 입력 JSONL만 출력하며 PHP나 DB에 접속하지 않는다. 예를 들어 아래와 같이
+한 실험군을 내보내고, 비교할 행을 골라 `battleDifferential.test.ts`의
+`BATTLE_CORPUS_PATH`에 절대 경로로 전달한다.
+
+```sh
+node "$replay" --suite families --ref-fixtures > test-results/families.jsonl
+```
+
+`--suite`를 생략하면 7개 실험군의 입력이 순서대로 출력된다. PHP 추적기는 CHE 병종을
+사용하므로 `--suite unitsets`와 함께 쓸 수 없다. PHP가 단언문 등으로 멈추면 중단한
+행과 원인을 기록하고 다음 행부터 별도로 비교한다. 결과가 없는 전투를 일치로 세지 않는다.
+
+병종 세트를 변경했거나 전투 실행기를 수정했다면 `--suite unitsets`로
+`resources/unitset/unitset_*.json` 전체를 비교할 수 있다. 각 세트 안에서 공격·수비
+병종의 모든 순서쌍으로 야전과 수비 장수 3명의 연속 전투를 실행한다. 성벽 단독 전투는
+공격 병종마다 한 번씩 구성한다. 파일명과 세트 안의 병종 순서가 고정돼야 두 출력의 행이
+대응한다. `id`에 세트, 공격 병종, 모드, 상대 병종이 기록된다. 성벽 단독 전투의 상대
+병종은 입력을 구성하기 위한 자리로 공격 병종과 같은 번호를 쓰며 수비 장수는 없다.
+특수 시나리오의 이벤트나 모집 가능 여부는 이 비교에 포함되지 않는다.
+
+```sh
+(cd "${BASELINE:?}" && node "$replay" --suite unitsets) > test-results/unitsets-before.jsonl
+node "$replay" --suite unitsets > test-results/unitsets-after.jsonl
+diff -u test-results/unitsets-before.jsonl test-results/unitsets-after.jsonl
+```
 
 ## 비교 계약
 

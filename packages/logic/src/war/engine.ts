@@ -247,21 +247,51 @@ const buildTraceUnitSnapshot = (unit: WarUnit, defenderCity: City): WarBattleTra
     };
 };
 
+type Encounter<TriggerState extends GeneralTriggerState> = Omit<
+    WarBattleInput<TriggerState>,
+    'unitSet' | 'triggerRegistry'
+>;
+
+interface WarRules {
+    triggerRegistry: WarTriggerRegistry;
+    crewTypeIndex: Map<number, WarCrewType>;
+    warActionModule: WarActionModule;
+}
+
+interface WarBattleResolver {
+    warActionModule: WarActionModule;
+    resolveBattle<S extends GeneralTriggerState>(input: Encounter<S>): WarBattleOutcome<S>;
+    resolveDefenderOrder<S extends GeneralTriggerState>(input: Encounter<S>): number[];
+}
+
+// 한 시뮬레이션 안에서 병종 검증과 인덱스 구성만 공유한다. RNG, 장수·도시, 로그와 트리거 인스턴스는 매번 새로 만든다.
+export const createWarBattleResolver = (
+    unitSet: WarBattleInput['unitSet'],
+    overrides?: WarTriggerRegistry
+): WarBattleResolver => {
+    const triggerRegistry = { ...createCrewTypeWarTriggerRegistry(), ...overrides };
+    const { warActionModule } = compileCrewTypeCatalog(unitSet, triggerRegistry);
+    const rules = { triggerRegistry, warActionModule, crewTypeIndex: buildWarCrewTypeIndex(unitSet) };
+    return {
+        warActionModule,
+        resolveBattle: (input) => runBattle(input, rules),
+        resolveDefenderOrder: (input) => orderDefenders(input, rules),
+    };
+};
+
 export const resolveWarBattle = <TriggerState extends GeneralTriggerState = GeneralTriggerState>(
     input: WarBattleInput<TriggerState>
+): WarBattleOutcome<TriggerState> => createWarBattleResolver(input.unitSet, input.triggerRegistry).resolveBattle(input);
+
+const runBattle = <TriggerState extends GeneralTriggerState>(
+    input: Encounter<TriggerState>,
+    { triggerRegistry, crewTypeIndex, warActionModule }: WarRules
 ): WarBattleOutcome<TriggerState> => {
     // process_war.php 전투 루프를 순수 로직으로 이식한다.
     const rng = input.rng ?? new RandUtil(LiteHashDRBG.build(input.seed ?? ''));
     const loggerFactory = input.loggerFactory ?? defaultLoggerFactory;
     const legacyFlushSequence = input.legacyFlushSequence ?? new LegacyWarLogFlushSequence();
-    const triggerRegistry: WarTriggerRegistry = {
-        ...createCrewTypeWarTriggerRegistry(),
-        ...(input.triggerRegistry ?? {}),
-    };
-    const crewTypeCatalog = compileCrewTypeCatalog(input.unitSet, triggerRegistry);
-
-    const crewTypeIndex = buildWarCrewTypeIndex(input.unitSet);
-    const attackerPipeline = createPipeline(input.attacker, crewTypeCatalog.warActionModule);
+    const attackerPipeline = createPipeline(input.attacker, warActionModule);
     const attackerLogger =
         input.attacker.logger ??
         loggerFactory({
@@ -314,7 +344,7 @@ export const resolveWarBattle = <TriggerState extends GeneralTriggerState = Gene
             false,
             resolveCrewType(crewTypeIndex, defender.general.crewTypeId),
             defenderLogger,
-            createPipeline(defender, crewTypeCatalog.warActionModule),
+            createPipeline(defender, warActionModule),
             input.time
         );
         if (computeBattleOrder(unit, attackerUnit) <= 0) {
@@ -738,17 +768,15 @@ export const resolveWarBattle = <TriggerState extends GeneralTriggerState = Gene
 
 export const resolveDefenderOrder = <TriggerState extends GeneralTriggerState = GeneralTriggerState>(
     input: WarBattleInput<TriggerState>
+): number[] => createWarBattleResolver(input.unitSet, input.triggerRegistry).resolveDefenderOrder(input);
+
+const orderDefenders = <TriggerState extends GeneralTriggerState>(
+    input: Encounter<TriggerState>,
+    { crewTypeIndex, warActionModule }: WarRules
 ): number[] => {
     const rng = input.rng ?? new RandUtil(LiteHashDRBG.build(input.seed ?? ''));
     const loggerFactory = input.loggerFactory ?? defaultLoggerFactory;
-    const triggerRegistry: WarTriggerRegistry = {
-        ...createCrewTypeWarTriggerRegistry(),
-        ...(input.triggerRegistry ?? {}),
-    };
-    const crewTypeCatalog = compileCrewTypeCatalog(input.unitSet, triggerRegistry);
-
-    const crewTypeIndex = buildWarCrewTypeIndex(input.unitSet);
-    const attackerPipeline = createPipeline(input.attacker, crewTypeCatalog.warActionModule);
+    const attackerPipeline = createPipeline(input.attacker, warActionModule);
     const attackerLogger =
         input.attacker.logger ??
         loggerFactory({
@@ -786,7 +814,7 @@ export const resolveDefenderOrder = <TriggerState extends GeneralTriggerState = 
             false,
             resolveCrewType(crewTypeIndex, defender.general.crewTypeId),
             defenderLogger,
-            createPipeline(defender, crewTypeCatalog.warActionModule),
+            createPipeline(defender, warActionModule),
             input.time
         );
         if (computeBattleOrder(unit, attackerUnit) <= 0) {
