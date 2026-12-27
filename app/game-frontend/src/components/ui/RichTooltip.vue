@@ -11,6 +11,7 @@ const props = withDefaults(
         placement?: Placement;
         maxWidth?: number;
         testId?: string;
+        hint?: boolean;
     }>(),
     {
         title: '',
@@ -18,6 +19,7 @@ const props = withDefaults(
         placement: 'top',
         maxWidth: 360,
         testId: undefined,
+        hint: true,
     }
 );
 
@@ -70,7 +72,7 @@ watch(
     <span
         ref="triggerElement"
         class="rich-tooltip-trigger"
-        :class="{ 'rich-tooltip-trigger--enabled': hasContent }"
+        :class="{ 'rich-tooltip-trigger--enabled': hasContent, 'rich-tooltip-trigger--hint': hasContent && props.hint }"
         :tabindex="hasContent ? 0 : undefined"
         :data-rich-tooltip="props.testId"
     >
@@ -98,6 +100,14 @@ watch(
 
 .rich-tooltip-trigger--enabled {
     cursor: help;
+}
+
+/* 툴팁이 있음을 알리는 점선 밑줄 (PHP판 표시 복원, 이슈 #22) */
+.rich-tooltip-trigger--hint {
+    text-decoration-line: underline;
+    text-decoration-style: dotted;
+    text-decoration-color: color-mix(in srgb, currentColor 55%, transparent);
+    text-underline-offset: 2px;
 }
 
 .rich-tooltip-trigger--enabled:focus-visible {

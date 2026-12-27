@@ -303,6 +303,7 @@ const specialText = computed(() => {
                                 :title="`${stat.label} 성장`"
                                 :description="`${stat.accumulated} / ${stat.limit}`"
                                 :test-id="`stat-${stat.key}`"
+                                :hint="false"
                             >
                                 <span :data-stat-progress="stat.key">
                                     <LegacyProgressBar

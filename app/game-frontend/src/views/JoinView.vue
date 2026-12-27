@@ -15,6 +15,7 @@ const { formatTime: formatSeoulDateTime, gameTime } = useClockDisplay();
 import { resolveGeneralIconUrl, useDefaultGeneralIcon } from '../utils/generalIcon';
 import { abilityLeadint, abilityLeadpow, abilityPowint, abilityRand, type GeneralStats } from '../utils/generalStats';
 import { legacyLuminanceTextColor } from '../utils/legacyNationColor';
+import { splitLegacyLineBreaks } from '../utils/legacyDescription';
 
 type JoinConfig = Awaited<ReturnType<typeof trpc.join.getConfig.query>>;
 type JoinInput = Parameters<typeof trpc.join.createGeneral.mutate>[0];
@@ -361,6 +362,13 @@ const inheritSpecialChoice = computed<string>({
     set: (value) => {
         form.value.inheritSpecial = value ? value : undefined;
     },
+});
+
+const selectedInheritSpecialInfoLines = computed<string[]>(() => {
+    const info = inheritConfig.value?.availableSpecialWar.find(
+        (special: { key: string; info?: string }) => special.key === form.value.inheritSpecial
+    )?.info;
+    return info ? splitLegacyLineBreaks(info).filter(Boolean) : [];
 });
 
 const inheritCityChoice = computed<string>({
@@ -825,6 +833,15 @@ onMounted(() => {
                                 </option>
                             </select>
                             <small class="muted">비용 {{ inheritCosts.inheritBornSpecialPoint }} 포인트</small>
+                            <small
+                                v-if="selectedInheritSpecialInfoLines.length"
+                                class="muted"
+                                data-inherit-special-info
+                            >
+                                <template v-for="(line, index) in selectedInheritSpecialInfoLines" :key="index">
+                                    {{ line }}<br v-if="index < selectedInheritSpecialInfoLines.length - 1" />
+                                </template>
+                            </small>
                         </label>
 
                         <label class="form-field">
@@ -1756,6 +1773,10 @@ onMounted(() => {
 .npc-tooltip {
     position: relative;
     cursor: help;
+    text-decoration-line: underline;
+    text-decoration-style: dotted;
+    text-decoration-color: color-mix(in srgb, currentColor 55%, transparent);
+    text-underline-offset: 2px;
 }
 
 .npc-tooltip [role='tooltip'] {
