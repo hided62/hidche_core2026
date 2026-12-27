@@ -5,9 +5,11 @@ import { domainContext, quoteRecruitment } from './economy.mjs';
 import { makePayload, observe } from './design.mjs';
 import { battleCases, surveyCatalog } from './survey-design.mjs';
 
-export async function prepareSurvey(resource, axes, maxTechLevel) {
+export async function prepareSurvey(resource, axes, maxTechLevel, conditions = {}) {
     const unitSet = logic.parseUnitSetDefinition(resource);
     const { bundle, catalog } = await surveyCatalog(logic, unitSet, axes, maxTechLevel);
+    catalog.wins = conditions.wins ?? 0;
+    catalog.attackGoal = conditions.attackGoal ?? 'exchange';
     const pipeline = new logic.GeneralActionPipeline(bundle.general);
     const draft = new CommandResolver(bundle.general, {});
     const volunteer = new CommandResolver(bundle.general, {
@@ -58,6 +60,11 @@ export async function prepareSurvey(resource, axes, maxTechLevel) {
             },
         });
         if (!result) throw new Error(`Battle did not execute: ${choice.key} ${cell.id}`);
+        if (cell.metric === 'enemyLoss') {
+            // 수비선 전체의 시작 병력으로 나눈다. 성벽 피해와 공격자 손실은 이 목표에 넣지 않는다.
+            const force = payload.defenderGenerals.reduce((sum, general) => sum + general.crew, 0);
+            result.enemyLoss = result.fieldKills / force;
+        }
         return result;
     }
 

@@ -130,3 +130,49 @@ test('동일 조건의 두 후보가 모집·일반 전투에서 구별되지 �
     assert.equal(report.counts.flat, rows.length);
     assert.ok(rows.some((row) => row.need === 'attack' && row.values.first.length === 2));
 });
+
+test('승수는 후보 장수에게만 적용하며 승수 의존 특기의 전투 결과를 바꾼다', async () => {
+    const veteran = await prepareSurvey(che, ['war'], 12, { wins: 40 });
+    const basic = battleCases(engine.catalog, 'war');
+    const cells = battleCases(veteran.catalog, 'war');
+    assert.deepEqual(
+        cells.map((c) => c.id),
+        basic.map((c) => c.id)
+    );
+    for (const role of ['attack', 'defend']) {
+        const cell = cells.find((c) => c.need === role);
+        const payload = veteran.payloadFor(find('che_무쌍'), cell, 's');
+        const generals = [payload.attackerGeneral, payload.defenderGenerals[0]];
+        assert.deepEqual(
+            generals.map((g) => g.killnum),
+            role === 'attack' ? [40, 0] : [0, 40]
+        );
+        assert.ok(generals.every((g) => g.warnum === g.killnum));
+    }
+    const compare = (key) => [engine.battle(find(key), basic[0], 's'), veteran.battle(find(key), cells[0], 's')];
+    const [before, after] = compare('che_무쌍');
+    assert.ok(before.exchange < after.exchange);
+    const [plain, experienced] = compare('none');
+    assert.deepEqual(plain, experienced);
+});
+
+test('공격 목표를 적 손실률로 바꾸면 1명 또는 3명의 최초 병력이 분모가 되고 나머지 목적은 고정된다', async () => {
+    const basic = battleCases(engine.catalog, 'war');
+    for (const attackGoal of ['loss', 'line-loss']) {
+        const fixture = await prepareSurvey(che, ['war'], 12, { attackGoal });
+        const cells = battleCases(fixture.catalog, 'war');
+        const rest = (cases) => cases.filter((c) => c.need !== 'attack');
+        assert.deepEqual(rest(cells), rest(basic));
+        const cell = cells[0];
+        assert.equal(cell.metric, 'enemyLoss');
+        assert.equal(cell.id, basic[0].id);
+        const payload = fixture.payloadFor(find('che_돌격'), cell, 's');
+        const outcome = fixture.battle(find('che_돌격'), cell, 's');
+        const n = attackGoal === 'loss' ? 1 : 3;
+        assert.equal(payload.defenderGenerals.length, n);
+        assert.equal(payload.defenderCity.def, 0);
+        assert.equal(outcome.enemyLoss, outcome.fieldKills / (7000 * n));
+        assert.ok(outcome.enemyLoss >= 0 && outcome.enemyLoss <= 1);
+        if (n === 1) assert.equal(outcome.exchange, engine.battle(find('che_돌격'), basic[0], 's').exchange);
+    }
+});

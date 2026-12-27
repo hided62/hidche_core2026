@@ -18,6 +18,8 @@ const { values } = parseArgs({
         samples: string,
         seed: string,
         jobs: string,
+        wins: string,
+        'attack-goal': string,
         weights: string,
         baseline: string,
         from: string,
@@ -29,6 +31,7 @@ const { values } = parseArgs({
 if (values.help) {
     console.log(`pnpm balance:survey --out <새 디렉터리> [--plan] [--axes ${AXES.join(',')}]
   [--unitset che] [--max-tech 12] [--seed balance-v1] [--samples 16] [--jobs 2]
+  [--wins 0] [--attack-goal exchange|loss|line-loss]
   [--weights <JSON>] [--baseline <비교할 실행 디렉터리>]
 pnpm balance:survey --from <기존 실행 디렉터리> --out <새 디렉터리> [--weights <JSON>] [--baseline <디렉터리>]`);
     process.exit(0);
@@ -126,7 +129,11 @@ async function main() {
     const previous = values.baseline ? await load(values.baseline) : null;
     let data, options;
     if (values.from) {
-        if (['axes', 'unitset', 'max-tech', 'samples', 'seed', 'jobs', 'plan'].some((k) => Object.hasOwn(values, k)))
+        if (
+            ['axes', 'unitset', 'max-tech', 'samples', 'seed', 'jobs', 'wins', 'attack-goal', 'plan'].some((k) =>
+                Object.hasOwn(values, k)
+            )
+        )
             throw new Error('--from reuses all measurement settings');
         data = await load(values.from);
     } else {
@@ -138,10 +145,16 @@ async function main() {
         const samples = integer('samples', 16, 2, 512);
         const jobs = integer('jobs', 2, 1, 8);
         const seed = values.seed ?? 'balance-v1';
+        const conditions = {
+            wins: integer('wins', 0, 0, Number.MAX_SAFE_INTEGER),
+            attackGoal: values['attack-goal'] ?? 'exchange',
+        };
+        if (!['exchange', 'loss', 'line-loss'].includes(conditions.attackGoal))
+            throw new Error('Unknown --attack-goal');
         const resource = await read(`resources/unitset/unitset_${unitSet}.json`);
         buildEngine();
         const { prepareSurvey } = await import('./survey-engine.mjs');
-        const engine = await prepareSurvey(resource, axes, maxTechLevel);
+        const engine = await prepareSurvey(resource, axes, maxTechLevel, conditions);
         const { catalog } = engine;
         const plan = catalog.groups.map((group) => ({
             id: group.id,
@@ -169,7 +182,7 @@ async function main() {
             battles,
         };
         data = { run, catalog, plan };
-        options = { resource, axes, maxTechLevel, samples, seed, jobs };
+        options = { resource, axes, maxTechLevel, conditions, samples, seed, jobs };
     }
     if (previous) checkComparable(data, previous);
     const { run, catalog, plan } = data;

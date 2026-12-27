@@ -147,6 +147,8 @@ export function battleCases(catalog, axis) {
     for (const subject of subjects) {
         const add = (need, opponent, role, extra = {}) => {
             const id = [need, subject.build, subject.unit ?? 'candidate', opponent, role].join('/');
+            const goal = catalog.attackGoal ?? 'exchange';
+            const attack = need === 'attack' && goal !== 'exchange';
             cases.push({
                 id,
                 need,
@@ -158,6 +160,10 @@ export function battleCases(catalog, axis) {
                 metric: need === 'siege' ? 'wallDamage' : 'exchange',
                 direction: 'max',
                 margin: need === 'siege' ? 500 : 0.02,
+                // 과제 ID를 유지해 승수나 공격 목표만 바꾼 실험에서도 같은 seed로 시작한다.
+                ...(catalog.wins ? { commonPatch: { killnum: catalog.wins, warnum: catalog.wins } } : {}),
+                ...(attack ? { metric: 'enemyLoss' } : {}),
+                ...(attack && goal === 'line-loss' ? { mode: 'line', wall: 0 } : {}),
                 ...extra,
             });
         };

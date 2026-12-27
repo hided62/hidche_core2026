@@ -17,10 +17,17 @@ const show = (name) => name.replaceAll('|', '\\|').replaceAll('\n', ' ');
 const num = (value) => Number(value.toFixed(4)).toString();
 
 export function renderReport({ catalog, groups, config, run, baseline }) {
+    const attackGoals = {
+        exchange: '야전 교환차',
+        loss: '수비 장수 1명의 병력 손실률',
+        'line-loss': '수비 장수 3명의 합산 병력 손실률',
+    };
     const lines = [
         '# 어떤 조건에서 강한가',
         '',
         `병종표 ${catalog.unitSet} · 기준 기술 ${catalog.fixedTech} · 전투 조건당 ${run.samples}개 seed · 총 ${run.battles.toLocaleString('en-US')}회 · \`${run.commit}\``,
+        '',
+        `대상 장수 ${catalog.wins ?? 0}승 · 공격 목표 ${attackGoals[catalog.attackGoal ?? 'exchange']}`,
         '',
         '비중은 **구별 가능한 과제에서 최선에 가까운 몫**이다. 실제 선택률이나 승률을 추정하지 않는다.',
         '목적별 비중을 먼저 정하고 그 안에서 과제별 가중치를 적용한다. 공동 우위는 균등 분배한다.',
@@ -110,7 +117,7 @@ export function renderReport({ catalog, groups, config, run, baseline }) {
                 '',
                 '같은 연도·병종·상대 기술에서 대상 기술만 올렸을 때의 변화다. 병종 수는 기술 조건만 검사한다.',
                 '',
-                '| 단계 | 공방 가산 | 비용 배율 | 기술 충족 병종 | 보병 5천 징병 금 | 직전 단계 대비 공격 교환차(%p) |',
+                '| 단계 | 공방 가산 | 비용 배율 | 기술 충족 병종 | 보병 5천 징병 금 | 직전 단계 대비 공격 지표 변화(%p) |',
                 '| --- | ---: | ---: | ---: | ---: | ---: |'
             );
             const attack = g.cases.filter((c) => c.need === 'attack');

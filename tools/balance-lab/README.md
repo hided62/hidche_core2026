@@ -86,6 +86,27 @@ pnpm test:balance
 보정값(기본 100, 성공 0.2, 계략 공방 0, 세입 1000, 인구 ±1000, 지연 24), 모집
 resolver의 견적, 치료·판매 효과다. 실제 도시 상태와 전체 명령 실행 결과를 대신하지 않는다.
 
+### 전투 목표 바꾸기
+
+기본 장수는 0승이다. 누적 승수에 따라 효과가 커지는 무쌍과 공격을 지속하는 돌격처럼
+특정 상태·목표에서 강점이 생기는 후보는 다음 실험으로 구분한다. 비교할 기본 실행도
+같은 seed와 표본 수를 사용한다.
+
+```sh
+pnpm balance:survey --axes war --samples 64 --wins 40 --out "$D/veteran-64"
+pnpm balance:survey --axes war --samples 64 --attack-goal loss --out "$D/loss-64"
+pnpm balance:survey --axes war --samples 64 --attack-goal line-loss --out "$D/line-64"
+```
+
+- `--wins N`은 모든 전투에서 대상 장수의 누적 승수와 전투 수를 N으로 둔다.
+  상대 기록과 나머지 성장 상태는 고정한다. 실제 N승을 쌓는 과정은 생략한다.
+- `--attack-goal`은 `attack` 과제에만 적용한다. 기본값 `exchange`는 양측 손실률 차이,
+  `loss`는 수비 장수의 병력 손실률, `line-loss`는 동형 수비 장수 3명의 합산 손실률을
+  최대화한다. 두 손실률 목적은 공격자 손실을 차감하지 않고 성벽을 제외한다.
+  교환차와 같은 2%p 허용폭을 쓴다.
+- 각 조건을 바꿔도 같은 대진의 시작 seed는 유지한다. 전투 설계가 다르므로
+  `--baseline`으로 직접 빼지 않고 각 실행의 목적별 표를 나란히 본다.
+
 ### 재현과 해석 범위
 
 - `--axes`는 `nation,personality,family,unit,domestic,eventDomestic,war,item,tech` 중 선택한다.
