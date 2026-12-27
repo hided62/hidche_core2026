@@ -43,7 +43,7 @@ import {
 } from '../src/turn-differential/coreCommandTrace.js';
 import { readCoreDatabaseSnapshot } from '../src/turn-differential/databaseSnapshot.js';
 import { normalizeStoredTurnLogText, orderedSemanticLogStreams } from '../src/turn-differential/logProjection.js';
-import { projectSemanticTurnMessages } from '../src/turn-differential/messageProjection.js';
+import { normalizeTurnTimestamp, projectSemanticTurnMessages } from '../src/turn-differential/messageProjection.js';
 import {
     findTurnDifferentialWorkspaceRoot,
     runReferenceTurnCommandTraceRequest,
@@ -62,6 +62,7 @@ const databaseIntegration = describe.skipIf(
 const dedicatedSuffix = 'turn_command_durable_matrix';
 const leaseOwner = 'turn-command-durable-matrix-daemon';
 const siblingRulerGeneralId = 3;
+const siblingRulerLastTurn = { command: '훈련', term: 1, seq: 2 };
 const siblingGeneralTurnRevisionSentinel = {
     generalId: siblingRulerGeneralId,
     revision: 37,
@@ -448,7 +449,12 @@ const buildRiskMatrixRequest = (entry: RiskMatrixCase): TurnCommandFixtureReques
             generals: [
                 general(1, 1, 3, actorOfficerLevel),
                 general(2, 2, 71, 12),
-                general(siblingRulerGeneralId, 1, 3, validatesMinimumChiefBoundary ? 12 : 1),
+                {
+                    ...general(siblingRulerGeneralId, 1, 3, validatesMinimumChiefBoundary ? 12 : 1),
+                    // 설치 DB의 빈 last_turn은 월드 로드 시 휴식으로 정규화된다.
+                    // 실행하지 않은 군주의 이전 명령이 실제로 보존되는지 검사한다.
+                    ...(validatesMinimumChiefBoundary ? { lastTurn: siblingRulerLastTurn } : {}),
+                },
             ],
             diplomacy: [
                 { fromNationId: 1, toNationId: 2, state: 3, term: 0, dead: 0 },
@@ -864,6 +870,7 @@ databaseIntegration('risk-based command PostgreSQL durability matrix', () => {
                 expect(
                     projectCanonicalCommandLifecycleState(expected.after, siblingRulerGeneralId, actorNationId, 12)
                 ).toStrictEqual(expectedSiblingRulerLifecycle);
+                expect(expectedSiblingRulerLifecycle.generalLastTurn).toStrictEqual(siblingRulerLastTurn);
                 expect(expectedSiblingRulerLifecycle.nationOfficerLastTurn).toStrictEqual({
                     command: '국호 변경',
                     arg: { nationName: '수뇌보존국' },
@@ -950,10 +957,8 @@ databaseIntegration('risk-based command PostgreSQL durability matrix', () => {
 
             const resolvedActions: Array<{ kind: string; requestedAction: string; usedFallback: boolean }> = [];
             let world: InMemoryTurnWorld | null = null;
-            const gameNow = new Date(String(reference.before.world.gameNow));
-            if (!Number.isFinite(gameNow.getTime())) {
-                throw new Error(`reference world.gameNow is invalid: ${String(reference.before.world.gameNow)}`);
-            }
+            // 시간대가 없는 Ref 시각은 메시지 비교와 동일한 UTC 기준으로 읽는다.
+            const gameNow = new Date(normalizeTurnTimestamp(reference.before.world.gameNow, 'reference world.gameNow'));
             const handler = await createReservedTurnHandler({
                 reservedTurns,
                 scenarioConfig: loaded.snapshot.scenarioConfig,

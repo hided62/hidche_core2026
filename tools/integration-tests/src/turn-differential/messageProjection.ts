@@ -78,7 +78,7 @@ const readString = (record: JsonRecord, aliases: readonly string[], field: strin
     return value;
 };
 
-const normalizeTimestamp = (value: unknown, field = 'createdAt'): string => {
+export const normalizeTurnTimestamp = (value: unknown, field = 'createdAt'): string => {
     const raw = value instanceof Date ? value.toISOString() : String(value);
     const withTimezone = raw.includes('T') ? raw : `${raw.replace(' ', 'T')}Z`;
     const millisecondPrecision = withTimezone.replace(/(\.\d{3})\d+(?=(?:Z|[+-]\d{2}:\d{2})$)/u, '$1');
@@ -96,7 +96,7 @@ const normalizeMessageLifetime = (value: unknown): SemanticTurnMessageLifetime =
     if (value === null || value === undefined) {
         throw new Error('message.validUntil must be a finite timestamp or the infinite sentinel');
     }
-    return { kind: 'finite', at: normalizeTimestamp(value, 'message.validUntil') };
+    return { kind: 'finite', at: normalizeTurnTimestamp(value, 'message.validUntil') };
 };
 
 const normalizeJsonValue = (value: unknown): unknown => {
@@ -156,7 +156,7 @@ export const projectSemanticTurnMessages = (
                 type,
                 sourceId,
                 destinationId: readNumber(message, ['destinationId'], 'message.destinationId'),
-                createdAt: normalizeTimestamp(readAliasedValue(message, ['createdAt'], 'message.createdAt')),
+                createdAt: normalizeTurnTimestamp(readAliasedValue(message, ['createdAt'], 'message.createdAt')),
                 validUntil: normalizeMessageLifetime(readAliasedValue(message, ['validUntil'], 'message.validUntil')),
                 source: normalizeTarget(
                     readAliasedValue(payload, ['src'], 'message.payload.src'),
@@ -176,10 +176,10 @@ export const projectStrictTurnMessageTimeline = (
     after: CanonicalTurnSnapshot,
     messageAfterId: number
 ): StrictTurnMessageTimeline => {
-    const beforeGameNow = normalizeTimestamp(
+    const beforeGameNow = normalizeTurnTimestamp(
         readAliasedValue(asRecord(before.world, 'before.world'), ['gameNow'], 'before.world.gameNow')
     );
-    const afterGameNow = normalizeTimestamp(
+    const afterGameNow = normalizeTurnTimestamp(
         readAliasedValue(asRecord(after.world, 'after.world'), ['gameNow'], 'after.world.gameNow')
     );
     const messageCreatedAts = projectSemanticTurnMessages(after.messages, messageAfterId).map(

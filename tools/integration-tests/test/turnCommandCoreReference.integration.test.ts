@@ -143,6 +143,16 @@ const readFixture = (relativePath: string): TurnCommandFixtureRequest => {
     const fixture = JSON.parse(
         fs.readFileSync(path.join(stackRoot, relativePath), 'utf8')
     ) as TurnCommandFixtureRequest;
+    // isolateWorld도 기존 장수의 미지정 필드는 유지한다. 방어전의 첫 교전과 이후
+    // 경험치 갱신이 설치 DB에 따라 달라지지 않도록 양쪽 입력을 함께 고정한다.
+    const defended =
+        relativePath.endsWith('/live-sortie-defender.json') ||
+        relativePath.endsWith('/live-sortie-multiple-defenders.json');
+    const battleLevels = new Map([
+        [1, { experience: 0, expLevel: 0 }],
+        [2, { experience: 2_000, expLevel: 14 }],
+        [3, { experience: 2_600, expLevel: 16 }],
+    ]);
     return {
         ...fixture,
         setup: {
@@ -154,6 +164,7 @@ const readFixture = (relativePath: string): TurnCommandFixtureRequest => {
                 freezeClock: true,
             },
             generals: fixture.setup?.generals?.map((general) => ({
+                ...(defended ? battleLevels.get(Number(general.id)) : {}),
                 ...general,
                 personality: 'None',
                 specialDomestic: 'None',
