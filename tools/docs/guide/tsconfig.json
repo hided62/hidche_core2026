@@ -1,0 +1,16 @@
+{
+    "extends": "../../../tsconfig.paths.json",
+    "compilerOptions": {
+        "noEmit": true,
+        "allowJs": true,
+        "types": ["node"],
+        "target": "ES2024",
+        "lib": ["ES2024"],
+        "strict": true,
+        "verbatimModuleSyntax": true,
+        "noUncheckedIndexedAccess": true,
+        "noUnusedLocals": true,
+        "noUnusedParameters": true
+    },
+    "include": ["./*.ts"]
+}

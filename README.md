@@ -234,6 +234,8 @@ pnpm test:e2e:main-records-live
 
 ```sh
 pnpm docs:generate
+pnpm docs:test
+pnpm docs:typecheck
 pnpm docs:dev
 pnpm docs:build
 pnpm docs:preview
@@ -248,9 +250,26 @@ Vue 예시를 추가할 때는 `tools/docs/player-config.mjs`의 alias에도 명
 게임 인증이나 실제 API 호출 없이 동작하게 만듭니다. 게시·복구는
 [Gateway 릴리스](docs/release-operations.md#플레이어-가이드-게시)에서 합니다.
 
-`docs:generate`는 공백지 소형의 명령 설정과 게임 명령표, 시나리오별 차이를 반영해
-`docs/user/command-catalog.generated.md`를 만듭니다. 생성 파일은 직접
-수정하지 말아 주세요.
+두 빌드는 `docs:collect`로 [시나리오·도감 생성기](tools/docs/guide/generate.ts)를
+먼저 실행합니다. 게임의 시나리오 합성·지도·병종 로더, 특기·성격·장비 등록부와
+명령 프로필에서 공개할 필드만 `docs/user/.generated/`에 만듭니다. 이 디렉터리는
+커밋하지 않습니다. DB, 게임 서버 또는 사전에 빌드한 서버 패키지가 필요하지 않습니다.
+
+- 기준은 공백지 소형입니다. 새 시나리오에는 [소개](tools/docs/guide/scenario-notes.ts)를,
+  새 명령에는 [용도와 주의점](tools/docs/guide/command-notes.ts)을 추가합니다.
+  메뉴·입력 여부·소요 턴과 적용 시나리오는 원본에서 읽습니다.
+- `pnpm docs:generate`는 편집자용 등록부를 포함한 `docs/user/command-catalog.generated.md`도
+  갱신합니다. 이 파일은 직접 고치지 말고 명령 변경과 같이 커밋합니다. 개발 중 원본 게임
+  자료가 바뀌면 다시 생성합니다.
+- `pnpm docs:test`는 구성 누락, 공개 문구, 명령과 선택지, 모든 지도의 거리 등을 검사합니다.
+  `pnpm docs:typecheck`는 생성기와 Vue 연습을 검사합니다.
+- 공개 빌드는 도감의 모든 개별 링크가 HTML과 로컬 검색에 있는지 검사합니다. `/docs/`에
+  빌드 결과를 제공하는 환경에서 `node tools/docs/verify-player.mjs <origin>`으로 Chromium
+  검색·비교·연습·모바일 검증을 실행합니다. 사이트 루트에 전체 핸드북을 제공하는
+  `docs:preview`와 경로가 다릅니다.
+
+페이지 집합이 바뀌면 새 목록을 인식하는 release-controller를 먼저 준비합니다.
+[게시와 이전 판 복구](docs/release-operations.md#플레이어-가이드-게시) 절차를 따르세요.
 
 문서의 시작점은 다음과 같습니다.
 

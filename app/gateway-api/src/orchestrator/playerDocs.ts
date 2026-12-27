@@ -4,7 +4,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 
 import type { FrontendArtifactManager } from './frontendArtifactManager.js';
-import { playerGuidePages } from './playerGuidePages.js';
+import { playerGuidePages, previousPlayerGuidePages } from './playerGuidePages.js';
 import { RELEASE_CONTROLLER_PROTOCOL } from './releaseManifest.js';
 import { resolveWorkspaceRoot } from './workspaceRoot.js';
 
@@ -50,12 +50,10 @@ export async function resolvePlayerGuideSource(
     return sha;
 }
 
-const pageFiles = new Set([
-    '404.html',
-    'vp-icons.css',
-    'hashmap.json',
-    ...playerGuidePages.map((page) => `${page}.html`),
-]);
+const pageSets = [playerGuidePages, previousPlayerGuidePages].map((pages) => ({
+    pages,
+    files: new Set(['404.html', 'vp-icons.css', 'hashmap.json', ...pages.map((page) => `${page}.html`)]),
+}));
 const asset = /^assets\/(?:chunks\/)?[@A-Za-z0-9_.-]+\.[A-Za-z0-9_-]{8}(?:\.lean)?\.(?:js|css|woff2)$/u;
 
 export interface VerifiedPlayerDocs {
@@ -73,11 +71,10 @@ export async function verifyPlayerDocs(
 ): Promise<VerifiedPlayerDocs> {
     const { releasePath, files } = await manager.verifyRelease('docs', releaseId);
     const set = new Set(files);
-    for (const name of pageFiles) {
-        if (!set.has(name)) throw new Error(`Missing guide file: ${name}`);
-    }
+    const edition = pageSets.find(({ files: required }) => [...required].every((name) => set.has(name)));
+    if (!edition) throw new Error('Missing guide files.');
     for (const file of files) {
-        if (!pageFiles.has(file) && !asset.test(file)) throw new Error(`Unexpected guide file: ${file}`);
+        if (!edition.files.has(file) && !asset.test(file)) throw new Error(`Unexpected guide file: ${file}`);
         if (file.endsWith('.woff2')) continue;
         const content = await fs.readFile(path.join(releasePath, file), 'utf8');
         if (
@@ -99,9 +96,9 @@ export async function verifyPlayerDocs(
     }
     const read = (filename: string) => fs.readFile(path.join(releasePath, filename), 'utf8');
     const map: unknown = JSON.parse(await read('hashmap.json'));
-    if (!map || typeof map !== 'object' || Object.keys(map).length !== playerGuidePages.length)
+    if (!map || typeof map !== 'object' || Object.keys(map).length !== edition.pages.length)
         throw new Error('Invalid guide page map.');
-    for (const page of playerGuidePages) {
+    for (const page of edition.pages) {
         const filename = `${page}.md`;
         const hash = Object.getOwnPropertyDescriptor(map, filename)?.value;
         if (

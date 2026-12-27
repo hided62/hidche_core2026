@@ -1,10 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import '../../app/game-frontend/src/assets/styles/tokens.css';
-import '../../app/game-frontend/src/assets/styles/legacy-controls.css';
 import CityBasicCard from '../../app/game-frontend/src/components/main/CityBasicCard.vue';
-import CommandSelectForm from '../../app/game-frontend/src/components/main/CommandSelectForm.vue';
-import type { CommandGroup } from '../../app/game-frontend/src/components/command/types';
+import PracticeCommands from './guide/PracticeCommands.vue';
 
 const city = {
     id: 1,
@@ -51,19 +48,7 @@ const choices = [
         hint: '치안이 높으면 높은 세율로 인한 인구 감소를 줄일 수 있습니다.',
     },
 ] as const;
-const general: CommandGroup[] = [
-    {
-        category: '내정',
-        values: choices.map(({ name }) => ({
-            key: name,
-            name,
-            possible: true,
-            status: 'available',
-            reqArg: false,
-            inputFields: [],
-        })),
-    },
-];
+const names = choices.map(({ name }) => name);
 const selected = ref('');
 const choice = computed(() => choices.find(({ name }) => name === selected.value));
 const preview = computed(() => (choice.value ? { ...city, [choice.value.field]: choice.value.after } : city));
@@ -77,7 +62,7 @@ const preview = computed(() => (choice.value ? { ...city, [choice.value.field]: 
         </div>
         <div class="game-preview" :data-changed="choice?.label">
             <CityBasicCard :city="preview" :loading="false" />
-            <CommandSelectForm :command-table="{ general, nation: [] }" :loading="false" @select="selected = $event" />
+            <PracticeCommands category="내정" :names="names" @select="selected = $event" />
         </div>
         <div class="result" role="status">
             <template v-if="choice">
@@ -126,9 +111,6 @@ small {
     background: #141414;
     color: var(--sammo-color-text);
     font: var(--sammo-font-size-normal)/1.5 var(--sammo-font-sans);
-}
-.game-preview :deep(.category-list) {
-    grid-template-columns: 1fr;
 }
 [data-changed='주민'] :deep([data-city-progress='주민']),
 [data-changed='농업'] :deep([data-city-progress='농업']),

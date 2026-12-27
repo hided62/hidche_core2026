@@ -1,0 +1,177 @@
+.guide-ui {
+    --guide-canvas: var(--vp-c-bg);
+    --guide-paper: var(--vp-c-bg-alt);
+    --guide-line: var(--vp-c-divider);
+    --guide-accent: var(--vp-c-brand-1);
+    --guide-wash: var(--vp-c-brand-soft);
+    --guide-note: var(--vp-c-text-2);
+    --guide-alert: #923a22;
+    --guide-radius: 12px;
+    container-name: guide;
+    container-type: inline-size;
+    border: 1px solid var(--guide-line);
+    border-radius: 16px;
+    padding: clamp(12px, 3vw, 22px);
+    background: var(--guide-paper);
+    margin: 20px 0 28px;
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+    font-size: 15px;
+    line-height: 1.65;
+    font-variant-numeric: tabular-nums;
+}
+.dark .guide-ui {
+    --guide-alert: #ffb49c;
+}
+.guide-ui .guide-head,
+.guide-ui .guide-split {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+.guide-ui .guide-head {
+    margin-bottom: 16px;
+}
+.guide-ui .guide-head > div > strong {
+    font-size: 18px;
+    letter-spacing: -0.025em;
+}
+.guide-ui .guide-head > div > div,
+.guide-ui .guide-hint {
+    color: var(--guide-note);
+    font-size: 13px;
+    line-height: 1.6;
+    margin-top: 4px;
+}
+.guide-ui :is(input, select, button) {
+    border: 1px solid var(--guide-line);
+    border-radius: 8px;
+    min-width: 0;
+    min-height: 40px;
+    background: var(--guide-canvas);
+    color: var(--vp-c-text-1);
+    padding: 6px 10px;
+    font-size: 14px;
+    line-height: 1.5;
+}
+.guide-ui :is(select, input) {
+    display: block;
+    width: 100%;
+    margin-top: 4px;
+    font-size: 16px;
+}
+.guide-ui select {
+    appearance: auto;
+}
+.guide-ui :is(select, button, summary) {
+    cursor: pointer;
+}
+.guide-ui button {
+    font-weight: 600;
+}
+.guide-ui button:disabled {
+    cursor: default;
+    color: var(--guide-note);
+    opacity: 0.58;
+}
+.guide-ui button:not(:disabled):hover,
+.guide-ui button[aria-pressed='true'] {
+    border-color: var(--guide-accent);
+    background-color: var(--guide-wash);
+    color: var(--guide-accent);
+}
+.guide-ui button.guide-main {
+    color: var(--vp-c-white);
+    background-color: var(--vp-c-brand-3);
+    border-color: transparent;
+}
+.guide-ui button.guide-main:not(:disabled):hover {
+    color: var(--vp-c-white);
+    background-color: var(--vp-c-brand-2);
+}
+.guide-ui button.guide-quiet {
+    background-color: transparent;
+    color: var(--guide-accent);
+    font-size: 13px;
+    white-space: nowrap;
+    flex-shrink: 0;
+    min-height: 34px;
+}
+.guide-ui :is(button, input, select, a, summary):focus-visible {
+    outline: 3px solid var(--guide-accent);
+    outline-offset: 2px;
+}
+.guide-ui .guide-grid {
+    display: grid;
+    gap: 12px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin: 12px 0;
+}
+.guide-ui .guide-grid.three {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.guide-ui .guide-grid > label,
+.guide-ui .guide-label {
+    font-weight: 600;
+    font-size: 13px;
+    min-width: 0;
+}
+.guide-ui .guide-block {
+    background-color: var(--guide-canvas);
+    border: 1px solid var(--guide-line);
+    border-radius: var(--guide-radius);
+    padding: 14px 16px;
+    margin-top: 12px;
+}
+.guide-ui .guide-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 12px;
+}
+.guide-ui .guide-status {
+    background-color: var(--guide-wash);
+    border-radius: 10px;
+    padding: 12px 14px;
+    margin-top: 12px;
+    color: var(--vp-c-text-1);
+}
+.guide-ui .guide-error {
+    color: var(--guide-alert);
+}
+.guide-ui .guide-color {
+    color: var(--guide-accent);
+}
+.guide-ui .guide-divider {
+    margin-top: 14px;
+    padding-top: 14px;
+    border-top: 1px solid var(--guide-line);
+}
+@container guide (max-width: 400px) {
+    .guide-ui .guide-block {
+        padding: 12px;
+    }
+    .guide-ui .guide-grid,
+    .guide-ui .guide-grid.three {
+        gap: 8px;
+    }
+    .guide-ui .guide-grid.three {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .guide-ui .guide-grid.three > :first-child {
+        grid-column: 1 / -1;
+    }
+    .guide-ui .guide-head > div > strong {
+        font-size: 17px;
+    }
+}
+@container guide (max-width: 220px) {
+    .guide-ui .guide-grid,
+    .guide-ui .guide-grid.three {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .guide-ui .guide-head {
+        align-items: start;
+    }
+}

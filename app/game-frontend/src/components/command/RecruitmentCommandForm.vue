@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
 import { configuredGameAssetUrl } from '../../utils/imageAssets';
+import RecruitmentAmount from './RecruitmentAmount.vue';
+import { recruitmentAmount } from './recruitmentAmount';
 import type { RecruitmentCrewType, RecruitmentInfo } from './types';
 
 const props = defineProps<{
@@ -19,7 +21,6 @@ const amount = ref(1);
 const showUnavailable = ref<Record<number, boolean>>({});
 
 const commandName = computed(() => (props.commandKey === 'che_모병' ? '모병' : '징병'));
-const goldCoefficient = computed(() => (props.commandKey === 'che_모병' ? 2 : 1));
 const crewTypes = computed(() => props.info.groups.flatMap((group) => group.values));
 const selectedCrewType = computed(
     () => crewTypes.value.find((crewType) => crewType.id === selectedCrewTypeId.value) ?? crewTypes.value[0] ?? null
@@ -27,20 +28,8 @@ const selectedCrewType = computed(
 // 예약 시점에는 아직 조건을 충족하지 않는 병종도 선택할 수 있어야 한다.
 // 실제 실행 가능 여부는 턴 실행 시점의 기술/국가/장수 상태로 다시 판정한다.
 const valid = computed(() => Boolean(selectedCrewType.value) && Number.isFinite(amount.value) && amount.value >= 1);
-const estimatedGold = computed(() =>
-    selectedCrewType.value ? Math.ceil(amount.value * selectedCrewType.value.baseCost * goldCoefficient.value) : 0
-);
-
-const filledAmount = (crewType: RecruitmentCrewType | null): number => {
-    if (crewType?.id === props.info.currentCrewTypeId) {
-        return Math.max(1, props.info.fullLeadership - Math.floor(props.info.crew / 100));
-    }
-    return Math.max(1, props.info.fullLeadership);
-};
-const displayedAmount = (crewType: RecruitmentCrewType): number =>
-    crewType.id === selectedCrewTypeId.value ? amount.value : filledAmount(crewType);
-const estimatedGoldFor = (crewType: RecruitmentCrewType): number =>
-    Math.ceil(displayedAmount(crewType) * crewType.baseCost * goldCoefficient.value);
+const filledAmount = (crewType: RecruitmentCrewType | null): number =>
+    recruitmentAmount('fill', props.info, crewType?.id);
 
 const initialize = () => {
     showUnavailable.value = Object.fromEntries(props.info.groups.map((group) => [group.armType, false]));
@@ -53,23 +42,6 @@ const initialize = () => {
 const selectCrewType = (crewType: RecruitmentCrewType) => {
     selectedCrewTypeId.value = crewType.id;
     amount.value = filledAmount(crewType);
-};
-
-const setHalf = () => {
-    amount.value = Math.max(1, Math.ceil(props.info.fullLeadership * 0.5));
-};
-
-const setFilled = () => {
-    amount.value = filledAmount(selectedCrewType.value);
-};
-
-const setFull = () => {
-    amount.value = Math.max(1, Math.floor(props.info.fullLeadership * 1.2));
-};
-
-const updateAmount = (event: Event) => {
-    const value = Number((event.currentTarget as HTMLInputElement).value);
-    amount.value = Number.isFinite(value) ? value : 0;
 };
 
 const submit = async (crewType?: RecruitmentCrewType) => {
@@ -139,18 +111,12 @@ watch(
                 >
                     {{ selectedCrewType.name }}<small>{{ selectedCrewType.available ? '가능' : '불가' }}</small>
                 </button>
-                <div class="amount-panel">
-                    <div class="quick-buttons">
-                        <button type="button" @click="setHalf">절반</button>
-                        <button type="button" @click="setFilled">채우기</button>
-                        <button type="button" @click="setFull">가득</button>
-                    </div>
-                    <label>
-                        <span>병력</span>
-                        <input :value="amount" type="number" min="1" step="1" @input="updateAmount" />
-                        <span>00명</span><output>{{ estimatedGold.toLocaleString() }}금</output>
-                    </label>
-                </div>
+                <RecruitmentAmount
+                    v-model:amount="amount"
+                    :capacity="info"
+                    :unit="selectedCrewType"
+                    :mercenary="commandKey === 'che_모병'"
+                />
                 <button type="button" class="submit-recruit" :disabled="!valid" @click="submit()">
                     {{ commandName }}
                 </button>
@@ -206,55 +172,16 @@ watch(
                     <span class="avoid"><small>회피</small>{{ crewType.avoid }}</span>
                     <span class="cost"><small>가격</small>{{ displayDecimal(crewType.baseCost) }}</span>
                     <span class="rice"><small>군량</small>{{ displayDecimal(crewType.baseRice) }}</span>
-                    <span class="amount-panel" @click.stop>
-                        <span class="quick-buttons">
-                            <button
-                                type="button"
-                                @click="
-                                    selectCrewType(crewType);
-                                    setHalf();
-                                "
-                            >
-                                절반
-                            </button>
-                            <button
-                                type="button"
-                                @click="
-                                    selectCrewType(crewType);
-                                    setFilled();
-                                "
-                            >
-                                채우기
-                            </button>
-                            <button
-                                type="button"
-                                @click="
-                                    selectCrewType(crewType);
-                                    setFull();
-                                "
-                            >
-                                가득
-                            </button>
-                        </span>
-                        <label>
-                            <span>병력</span>
-                            <input
-                                :value="crewType.id === selectedCrewTypeId ? amount : filledAmount(crewType)"
-                                type="number"
-                                min="1"
-                                step="1"
-                                @focus="selectCrewType(crewType)"
-                                @input="
-                                    selectCrewType(crewType);
-                                    updateAmount($event);
-                                "
-                            />
-                            <span>00명</span>
-                            <output :aria-label="`${crewType.name} 예상 자금`">
-                                {{ estimatedGoldFor(crewType).toLocaleString() }}금
-                            </output>
-                        </label>
-                    </span>
+                    <RecruitmentAmount
+                        inline
+                        :capacity="info"
+                        :unit="crewType"
+                        :amount="crewType.id === selectedCrewTypeId ? amount : filledAmount(crewType)"
+                        :mercenary="commandKey === 'che_모병'"
+                        @click.stop
+                        @select="selectCrewType(crewType)"
+                        @update:amount="amount = $event"
+                    />
                     <span class="crew-action" @click.stop>
                         <button type="button" @click="submit(crewType)">
                             {{ commandName }}
@@ -386,36 +313,12 @@ watch(
     align-content: center;
     padding: 2px 5px;
 }
-.quick-buttons {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-}
-.quick-buttons button,
 .crew-action button,
 .submit-recruit {
     min-height: 28px;
     border: 1px solid #777;
     background: #444;
     color: #fff;
-}
-.amount-panel label {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto minmax(76px, auto);
-    align-items: center;
-}
-.amount-panel input {
-    min-width: 0;
-    height: 28px;
-    box-sizing: border-box;
-    text-align: right;
-}
-.amount-panel output {
-    box-sizing: border-box;
-    min-width: 0;
-    padding: 4px;
-    background: #ddd;
-    color: #303030;
-    text-align: right;
 }
 .crew-action button,
 .submit-recruit {
@@ -462,12 +365,6 @@ watch(
     .mobile-selected-panel .crew-name {
         display: grid;
         place-items: center;
-    }
-    .mobile-selected-panel .amount-panel label {
-        grid-template-columns: auto minmax(0, 1fr) auto 85px;
-    }
-    .mobile-selected-panel output {
-        min-width: 0;
     }
     .crew-grid {
         grid-template-areas:
@@ -537,15 +434,6 @@ watch(
         grid-template-columns: 64px minmax(58px, 76px) minmax(0, 1fr) 72px;
         min-height: 86px;
     }
-    .mobile-selected-panel .amount-panel label {
-        grid-template-columns: auto minmax(34px, 1fr) auto;
-    }
-    .mobile-selected-panel output {
-        grid-column: 1 / -1;
-        min-height: 22px;
-        padding: 2px 4px;
-    }
-    .mobile-selected-panel .quick-buttons button,
     .mobile-selected-panel .submit-recruit {
         min-height: 32px;
     }

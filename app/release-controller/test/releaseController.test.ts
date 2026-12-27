@@ -14,6 +14,7 @@ import {
     type GatewayReleaseStateRecord,
     GitWorkspaceManager,
     playerGuidePages,
+    previousPlayerGuidePages,
     type ManagedWorkspaceCleanupOptions,
     type ProcessDefinition,
     type ProcessManager,
@@ -805,7 +806,7 @@ describe('upgradeReleaseController', () => {
 const guideTarget = { target: 'PLAYER_DOCS' };
 const guideOperation: GatewayReleaseOperationRecord = { ...operation, payload: guideTarget };
 
-const makeGuide = async (root: string) => {
+const makeGuide = async (root: string, pages: readonly string[] = playerGuidePages) => {
     const source = path.join(root, 'app/gateway-frontend/.player-docs/dist');
     const manifestFile = path.join(root, 'release-manifest.json');
     const manifest = JSON.parse(await fs.readFile(manifestFile, 'utf8'));
@@ -820,7 +821,7 @@ const makeGuide = async (root: string) => {
     await fs.writeFile(path.join(source, 'assets/app.12345678.js'), '// guide');
     await fs.writeFile(path.join(source, 'assets/chunks/@localSearchIndexroot.12345678.js'), '// search');
     const map: Record<string, string> = {};
-    for (const page of playerGuidePages) {
+    for (const page of pages) {
         const name = `${page}.md`;
         map[name] = '12345678';
         await fs.writeFile(path.join(source, `${page}.html`), html + page);
@@ -831,9 +832,12 @@ const makeGuide = async (root: string) => {
     return source;
 };
 
-const createGuideHarness = async (payload: GatewayReleaseOperationRecord = guideOperation) => {
+const createGuideHarness = async (
+    payload: GatewayReleaseOperationRecord = guideOperation,
+    pages: readonly string[] = playerGuidePages
+) => {
     const root = await createReleaseWorkspace();
-    const source = await makeGuide(root);
+    const source = await makeGuide(root, pages);
     const artifactRoot = path.join(root, 'volume');
     const manager = new FrontendArtifactManager(artifactRoot);
     const repository = createRepository(payload);
@@ -905,6 +909,22 @@ const createGuideHarness = async (payload: GatewayReleaseOperationRecord = guide
 };
 
 describe('player guide publication', () => {
+    it('rejects incomplete expansions and mismatched page maps', async () => {
+        for (const missing of ['scenarios.html', 'time-and-turns.html', 'map-entry']) {
+            const h = await createGuideHarness();
+            if (missing === 'map-entry') {
+                const target = path.join(h.source, 'hashmap.json');
+                const map = JSON.parse(await fs.readFile(target, 'utf8'));
+                delete map['scenarios.md'];
+                await fs.writeFile(target, JSON.stringify(map));
+            } else {
+                await fs.unlink(path.join(h.source, missing));
+            }
+            await h.controller.runOnce();
+            expect(h.repository.completions).toEqual(['FAILED']);
+            expect(await h.manager.readCurrentReleaseId('docs')).toBeNull();
+        }
+    });
     it('only builds docs and leaves Gateway, processes and migrations untouched', async () => {
         const h = await createGuideHarness();
         await h.controller.runOnce();
@@ -980,16 +1000,21 @@ describe('player guide publication', () => {
         expect(await h.manager.readCurrentReleaseId('docs')).toBe(active.releaseId);
         expect(JSON.stringify(h.repository.logs)).not.toContain('bootstrap-secret-value');
     });
-    it.each(['ok', 'tampered', 'stale'])(
+    it.each(['ok', 'previous-edition', 'tampered', 'stale'])(
         'rolls back only intact matching artifacts without Git or a rebuild: %s',
         async (mode) => {
             const payload: GatewayReleaseOperationRecord['payload'] = { ...guideTarget };
-            const h = await createGuideHarness({ ...operation, type: 'ROLLBACK', sourceRef: OLD_SHA, payload });
+            const legacy = mode === 'previous-edition';
+            const h = await createGuideHarness(
+                { ...operation, type: 'ROLLBACK', sourceRef: OLD_SHA, payload },
+                legacy ? previousPlayerGuidePages : playerGuidePages
+            );
             const previous = await h.manager.stageAndActivate({
                 frontendKey: 'docs',
                 sourceRoot: h.source,
                 commitSha: OLD_SHA,
             });
+            if (legacy) await makeGuide(h.root);
             const current = await h.manager.stageAndActivate({
                 frontendKey: 'docs',
                 sourceRoot: h.source,
@@ -999,10 +1024,9 @@ describe('player guide publication', () => {
             payload.releaseId = previous.releaseId;
             if (mode === 'tampered') await fs.writeFile(path.join(previous.releasePath, 'index.html'), 'modified');
             await h.controller.runOnce();
-            expect(h.repository.completions).toEqual([mode === 'ok' ? 'SUCCEEDED' : 'FAILED']);
-            expect(await h.manager.readCurrentReleaseId('docs')).toBe(
-                mode === 'ok' ? previous.releaseId : current.releaseId
-            );
+            const success = mode === 'ok' || legacy;
+            expect(h.repository.completions).toEqual([success ? 'SUCCEEDED' : 'FAILED']);
+            expect(await h.manager.readCurrentReleaseId('docs')).toBe(success ? previous.releaseId : current.releaseId);
             expect(h.commands).toEqual([]);
             expect(h.workspace.prepare).not.toHaveBeenCalled();
             expect(h.workspace.resolveCommit).not.toHaveBeenCalled();

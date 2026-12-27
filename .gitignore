@@ -180,4 +180,5 @@ app/game-frontend/.release-build/
 
 # Player guide staging and public artifacts
 /tools/docs/.player-*/
+/docs/user/.generated/
 /app/gateway-frontend/.player-docs/

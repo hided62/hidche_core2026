@@ -1,3 +1,8 @@
+<script setup>
+import GuideCatalog from './guide/GuideCatalog.vue'
+import collection from './.generated/commands-and-timing.json'
+</script>
+
 # 커맨드와 실행 시기
 
 커맨드는 장수나 국가에 내리는 **행동 명령**입니다. 처음에는 전체 목록을 외우지
@@ -16,7 +21,19 @@
 
 아래는 **【공백지】 소형**을 기준으로 설명합니다. [커맨드 전체 목록](./command-catalog.generated.md)에서
 명령을 찾을 수 있는 메뉴와 소요 턴을, [시나리오별 차이](./command-catalog.generated.md#special)에서
-다른 시나리오에 추가되거나 빠지는 명령을 확인하세요.
+다른 시나리오에 추가되거나 빠지는 명령을 확인하세요. 이름으로 찾을 때는
+[시나리오 비교](./scenarios.md#find)에서 **소형과 비교**를 누릅니다.
+
+## 명령 하나씩 찾아보기 {#lookup}
+
+무엇을 하면 되는지 모를 때는 **부상**, **민심**, **군량**처럼 목적을 검색하세요.
+이름이 비슷한 명령은 비교해 볼 수 있습니다. 예를 들어 **증여**와 **포상**은 같은 장수에게
+금을 보내더라도 누구의 금을 쓰는지가 다릅니다.
+
+<GuideCatalog title="명령 찾기" placeholder="임관, 부상, 민심, 군량" :collection="collection" mode="commands" />
+
+기본 표시는 공백지 소형입니다. **특수 시나리오**로 바꾸면 일부 기수에 추가되거나 규칙이 바뀐 명령만 보입니다.
+입력은 대상이나 수량 등을 고르는 절차를 뜻합니다. 현재 실행 가능 여부와 비용은 게임 안에서 확인하세요.
 
 ## 시기별로 보는 장수 커맨드
 

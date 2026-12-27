@@ -1,4 +1,6 @@
 import { defineConfig } from 'vitepress';
+import { playerGuideSections } from '../../app/gateway-api/src/orchestrator/playerGuidePages';
+import { renderGuideSearch } from '../../tools/docs/guide-search.mjs';
 
 export default defineConfig({
     lang: 'ko-KR',
@@ -50,27 +52,17 @@ export default defineConfig({
                     ],
                 },
             ],
-            '/user/': [
-                {
-                    text: '플레이어 가이드',
-                    items: [
-                        { text: '시작하기', link: '/user/' },
-                        { text: '장수와 도시, 내정', link: '/user/general-and-city' },
-                        { text: '시간과 턴', link: '/user/time-and-turns' },
-                        { text: '전쟁과 예턴 조합', link: '/user/war-and-orders' },
-                        { text: '보급·정찰·땅따', link: '/user/map-and-supply' },
-                        { text: '국가 재정과 외교', link: '/user/economy-and-diplomacy' },
-                        { text: '용어 사전', link: '/user/glossary' },
-                        { text: '자료와 확인 범위', link: '/user/sources' },
-                        { text: '커맨드와 실행 시기', link: '/user/commands-and-timing' },
-                        { text: '커맨드 전체 목록', link: '/user/command-catalog.generated' },
-                        { text: '국가 운영과 주요 기능', link: '/user/nation-and-features' },
-                    ],
-                },
-            ],
+            '/user/': playerGuideSections.map(([text, items]) => ({
+                text,
+                items: items.map(([page, title]) => ({
+                    text: title,
+                    link: page === 'index' ? '/user/' : '/user/' + page,
+                })),
+            })),
         },
         search: {
             provider: 'local',
+            options: { _render: renderGuideSearch },
         },
         outline: {
             level: [2, 3],

@@ -1,14 +1,101 @@
 :root {
-    --vp-c-brand-1: #086354;
-    --vp-c-brand-2: #11584a;
-    --vp-c-brand-3: #14695a;
-    --vp-c-brand-soft: rgba(21, 127, 106, 0.12);
+    color-scheme: light;
+    --vp-c-bg: #fffdf8;
+    --vp-c-bg-alt: #f5f1e8;
+    --vp-c-bg-soft: #f6f2e9;
+    --vp-c-bg-elv: #fffefa;
+    --vp-c-text-1: #283234;
+    --vp-c-text-2: #596261;
+    --vp-c-text-3: #686a66;
+    --vp-c-divider: #d8d4c9;
+    --vp-c-brand-1: #155a56;
+    --vp-c-brand-2: #114945;
+    --vp-c-brand-3: #205852;
+    --vp-c-brand-soft: #e0eee8;
+    --guide-heading: #793922;
+    --guide-gold: #af8a48;
+    --guide-stamp: #a44430;
     --vp-font-family-base: 'Pretendard', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', sans-serif;
 }
 .dark {
-    --vp-c-brand-1: #7edcc4;
-    --vp-c-brand-2: #16856c;
-    --vp-c-brand-3: #116955;
+    color-scheme: dark;
+    --vp-c-bg: #111f30;
+    --vp-c-bg-alt: #0d1928;
+    --vp-c-bg-soft: #192c40;
+    --vp-c-bg-elv: #17273a;
+    --vp-c-text-1: #eceeea;
+    --vp-c-text-2: #b4c1ce;
+    --vp-c-text-3: #99acbe;
+    --vp-c-divider: #36485a;
+    --vp-c-brand-1: #f6d28d;
+    --vp-c-brand-2: #377a78;
+    --vp-c-brand-3: #296966;
+    --vp-c-brand-soft: #323338;
+    --guide-heading: #f5d699;
+    --guide-gold: #b6985d;
+    --guide-stamp: #da8574;
+}
+.vp-doc :is(h1, h2, h3) {
+    letter-spacing: -0.03em;
+    text-wrap: balance;
+}
+.vp-doc h1 {
+    color: var(--vp-c-text-1);
+}
+.vp-doc h1::before {
+    content: '';
+    display: block;
+    width: 44px;
+    height: 4px;
+    margin: 0 0 14px;
+    background: linear-gradient(90deg, var(--guide-stamp) 74%, transparent 74% 80%, var(--guide-gold) 80%);
+}
+.vp-doc h2 {
+    margin-top: 40px;
+    border-top-color: var(--vp-c-divider);
+    color: var(--guide-heading);
+}
+.vp-doc table {
+    line-height: 1.7;
+}
+.vp-doc > div > table th,
+.vp-doc .vp-raw + table th {
+    background-color: var(--vp-c-bg-alt);
+}
+.vp-doc p,
+.vp-doc li {
+    line-height: 1.85;
+}
+.VPSidebar .group {
+    padding-block: 14px;
+}
+.VPSidebarItem.level-0 .item h2.text {
+    color: var(--guide-heading);
+    font-size: 14px;
+    line-height: 23px;
+}
+.VPSidebarItem.level-1 .item .link {
+    border-radius: 6px;
+    padding: 4px 8px;
+}
+.VPSidebarItem.level-1.is-active .item .link {
+    background-color: var(--vp-c-brand-soft);
+}
+.VPDoc .vp-doc a:focus-visible,
+.VPNavBar a:focus-visible {
+    outline: 3px solid var(--vp-c-brand-1);
+    outline-offset: 3px;
+}
+@media (max-width: 420px) {
+    .VPDoc.has-sidebar {
+        padding-inline: 18px;
+    }
+    .vp-doc h1 {
+        font-size: 25px;
+    }
+    .vp-doc h2 {
+        font-size: 21px;
+    }
 }
 .game-link {
     color: var(--vp-c-brand-1);
@@ -66,6 +153,16 @@
 }
 
 /* 커맨드 표의 두 글자 분류 옆에 명령 이름이 들어갈 공간을 확보한다. */
+.command-catalog .vp-doc td a {
+    color: inherit;
+    font-weight: inherit;
+    text-decoration: underline dotted var(--vp-c-text-3);
+    text-underline-offset: 4px;
+}
+.command-catalog .vp-doc td a:hover {
+    color: var(--vp-c-brand-1);
+    text-decoration-style: solid;
+}
 .command-catalog .vp-doc :is(th, td):first-child {
     min-width: auto;
     white-space: nowrap;

@@ -1,5 +1,6 @@
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitepress';
+import { catalogPages, renderGuideSearch } from './guide-search.mjs';
 
 import {
     playerGuidePages as pages,
@@ -17,12 +18,20 @@ export default defineConfig({
     // 공개 빌드의 임시 루트에서도 허용한 예시의 상대 import는 원본 Vue 파일 기준으로 해석한다.
     vite: {
         resolve: {
-            alias: {
-                './CityDevelopmentDemo.vue': fileURLToPath(
-                    new URL('../../docs/user/CityDevelopmentDemo.vue', import.meta.url)
-                ),
-                './TurnQueueDemo.vue': fileURLToPath(new URL('../../docs/user/TurnQueueDemo.vue', import.meta.url)),
-            },
+            alias: Object.fromEntries(
+                [
+                    'CityDevelopmentDemo.vue',
+                    'TurnQueueDemo.vue',
+                    'guide/GuideStart.vue',
+                    'guide/GuideCatalog.vue',
+                    'guide/FirstSession.vue',
+                    'guide/RecruitmentPractice.vue',
+                    'guide/SupplyPractice.vue',
+                    'guide/IncomePractice.vue',
+                    'guide/BattlePractice.vue',
+                    ...catalogPages.map((page) => '.generated/' + page + '.json'),
+                ].map((file) => ['./' + file, fileURLToPath(new URL('../../docs/user/' + file, import.meta.url))])
+            ),
         },
     },
     themeConfig: {
@@ -47,6 +56,7 @@ export default defineConfig({
         search: {
             provider: 'local',
             options: {
+                _render: renderGuideSearch,
                 translations: {
                     button: { buttonText: '가이드 검색', buttonAriaLabel: '가이드 검색' },
                     modal: {

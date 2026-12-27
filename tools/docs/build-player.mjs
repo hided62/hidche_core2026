@@ -6,6 +6,7 @@ import { Parser } from 'htmlparser2';
 import { build } from 'vitepress';
 import { generateCommandReference } from './command-reference.mjs';
 import { pages } from './player-config.mjs';
+import { catalogPages } from './guide-search.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const source = path.resolve(here, '../../docs/user');
@@ -63,6 +64,13 @@ const verifyLinks = async (dist) => {
     const results = Object.values(JSON.parse(searchIndex).documentIds);
     if (new Set(results.map((url) => url.split('#')[0])).size !== pages.length)
         throw new Error('Incomplete guide search index');
+    const indexed = new Set(results.map((url) => decodeURI(url).normalize('NFC')));
+    for (const page of catalogPages) {
+        const { entries } = JSON.parse(await fs.readFile(path.join(source, '.generated', page + '.json'), 'utf8'));
+        for (const { id } of entries) {
+            if (!indexed.has(`/docs/${page}#${id}`)) throw new Error(`Missing catalog search result: ${page}#${id}`);
+        }
+    }
     for (const target of new Set([...links, ...results])) {
         const [pathname, hash] = target.split('#');
         if (!anchors.has(pathname) || (hash && !anchors.get(pathname).has(decodeURIComponent(hash).normalize('NFC')))) {
