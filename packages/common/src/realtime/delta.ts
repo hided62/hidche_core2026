@@ -74,6 +74,10 @@ const appendJsonPointer = (path: string, token: string): string => `${path}/${es
 const isJsonObject = (value: unknown): value is Record<string, unknown> =>
     value !== null && typeof value === 'object' && !Array.isArray(value);
 
+// JSON 객체의 열거 가능한 직접 속성만 비교한다. undefined는 직렬화할 때 빠진다.
+const hasJsonField = (row: Record<string, unknown>, key: string, sameKeys: boolean): boolean =>
+    (sameKeys || Object.prototype.propertyIsEnumerable.call(row, key)) && row[key] !== undefined;
+
 /**
  * Build a valid patch in one positional pass over arrays.
  *
@@ -96,7 +100,9 @@ const appendLinearJsonDiff = (
     if (Array.isArray(current) && Array.isArray(next)) {
         const sharedLength = Math.min(current.length, next.length);
         for (let index = 0; index < sharedLength; index += 1) {
-            appendLinearJsonDiff(operations, current[index], next[index], appendJsonPointer(path, String(index)));
+            if (!Object.is(current[index], next[index])) {
+                appendLinearJsonDiff(operations, current[index], next[index], `${path}/${index}`);
+            }
         }
         for (let index = current.length - 1; index >= next.length; index -= 1) {
             operations.push({ op: 'remove', path: appendJsonPointer(path, String(index)) });
@@ -108,23 +114,24 @@ const appendLinearJsonDiff = (
     }
 
     if (isJsonObject(current) && isJsonObject(next)) {
-        const currentKeys = Object.keys(current).filter((key) => current[key] !== undefined);
-        const nextKeys = Object.keys(next).filter((key) => next[key] !== undefined);
-        const nextKeySet = new Set(nextKeys);
-        const currentKeySet = new Set(currentKeys);
-
+        // 명령표처럼 필드가 같은 행은 열거 가능한 키가 일치하므로 값만 검사한다.
+        // undefined가 섞여도 기존 remove → add/replace 순서를 유지한다.
+        const currentKeys = Object.keys(current);
+        const nextKeys = Object.keys(next);
+        const sameKeys = currentKeys.length === nextKeys.length && currentKeys.every((key, i) => nextKeys[i] === key);
         for (const key of currentKeys) {
-            if (!nextKeySet.has(key)) {
+            if (current[key] !== undefined && !hasJsonField(next, key, sameKeys)) {
                 operations.push({ op: 'remove', path: appendJsonPointer(path, key) });
             }
         }
         for (const key of nextKeys) {
-            const itemPath = appendJsonPointer(path, key);
-            if (!currentKeySet.has(key)) {
-                operations.push({ op: 'add', path: itemPath, value: next[key] });
-                continue;
+            const value = next[key];
+            if (value === undefined) continue;
+            if (!hasJsonField(current, key, sameKeys)) {
+                operations.push({ op: 'add', path: appendJsonPointer(path, key), value });
+            } else if (!Object.is(current[key], value)) {
+                appendLinearJsonDiff(operations, current[key], value, appendJsonPointer(path, key));
             }
-            appendLinearJsonDiff(operations, current[key], next[key], itemPath);
         }
         return;
     }

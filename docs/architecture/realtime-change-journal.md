@@ -203,9 +203,10 @@ statement 수와 row lock 시간을 제한한다. 없는 key의 revision은 0으
 
 projection 세부 ID 목록은 Redis wake-up의 viewer filtering에 사용하고, DB revision
 row는 API가 작은 dependency vector를 읽는 authoritative 경계로 사용한다.
-`access.general`은 제한 gate와 현재 context의 접속 점수에만 포함하고 public SSE를
-발행하지 않는다. 모든 access 기록마다 다른 viewer를 깨우지 않으면서 본인 다음 조회의
-source revision은 정확히 바뀐다.
+접속 제한 검사는 매 요청에 적용한다. `dashboard-private-slices-v3`에서는 접속 점수만
+바뀌어도 화면 전체를 다시 계산하는 일을 피하려고 `access.general`을 source vector에서
+제외했다. 점수만 바뀌면 기존 화면이 유지된다. 다음 실제 context 계산이나 강제 새로고침에서
+DB에 반영된 점수를 읽는다. 점수 자체로는 public SSE를 발행하지 않는다.
 
 ### outbox와 coverage gate
 
@@ -214,6 +215,11 @@ shared projector 실행의 내구성 경계다. non-empty journal transaction마
 payload 한 건만 넣는다. dispatcher는 `FOR UPDATE SKIP LOCKED`와 bounded lease로 row를
 claim하고 Redis publish/cache 작업을 at-least-once 수행한다. revision-keyed cache와
 boolean invalidation은 중복 전달에 idempotent해야 한다.
+
+API는 자체 트랜잭션의 commit과 엔진이 보내는 revision이 있는 `turnCompleted`를
+계기로 전송 대기열을 조회한다. 조회 중 도착한 신호는 다음 한 번의 실행으로 합친다.
+시계만 바뀐 턴이나 dispatcher가 발행하는 `readModelChanged`에는 반응하지 않는다.
+신호가 없어도 1초마다 재확인한다. 실제 발행 대상과 재시도 시각은 DB에서 정한다.
 
 - commit 뒤 publish 전 crash: pending outbox가 재시도한다.
 - publish 뒤 acknowledge 전 crash: 중복 publish될 수 있으나 현재 state를 다시 읽으므로
@@ -357,8 +363,31 @@ API는 access gate에서 얻은 현재 general/city/nation identity로 slice dep
 - general의 소속·위치가 바뀌면 `general.content`가 먼저 mismatch되므로 새 identity로
   projection과 source revision을 다시 만든다.
 
+동시에 많은 장수가 갱신할 때에도 인증과 전송 순서를 보존한다.
+
+- SSE 구독은 앞선 이벤트 처리가 끝난 다음 현재 장수·도시·국가에 표시할 변경이 있거나
+  장수·권한을 다시 조회할 필요가 있는지 판정한다. 둘 다 없는 변경 신호만 제외한다.
+  이동 관련 변경은 기존처럼 이전·현재 범위의 합집합으로 전달한다. 메시지·대회와
+  변경 자료가 없는 구버전 신호는 각 전용 변환기를 거친다.
+- 최초 연결은 토큰에서 사용자 ID를 확인한다. 프레임 작업 전과 전송 직전에는 연결을
+  열 때 인증한 ID로 토큰과 회수 정보를 동시에 새로 조회하고 소유자·세션·프로필·제재를
+  확인한다. 같은 알림의 세션과 회수 정보는 Redis MGET, 장수·국가·권한은 한 SQL 문으로
+  읽는다. 개별 heartbeat 타이머도 한꺼번에 실행될 수 있으므로 `setImmediate`까지 모은 뒤
+  조회 시작 시 묶음을 닫고 이후 요청에는 새 값을 읽는다. 회수 확인은 HTTP와 SSE별로
+  최대 512개 요청을 대기시킨다. 기존 Redis 명령 상한 64개와 2초 제한은 공유한다. 개별 회수 값 오류는
+  해당 사용자에게만 적용한다. 공통 기준 시각이나 저장소에 오류가 있으면 접근을 거부한다.
+- 접근 검사와 source revision 확인 후 화면을 다시 계산할 때만 프로세스당 4건씩
+  처리한다. DB·프로필별 명령 대상 목록과 소속별 국가 목록도 새 SQL을 기다리는 최대
+  8건에 한해 함께 읽는다. 변경 트랜잭션, 장수별 제약 검사와 결과는 공유하지 않는다.
+- Redis의 사용자별 기준 데이터는 기존 키와 15분 TTL을 유지한다. 64KiB~8MiB JSON은
+  비동기 Brotli 압축과 base64 변환 후 더 작을 때만 `br1:` 접두어를 붙여 저장한다.
+  버전과 패치 크기는 원본 JSON으로 계산한다. 기존 JSON도 읽고, 압축 해제 상한을
+  넘거나 내용이 요청한 버전과 다르면 전체 snapshot을 보낸다. 이전 서버는 새 형식을
+  읽지 못하면 기존 JSON 파싱 실패 경로에서 전체 snapshot으로 복구한다. 롤백 시
+  캐시 삭제나 DB 변환은 필요 없다.
+
 현재 dashboard private-slice 구현은 context에
-`dashboard.global/general.content/city.content/nation.content/world.content/access.general`과
+`dashboard.global/general.content/city.content/nation.content/world.content`와
 인증 token의 icon projection hash를 사용한다. command table은
 `dashboard.global/general.content/city.content/nation.content/world.content`, board access는
 `general.content/nation.content`를 사용한다. `dashboard.global`은 troop/leader turn,
@@ -367,7 +396,7 @@ API는 access gate에서 얻은 현재 general/city/nation identity로 slice dep
 payload를 바꾸지 않는 값은 제외한다.
 
 source hash에는 dependency-vector code version을 포함하고 browser에는 22자 base64url hash만
-반환한다. access gate가 확보한 general ID를 기준으로 actor city/nation, coverage와 여섯 DB
+반환한다. access gate가 확보한 general ID를 기준으로 actor city/nation, coverage와 다섯 DB
 head를 payload loader보다 먼저 한 SQL로 읽는다. coverage가 낮거나 meta/actor row가 없거나
 query/result가 잘못되면 source hash를 authority로 사용하지 않고 기존 content 계산으로 복구한다.
 Migration/runtime 기본은 0이지만 writer reconciliation과 activation v1 PostgreSQL rollback

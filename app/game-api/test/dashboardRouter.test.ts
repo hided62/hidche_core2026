@@ -270,6 +270,52 @@ describe('dashboardRouter.getContextBundleDelta', () => {
         expect(fixture.findWorld).not.toHaveBeenCalled();
     });
 
+    it('bounds rebuilds, skips cancelled work, and allows a matching revision through the queue', async () => {
+        const fixture = buildContext(true);
+        const { queryRaw } = installSourceRevisionState(fixture.context);
+        const caller = dashboardRouter.createCaller(fixture.context);
+        const initial = await caller.getContextBundleDelta(contextOnly);
+        if (!initial.context?.sourceRevision) throw new Error('initial source revision missing');
+        queryRaw.mockClear();
+
+        const row = await fixture.findGeneral();
+        let release!: () => void;
+        const stalled = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        let started = 0;
+        fixture.findGeneral.mockImplementation(async () => {
+            const position = ++started;
+            await stalled;
+            if (position === 1) throw new Error('offline');
+            return row;
+        });
+        const controller = new AbortController();
+        const disconnecting = dashboardRouter.createCaller(fixture.context, { signal: controller.signal });
+        const burst = Promise.allSettled([
+            ...Array.from({ length: 24 }, () => caller.getContextBundleDelta({ ...contextOnly, forceSnapshot: true })),
+            disconnecting.getContextBundleDelta({ ...contextOnly, forceSnapshot: true }),
+        ]);
+        try {
+            await vi.waitFor(() => expect(started).toBe(4));
+            expect(queryRaw).toHaveBeenCalledTimes(25);
+            controller.abort(new Error('viewer disconnected'));
+            const current = await caller.getContextBundleDelta({
+                ...contextOnly,
+                known: { context: initial.context.revision },
+                knownSource: { context: initial.context.sourceRevision },
+            });
+            expect(current.context?.kind).toBe('unchanged');
+            expect(started).toBe(4);
+        } finally {
+            release();
+        }
+        const results = await burst;
+        expect(results.filter((entry) => entry.status === 'rejected')).toHaveLength(2);
+        expect(results.at(-1)).toMatchObject({ status: 'rejected', reason: { message: 'viewer disconnected' } });
+        expect(started).toBe(24);
+    });
+
     it('falls back to full computation while coverage is zero', async () => {
         const fixture = buildContext(true);
         installSourceRevisionState(fixture.context, { coverageVersion: 0 });

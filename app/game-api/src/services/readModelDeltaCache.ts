@@ -1,8 +1,15 @@
 import { createHash } from 'node:crypto';
+import { promisify } from 'node:util';
+import { brotliCompress, brotliDecompress, constants } from 'node:zlib';
 import { createJsonPatch, type ReadModelDelta } from '@sammo-ts/common';
 
 const CACHE_TTL_SECONDS = 15 * 60;
 const REVISION_LENGTH = 22;
+const BROTLI_PREFIX = 'br1:';
+const MIN_COMPRESS_BYTES = 64 * 1024;
+const MAX_COMPRESS_BYTES = 8 * 1024 * 1024;
+const compress = promisify(brotliCompress);
+const decompress = promisify(brotliDecompress);
 
 export interface ReadModelDeltaCacheStore {
     get(key: string): Promise<string | null>;
@@ -19,24 +26,54 @@ export interface ReadModelDeltaRequest<T> {
     forceSnapshot?: boolean;
 }
 
-const canonicalize = (value: unknown): unknown => {
+type RowKeys = { original: string[]; sorted: string[] };
+
+// 한 배열 안에서 연속된 행들의 키가 순서까지 같을 때만 정렬 결과를 재사용한다.
+// localeCompare가 동률을 반환할 수 있어 원래 순서가 바뀌면 다시 정렬해야 한다.
+const canonicalKeys = (record: Record<string, unknown>, previous?: RowKeys): string[] => {
+    const keys = Object.keys(record);
+    if (previous && previous.original.length === keys.length && keys.every((key, i) => previous.original[i] === key)) {
+        return previous.sorted;
+    }
+    const sorted = (previous ? [...keys] : keys).sort((left, right) => left.localeCompare(right));
+    if (previous) {
+        previous.original = keys;
+        previous.sorted = sorted;
+    }
+    return sorted;
+};
+
+const canonicalize = (value: unknown, previous?: RowKeys): unknown => {
     if (value instanceof Date) {
         return value.toISOString();
     }
     if (Array.isArray(value)) {
-        return value.map(canonicalize);
+        const rowKeys: RowKeys = { original: [], sorted: [] };
+        return value.map((row) => canonicalize(row, rowKeys));
     }
     if (value && typeof value === 'object') {
-        return Object.fromEntries(
-            Object.entries(value as Record<string, unknown>)
-                .sort(([left], [right]) => left.localeCompare(right))
-                .map(([key, item]) => [key, canonicalize(item)])
-        );
+        const record = value as Record<string, unknown>;
+        const sorted: Record<string, unknown> = {};
+        for (const key of canonicalKeys(record, previous)) {
+            const item = canonicalize(record[key]);
+            if (key === '__proto__') {
+                // Object.fromEntries와 같이 일반 데이터 키로만 취급한다.
+                Object.defineProperty(sorted, key, {
+                    value: item,
+                    enumerable: true,
+                    writable: true,
+                    configurable: true,
+                });
+            } else {
+                sorted[key] = item;
+            }
+        }
+        return sorted;
     }
     return value;
 };
 
-const digest = (value: string): string =>
+const digest = (value: string | Buffer): string =>
     createHash('sha256').update(value).digest('base64url').slice(0, REVISION_LENGTH);
 
 const buildScope = (profile: string, viewerId: string, slice: string): string =>
@@ -52,14 +89,36 @@ export const buildReadModelDeltaCacheKey = (
 const canPatch = (value: unknown): value is Record<string, unknown> | unknown[] =>
     value !== null && typeof value === 'object';
 
-const snapshotByteLength = (revision: string, serialized: string): number =>
-    Buffer.byteLength(`{"kind":"snapshot","revision":${JSON.stringify(revision)},"data":`) +
-    Buffer.byteLength(serialized) +
-    1;
+const snapshotByteLength = (revision: string, dataBytes: number): number =>
+    Buffer.byteLength(`{"kind":"snapshot","revision":${JSON.stringify(revision)},"data":`) + dataBytes + 1;
 
-const storeSnapshot = async (store: ReadModelDeltaCacheStore, key: string, serialized: string): Promise<void> => {
+// 명령표 한 건이 1MB를 넘을 수 있다. Redis의 사용자별 기준선만 비동기 압축하고
+// revision과 patch 크기 비교는 항상 원래 JSON을 기준으로 한다.
+const encodeBaseline = async (json: Buffer): Promise<string> => {
+    if (json.length >= MIN_COMPRESS_BYTES && json.length <= MAX_COMPRESS_BYTES) {
+        const compressed = await compress(json, { params: { [constants.BROTLI_PARAM_QUALITY]: 1 } });
+        const encoded = BROTLI_PREFIX + compressed.toString('base64');
+        if (encoded.length < json.length) return encoded;
+    }
+    return json.toString();
+};
+
+// 구버전 JSON도 읽는다. 잘못된 기준선에는 패치를 만들지 않고 snapshot으로 복구한다.
+const decodeBaseline = async (value: string, expectedRevision: string): Promise<unknown> => {
+    let json: string | Buffer = value;
+    if (value.startsWith(BROTLI_PREFIX)) {
+        if (value.length > MAX_COMPRESS_BYTES) return undefined;
+        json = await decompress(Buffer.from(value.slice(BROTLI_PREFIX.length), 'base64'), {
+            maxOutputLength: MAX_COMPRESS_BYTES,
+        });
+    }
+    if (digest(json) !== expectedRevision) return undefined;
+    return JSON.parse(json.toString());
+};
+
+const storeSnapshot = async (store: ReadModelDeltaCacheStore, key: string, json: Buffer): Promise<void> => {
     try {
-        await store.set(key, serialized, { EX: CACHE_TTL_SECONDS });
+        await store.set(key, await encodeBaseline(json), { EX: CACHE_TTL_SECONDS });
     } catch {
         // Redis is a best-effort optimization. The caller still receives a full snapshot.
     }
@@ -67,7 +126,7 @@ const storeSnapshot = async (store: ReadModelDeltaCacheStore, key: string, seria
 
 export const createReadModelDelta = async <T>(request: ReadModelDeltaRequest<T>): Promise<ReadModelDelta<T>> => {
     const canonicalValue = canonicalize(request.value) as T;
-    const serialized = JSON.stringify(canonicalValue);
+    const serialized = Buffer.from(JSON.stringify(canonicalValue));
     const revision = digest(serialized);
     const currentKey = buildReadModelDeltaCacheKey(request.profile, request.viewerId, request.slice, revision);
 
@@ -85,7 +144,7 @@ export const createReadModelDelta = async <T>(request: ReadModelDeltaRequest<T>)
         try {
             const baselineSerialized = await request.store.get(baselineKey);
             if (baselineSerialized) {
-                const baseline = JSON.parse(baselineSerialized) as unknown;
+                const baseline = await decodeBaseline(baselineSerialized, request.knownRevision);
                 if (canPatch(baseline) && canPatch(canonicalValue)) {
                     const operations = createJsonPatch(baseline, canonicalValue);
                     const patch = {
@@ -96,7 +155,7 @@ export const createReadModelDelta = async <T>(request: ReadModelDeltaRequest<T>)
                     };
                     const snapshot = { kind: 'snapshot' as const, revision, data: canonicalValue };
                     await storeSnapshot(request.store, currentKey, serialized);
-                    return Buffer.byteLength(JSON.stringify(patch)) < snapshotByteLength(revision, serialized)
+                    return Buffer.byteLength(JSON.stringify(patch)) < snapshotByteLength(revision, serialized.length)
                         ? patch
                         : snapshot;
                 }
