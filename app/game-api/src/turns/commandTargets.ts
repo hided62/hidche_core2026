@@ -1,5 +1,6 @@
 import { DIPLOMACY_STATE } from '@sammo-ts/logic';
 
+import { formatCommandNumber } from './commandFormat.js';
 import type { TurnCommandAmountPreset, TurnCommandNationScoutMessage, TurnCommandOption } from './commandInput.js';
 
 export interface GeneralTargetSource {
@@ -65,12 +66,35 @@ const SAME_NATION_NATION_COMMANDS = ['che_발령', 'che_포상', 'che_몰수', '
 
 const statsText = (entry: GeneralTargetSource): string =>
     [
-        entry.leadership === undefined ? null : `통솔 ${entry.leadership.toLocaleString()}`,
-        entry.strength === undefined ? null : `무력 ${entry.strength.toLocaleString()}`,
-        entry.intel === undefined ? null : `지력 ${entry.intel.toLocaleString()}`,
+        entry.leadership === undefined ? null : `통솔 ${formatCommandNumber(entry.leadership)}`,
+        entry.strength === undefined ? null : `무력 ${formatCommandNumber(entry.strength)}`,
+        entry.intel === undefined ? null : `지력 ${formatCommandNumber(entry.intel)}`,
     ]
         .filter(Boolean)
         .join(' · ');
+
+// 한 요청 안에서만 계산한다. 공개 후보에는 stats 외의 상세를 넣지 않는다.
+const describeNationMember = ({ entry, stats }: { entry: GeneralTargetSource; stats: string }) => {
+    const resources = [
+        entry.gold === undefined ? null : `금 ${formatCommandNumber(entry.gold)}`,
+        entry.rice === undefined ? null : `쌀 ${formatCommandNumber(entry.rice)}`,
+    ]
+        .filter(Boolean)
+        .join(' · ');
+    const readiness = [
+        entry.crew === undefined ? null : `병력 ${formatCommandNumber(entry.crew)}`,
+        entry.train === undefined ? null : `훈련 ${formatCommandNumber(entry.train)}`,
+        entry.atmos === undefined ? null : `사기 ${formatCommandNumber(entry.atmos)}`,
+    ]
+        .filter(Boolean)
+        .join(' · ');
+    return {
+        entry,
+        stats,
+        assignment: [stats, readiness, resources].filter(Boolean).join('\n'),
+        standard: [resources, readiness, stats].filter(Boolean).join(' · '),
+    };
+};
 
 /** Ref 각 처리 화면의 SELECT 조건을 공통 command table의 명령별 option으로 투영한다. */
 export const buildRefGeneralTargetOptions = (options: {
@@ -81,7 +105,8 @@ export const buildRefGeneralTargetOptions = (options: {
     cityNames: ReadonlyMap<number, string>;
     troopNames?: ReadonlyMap<number, string>;
 }): RefGeneralTargetOptions => {
-    const toOption = (entry: GeneralTargetSource, action?: string): TurnCommandOption => {
+    const toOption = (member: ReturnType<typeof describeNationMember>, action: string): TurnCommandOption => {
+        const { entry, stats, assignment, standard } = member;
         const troopName = entry.troopId ? options.troopNames?.get(entry.troopId) : undefined;
         const cityName = options.cityNames.get(entry.cityId) ?? '재야';
         const isTroopMember = Boolean(entry.troopId && entry.troopId !== entry.id);
@@ -89,52 +114,19 @@ export const buildRefGeneralTargetOptions = (options: {
         const availableNow = isTroopExit ? isTroopMember && entry.id !== options.actorId : undefined;
         const label = (() => {
             // 같은 국가 후보만 있는 명령은 국명을 반복하지 않는다.
-            if (['che_발령', 'che_포상', 'che_몰수', 'che_선양'].includes(action ?? '')) {
+            if (['che_발령', 'che_포상', 'che_몰수', 'che_선양'].includes(action)) {
                 return `${entry.name} (${cityName})`;
             }
             return `${entry.name} (${options.nationNames.get(entry.nationId) ?? '무소속'} · ${cityName})`;
         })();
-        // Ref che_선양.vue는 후보에 (통/무/지)만 보인다.
-        const details = (
-            action === 'che_선양'
-                ? []
-                : [
-                      entry.gold === undefined ? null : `금 ${entry.gold.toLocaleString()}`,
-                      entry.rice === undefined ? null : `쌀 ${entry.rice.toLocaleString()}`,
-                      entry.crew === undefined ? null : `병력 ${entry.crew.toLocaleString()}`,
-                      entry.train === undefined ? null : `훈련 ${entry.train.toLocaleString()}`,
-                      entry.atmos === undefined ? null : `사기 ${entry.atmos.toLocaleString()}`,
-                  ]
-        ).filter((value): value is string => Boolean(value));
-        // 발령 후보는 Ref처럼 능력치와 병력 준비 상태를 함께 비교한다.
-        // 예약 요약에 쓰는 label은 그대로 두고, 같은 국가 후보의 상세 정보만 보강한다.
-        const assignmentDetails =
-            action === 'che_발령'
-                ? [
-                      statsText(entry),
-                      [
-                          entry.crew === undefined ? null : `병력 ${entry.crew.toLocaleString()}`,
-                          entry.train === undefined ? null : `훈련 ${entry.train.toLocaleString()}`,
-                          entry.atmos === undefined ? null : `사기 ${entry.atmos.toLocaleString()}`,
-                      ]
-                          .filter(Boolean)
-                          .join(' · '),
-                      [
-                          entry.gold === undefined ? null : `금 ${entry.gold.toLocaleString()}`,
-                          entry.rice === undefined ? null : `쌀 ${entry.rice.toLocaleString()}`,
-                      ]
-                          .filter(Boolean)
-                          .join(' · '),
-                  ]
-                      .filter(Boolean)
-                      .join('\n')
-                : undefined;
-        // Ref ProcessGeneralAmount·ProcessGeneral은 같은 국가 후보에 (통/무/지)를 함께 보인다.
-        const stats = statsText(entry);
-        if (stats && action !== 'che_발령') details.push(stats);
-        if (isTroopExit) {
-            details.unshift(availableNow ? '현재 탈퇴 지시 가능' : '현재 탈퇴 지시 불가');
-        }
+        // Ref 선양은 능력치만, 발령은 능력치·준비 상태·자원을 한 줄씩 보여준다.
+        const description = (() => {
+            if (action === 'che_선양') return stats;
+            if (action === 'che_발령') return assignment;
+            if (!isTroopExit) return standard;
+            const exit = availableNow ? '현재 탈퇴 지시 가능' : '현재 탈퇴 지시 불가';
+            return standard ? `${exit} · ${standard}` : exit;
+        })();
         return {
             value: entry.id,
             label,
@@ -144,7 +136,7 @@ export const buildRefGeneralTargetOptions = (options: {
                 cityName: options.cityNames.get(entry.cityId) ?? null,
                 troopName: troopName ?? null,
             },
-            description: assignmentDetails ?? details.join(' · '),
+            description,
             ...(availableNow === undefined ? {} : { availableNow }),
             ...(entry.gold === undefined ? {} : { gold: entry.gold }),
             ...(entry.rice === undefined ? {} : { rice: entry.rice }),
@@ -156,37 +148,39 @@ export const buildRefGeneralTargetOptions = (options: {
     // Ref che_등용·che_장수대상임관 exportJSVars()는 타국·재야 장수의
     // no,name,nation,officer_level,npc,leadership,strength,intel만 내보낸다.
     // 명령표는 모든 장수에게 전달되므로 금·쌀·병력·훈련·사기·부대·위치 도시를 싣지 않는다.
-    const toPublicOption = (entry: GeneralTargetSource): TurnCommandOption => {
+    const candidates = options.generals.map((entry) => ({ entry, stats: statsText(entry) }));
+    const toPublicOption = ({ entry, stats }: (typeof candidates)[number]): TurnCommandOption => {
         const nationName = options.nationNames.get(entry.nationId) ?? null;
         return {
             value: entry.id,
             label: `${entry.name} (${nationName ?? '재야'})`,
             targetNames: { name: entry.name, nationName },
-            description: statsText(entry),
+            description: stats,
             npcState: entry.npcState,
             nationId: entry.nationId,
         };
     };
     const projectPublic = (predicate: (entry: GeneralTargetSource) => boolean): TurnCommandOption[] =>
-        options.generals.filter(predicate).map(toPublicOption);
+        candidates.filter(({ entry }) => predicate(entry)).map(toPublicOption);
     // 재야는 국가가 아니므로 같은 국가 명령 후보가 없다. 해당 명령도 NotBeNeutral로 막힌다.
     const isSameNation = (entry: GeneralTargetSource): boolean =>
         options.actorNationId !== 0 && entry.nationId === options.actorNationId;
 
+    const sameNation = candidates.filter(({ entry }) => isSameNation(entry)).map(describeNationMember);
     const generalTargets: Record<string, TurnCommandOption[]> = {};
     for (const action of SAME_NATION_GENERAL_COMMANDS) {
-        generalTargets[action] = options.generals.filter(isSameNation).map((entry) => toOption(entry, action));
+        generalTargets[action] = sameNation.map((member) => toOption(member, action));
     }
     for (const action of SAME_NATION_NATION_COMMANDS) {
-        generalTargets[action] = options.generals
-            .filter(isSameNation)
-            .map((entry) => toOption(entry, action))
-            .sort((left, right) => Number(right.availableNow) - Number(left.availableNow));
+        generalTargets[action] = sameNation.map((member) => toOption(member, action));
+        if (action === 'che_부대탈퇴지시') {
+            generalTargets[action].sort((left, right) => Number(right.availableNow) - Number(left.availableNow));
+        }
     }
 
-    generalTargets.che_선양 = options.generals
-        .filter((entry) => isSameNation(entry) && entry.id !== options.actorId)
-        .map((entry) => toOption(entry, 'che_선양'));
+    generalTargets.che_선양 = sameNation
+        .filter(({ entry }) => entry.id !== options.actorId)
+        .map((member) => toOption(member, 'che_선양'));
     generalTargets.che_등용 = projectPublic(
         (entry) => entry.npcState < 2 && entry.officerLevel !== 12 && entry.id !== options.actorId
     );
@@ -308,7 +302,7 @@ export const buildRefNationTargetOptions = (options: {
         label: entry.name,
         targetNames: { name: entry.name, capitalName: entry.capitalName ?? null },
         color: entry.color,
-        description: `수도 ${entry.capitalName ?? '-'} · 국력 ${entry.power.toLocaleString()} · 도시 ${entry.cityCount.toLocaleString()} · 장수 ${entry.generalCount.toLocaleString()}`,
+        description: `수도 ${entry.capitalName ?? '-'} · 국력 ${formatCommandNumber(entry.power)} · 도시 ${formatCommandNumber(entry.cityCount)} · 장수 ${formatCommandNumber(entry.generalCount)}`,
     }));
     const nationTargets: Record<string, TurnCommandOption[]> = {};
     for (const action of NATION_TARGET_COMMANDS) {
@@ -323,7 +317,7 @@ export const buildRefNationTargetOptions = (options: {
                     targetNames: { name: entry.name, capitalName: entry.capitalName ?? null },
                     color: entry.color,
                     availableNow: availability.available,
-                    description: `${availability.reason} · ${relation}${term} · 수도 ${entry.capitalName ?? '-'} · 국력 ${entry.power.toLocaleString()} · 도시 ${entry.cityCount.toLocaleString()} · 장수 ${entry.generalCount.toLocaleString()}`,
+                    description: `${availability.reason} · ${relation}${term} · 수도 ${entry.capitalName ?? '-'} · 국력 ${formatCommandNumber(entry.power)} · 도시 ${formatCommandNumber(entry.cityCount)} · 장수 ${formatCommandNumber(entry.generalCount)}`,
                     power: entry.power,
                 } as TurnCommandOption & { power: number };
             })

@@ -2,6 +2,7 @@ import type {
     City,
     Constraint,
     ConstraintContext,
+    ConstraintGeneralListEntry,
     ConstraintResult,
     General,
     GeneralItemSlots,
@@ -25,6 +26,7 @@ import {
     LEGACY_DEFAULT_MAX_LEVEL,
     resolveNonAggressionMaxEndYear,
 } from '@sammo-ts/logic';
+import { formatCommandCost } from './commandFormat.js';
 import type { GeneralActionModule } from '@sammo-ts/logic/actionModules/general.js';
 import { CommandResolver as RecruitmentCommandResolver } from '@sammo-ts/logic/actions/turn/general/che_징병.js';
 import { projectItemSlots, readItemInventoryFromMeta } from '@sammo-ts/logic/items/index.js';
@@ -634,7 +636,7 @@ const buildStateView = (
     general: General,
     city: City | null,
     nation: Nation | null,
-    generalList: General[] | null,
+    generalList: ConstraintGeneralListEntry[] | null,
     env: Record<string, unknown>
 ): StateView => {
     const view = new MemoryStateView();
@@ -820,8 +822,8 @@ const getTurnDurationText = (definition: GeneralActionDefinition): string | unde
 
 const formatCost = (gold: number | undefined, rice: number | undefined): string | undefined => {
     const parts = [
-        gold && gold > 0 ? `금 ${gold.toLocaleString('ko-KR')}` : null,
-        rice && rice > 0 ? `쌀 ${rice.toLocaleString('ko-KR')}` : null,
+        gold && gold > 0 ? `금 ${formatCommandCost(gold)}` : null,
+        rice && rice > 0 ? `쌀 ${formatCommandCost(rice)}` : null,
     ].filter((part): part is string => part !== null);
     return parts.length > 0 ? parts.join(' · ') : undefined;
 };
@@ -855,16 +857,16 @@ const getCommandCostText = (
         case 'che_출병':
             return formatCost(0, Math.round((general?.crew ?? 0) / 100));
         case 'che_천도':
-            return `금·쌀 ${(develCost * 5).toLocaleString('ko-KR')} × 2^거리`;
+            return `금·쌀 ${formatCommandCost(develCost * 5)} × 2^거리`;
         case 'cr_인구이동':
-            return `금·쌀 ${develCost.toLocaleString('ko-KR')} × 인구[만]`;
+            return `금·쌀 ${formatCommandCost(develCost)} × 인구[만]`;
         case 'che_증축': {
             const cost = develCost * 500 + 60_000;
             return formatCost(cost, cost);
         }
         case 'che_감축': {
             const recovery = develCost * 500 + 30_000;
-            return `금 ${recovery.toLocaleString('ko-KR')} · 쌀 ${recovery.toLocaleString('ko-KR')} 회수`;
+            return `금 ${formatCommandCost(recovery)} · 쌀 ${formatCommandCost(recovery)} 회수`;
         }
         default:
             return undefined;
@@ -952,7 +954,7 @@ export const buildTurnCommandTable = async (options: {
     general: GeneralRow;
     city: CityRow | null;
     nation: NationRow | null;
-    nationGenerals: GeneralRow[] | null;
+    nationGenerals: Pick<GeneralRow, keyof ConstraintGeneralListEntry>[] | null;
     /** Ref's nation-table row count. Core callers must exclude synthetic id=0. */
     realNationCount?: number;
     inputOptions?: TurnCommandInputOptions;
@@ -962,7 +964,18 @@ export const buildTurnCommandTable = async (options: {
     const general = mapGeneralRow(options.general);
     const city = options.city ? mapCityRow(options.city) : null;
     const nation = options.nation ? mapNationRow(options.nation) : null;
-    const generalList = options.nationGenerals ? options.nationGenerals.map(mapGeneralRow) : null;
+    // 종전 map(mapGeneralRow)의 두 번째 인자(index)가 killturn 누락 시의 fallback이었다.
+    const generalList =
+        options.nationGenerals?.map(
+            ({ id, nationId, troopId, officerLevel, npcState, meta }, index): ConstraintGeneralListEntry => ({
+                id,
+                nationId,
+                troopId,
+                officerLevel,
+                npcState,
+                meta: { killturn: readMetaNumber(asTriggerRecord(meta), 'killturn') ?? index },
+            })
+        ) ?? null;
     const constraintEnv = buildConstraintEnv(options.worldState);
     const view = buildStateView(general, city, nation, generalList, constraintEnv);
 

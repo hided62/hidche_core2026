@@ -13,6 +13,7 @@ import {
     evaluateReservedTurnPermission,
     resolveCommandJoinEnv,
 } from '../../turns/commandTable.js';
+import { formatCommandNumber, plainLegacyInfo } from '../../turns/commandFormat.js';
 import { loadMapDefinitionByName } from '../../maps/mapDefinition.js';
 import {
     assertReservedTurnActionAvailable,
@@ -40,6 +41,7 @@ import {
     shiftGeneralTurns,
     shiftNationTurns,
 } from '../../turns/reservedTurns.js';
+import { loadCommandNationRows, loadCommandTargetRows } from '../../turns/commandTargetRows.js';
 import { getOwnedGeneral } from '../shared/general.js';
 import type { GameApiContext, GeneralRow, WorldStateRow } from '../../context.js';
 import {
@@ -145,13 +147,6 @@ const resolveMapName = (worldState: WorldStateRow, fallback: string): string => 
     const mapName = environment.mapName;
     return typeof mapName === 'string' && mapName.trim().length > 0 ? mapName : fallback;
 };
-
-const plainLegacyInfo = (value: string): string =>
-    value
-        .replace(/<br\s*\/?>/giu, ' · ')
-        .replace(/<[^>]+>/gu, '')
-        .replace(/\s+/gu, ' ')
-        .trim();
 
 const readGeneralMetaNumber = (meta: unknown, key: string): number | null => {
     if (!meta || typeof meta !== 'object' || Array.isArray(meta)) return null;
@@ -265,73 +260,16 @@ export const getTurnCommandTable = async (ctx: GameApiContext, generalId: number
         loadActionModuleBundle(environment.unitSet, environment.scenarioEffect)
     );
     const [
-        city,
-        nation,
-        nationGenerals,
-        cities,
-        nations,
-        generals,
-        diplomacy,
-        troops,
+        { nation, nationGenerals, diplomacy, troops },
+        { cities, nations, generals },
         environment,
         traits,
         moduleBundle,
         map,
         itemOrder,
     ] = await Promise.all([
-        general.cityId > 0
-            ? ctx.db.city.findUnique({
-                  where: { id: general.cityId },
-              })
-            : null,
-        general.nationId > 0
-            ? ctx.db.nation.findUnique({
-                  where: { id: general.nationId },
-              })
-            : null,
-        general.nationId > 0
-            ? ctx.db.general.findMany({
-                  where: { nationId: general.nationId },
-              })
-            : Promise.resolve(null),
-        ctx.db.city.findMany({ orderBy: { id: 'asc' } }),
-        ctx.db.nation.findMany({
-            select: {
-                id: true,
-                name: true,
-                color: true,
-                capitalCityId: true,
-                level: true,
-                meta: true,
-            },
-            orderBy: { id: 'asc' },
-        }),
-        ctx.db.general.findMany({
-            select: {
-                id: true,
-                name: true,
-                nationId: true,
-                cityId: true,
-                npcState: true,
-                officerLevel: true,
-                gold: true,
-                rice: true,
-                leadership: true,
-                strength: true,
-                intel: true,
-                crew: true,
-                train: true,
-                atmos: true,
-                troopId: true,
-            },
-            orderBy: [{ npcState: 'asc' }, { name: 'asc' }, { id: 'asc' }],
-        }),
-        general.nationId > 0
-            ? ctx.db.diplomacy.findMany({ where: { srcNationId: general.nationId } })
-            : Promise.resolve([]),
-        general.nationId > 0
-            ? ctx.db.troop.findMany({ where: { nationId: general.nationId }, orderBy: { troopLeaderId: 'asc' } })
-            : Promise.resolve([]),
+        loadCommandNationRows(ctx, general.nationId),
+        loadCommandTargetRows(ctx),
         environmentPromise,
         loadBattleSimTraitOptions(),
         moduleBundlePromise,
@@ -341,6 +279,7 @@ export const getTurnCommandTable = async (ctx: GameApiContext, generalId: number
 
     const nationById = new Map(nations.map((entry) => [entry.id, entry]));
     const cityById = new Map(cities.map((entry) => [entry.id, entry]));
+    const city = general.cityId > 0 ? (cityById.get(general.cityId) ?? null) : null;
     const generalCountByNation = new Map<number, number>();
     for (const entry of generals) {
         generalCountByNation.set(entry.nationId, (generalCountByNation.get(entry.nationId) ?? 0) + 1);
@@ -437,7 +376,7 @@ export const getTurnCommandTable = async (ctx: GameApiContext, generalId: number
             return {
                 value: Number(value),
                 label,
-                ...(dexterity === null ? {} : { description: `현재 숙련 ${dexterity.toLocaleString()}` }),
+                ...(dexterity === null ? {} : { description: `현재 숙련 ${formatCommandNumber(dexterity)}` }),
             };
         }),
         nationTypes: traits.nationTypes.map((entry) => ({

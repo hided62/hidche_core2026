@@ -11,6 +11,7 @@ import { asRecord, isRecord } from '@sammo-ts/common';
 import type { ItemModule } from '@sammo-ts/logic/items/types.js';
 import { resolveLegacyPurchasableItemKeys } from '@sammo-ts/logic/rewards/legacyUniqueItemPool.js';
 import { z } from 'zod';
+import { formatCommandNumber, plainLegacyInfo } from './commandFormat.js';
 import { loadScenarioItemOrder } from '../services/scenarioItemOrder.js';
 
 import { loadScenarioTurnCommandProfile } from '@sammo-ts/game-engine/turn/turnCommandProfile.js';
@@ -137,13 +138,6 @@ export interface TurnCommandInputOptions {
 
 type EquipmentTradeItemModule = Pick<ItemModule, 'key' | 'slot' | 'name' | 'info' | 'cost' | 'reqSecu' | 'buyable'>;
 
-const plainLegacyInfo = (value: string): string =>
-    value
-        .replace(/<br\s*\/?>/giu, ' · ')
-        .replace(/<[^>]+>/gu, '')
-        .replace(/\s+/gu, ' ')
-        .trim();
-
 export const loadEquipmentTradeItemOrder = loadScenarioItemOrder;
 
 export const buildEquipmentTradeItemOptions = (options: {
@@ -169,7 +163,7 @@ export const buildEquipmentTradeItemOptions = (options: {
                 // Ref che_장비매매.vue: 소유하지 않은 종류의 판매는 붉은색 `(불가)`로 표시한다.
                 ...(ownedItem ? {} : { availableNow: false }),
                 description: ownedItem
-                    ? `소유 물품 판매 · 판매가 ${Math.floor((ownedItem.cost ?? 0) / 2).toLocaleString()}금`
+                    ? `소유 물품 판매 · 판매가 ${formatCommandNumber(Math.floor((ownedItem.cost ?? 0) / 2))}금`
                     : ownedCode && ownedCode !== 'None'
                       ? '보유 장비 정보를 확인할 수 없습니다.'
                       : '현재 보유한 장비가 없습니다.',
@@ -187,15 +181,15 @@ export const buildEquipmentTradeItemOptions = (options: {
         const cost = item.cost ?? 0;
         const availability =
             options.currentSecurity < item.reqSecu
-                ? `현재 구입 불가: 치안 ${item.reqSecu.toLocaleString()} 필요`
+                ? `현재 구입 불가: 치안 ${formatCommandNumber(item.reqSecu)} 필요`
                 : options.generalGold < cost
-                  ? `현재 구입 불가: 자금 ${cost.toLocaleString()} 필요`
+                  ? `현재 구입 불가: 자금 ${formatCommandNumber(cost)} 필요`
                   : '현재 구입 가능';
         items[item.slot].push({
             value: item.key,
             label: item.name,
             availableNow: options.currentSecurity >= item.reqSecu && options.generalGold >= cost,
-            description: `${availability} · 가격 ${cost.toLocaleString()} · ${plainLegacyInfo(item.info)}`,
+            description: `${availability} · 가격 ${formatCommandNumber(cost)} · ${plainLegacyInfo(item.info)}`,
         });
     }
     return items;
