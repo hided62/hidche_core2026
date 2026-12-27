@@ -56,9 +56,9 @@ describe.skipIf(!databaseUrl)('decision storage cost probe', () => {
         }
         const writeMs = performance.now() - start;
         const writeStatements = { ...statements };
-        // 200결정: header1 + chunk3, 나머지1결정: header1 + chunk1. hash 조회는 batch당1.
+        // 200결정: header1 + chunk3, 나머지1결정: header1 + chunk1. 신규 hash는 INSERT가 반환한다.
         expect(writeStatements.INSERT).toBe(6);
-        expect(writeStatements.SELECT).toBe(2);
+        expect(writeStatements.SELECT ?? 0).toBe(0);
         expect(await db.playAuditDecision.count()).toBe(201);
         expect(await db.playAuditDecisionChunk.count()).toBe(603);
         const [storage] = await db.$queryRaw<
