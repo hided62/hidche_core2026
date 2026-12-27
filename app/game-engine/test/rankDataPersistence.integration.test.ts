@@ -66,6 +66,20 @@ describe.skipIf(!databaseUrl)('rank data bigint PostgreSQL persistence', () => {
         ]);
     });
 
+    it('leaves equal rank rows untouched and still persists an ownership-only change', async () => {
+        const version = async () => db.$queryRaw<Array<{ version: string; nationId: number }>>`
+            SELECT xmin::text AS version, nation_id AS "nationId" FROM rank_data
+            WHERE general_id = ${generalId} AND type = 'unchanged_rank'
+        `;
+        const row = { generalId, nationId: 1, type: 'unchanged_rank', value: 13 };
+        await db.$transaction((tx) => upsertRankRows(tx, [row]));
+        const before = await version();
+        await db.$transaction((tx) => upsertRankRows(tx, [row]));
+        expect(await version()).toEqual(before);
+        await db.$transaction((tx) => upsertRankRows(tx, [{ ...row, nationId: 2 }]));
+        expect(await version()).toEqual([{ version: expect.any(String), nationId: 2 }]);
+    });
+
     it('reloads bigint IDs for high churn queues, logs, upserts and the traffic foreign key', async () => {
         const tables = [
             'general_access_log',

@@ -420,10 +420,7 @@ integration('unification finalization transaction', () => {
         const reservedTurns = new InMemoryReservedTurnStore(db, { maxGeneralTurns: 30, maxNationTurns: 12 });
         const hooks = await createDatabaseTurnHooks(databaseUrl!, world, { profileName, reservedTurns });
         const stateManager = new EngineStateManager();
-        stateManager.register('world', {
-            capture: () => world!.captureState(),
-            restore: (captured) => world!.restoreState(captured),
-        });
+        stateManager.register('world', world.createTransactionParticipant());
         const runResult = {
             lastTurnTime: '0190-07-01T00:00:00.000Z',
             processedGenerals: 0,

@@ -396,16 +396,17 @@ export const persistGeneralLifecycleEvents = async (
     configConst: Record<string, unknown>,
     gameNow = new Date(),
     pendingArchiveLogs: readonly GeneralLifecycleArchiveLog[] = []
-): Promise<void> => {
-    if (events.length === 0) {
-        return;
-    }
+): Promise<ReadonlySet<number>> => {
+    const resetGeneralIds = new Set(events.map((event) => event.generalId));
+    if (resetGeneralIds.size === 0) return resetGeneralIds;
     await prisma.generalAccessLog.updateMany({
-        where: { generalId: { in: events.map((event) => event.generalId) } },
+        where: { generalId: { in: [...resetGeneralIds] } },
         data: { refreshScore: 0 },
     });
 
-    const recordsFinalized = await areSeasonRecordsFinalized(prisma, worldMeta.serverId);
+    const recordsFinalized =
+        events.some((event) => event.outcome === 'deleted' || event.outcome === 'retired') &&
+        (await areSeasonRecordsFinalized(prisma, worldMeta.serverId));
     for (const event of events) {
         if (event.outcome === 'detached' || event.outcome === 'deleted') {
             await prisma.generalAccessLog.deleteMany({ where: { generalId: event.generalId } });
@@ -428,4 +429,5 @@ export const persistGeneralLifecycleEvents = async (
             await persistPostRetirementRankValues(prisma, event);
         }
     }
+    return resetGeneralIds;
 };

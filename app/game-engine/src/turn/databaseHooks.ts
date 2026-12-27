@@ -6,6 +6,7 @@ import { hasAuditDocumentBaseline, persistAuditDocumentBaseline } from '../playA
 import { persistAuditPolicies, restoreMissingAuditPolicyHeads } from '../playAudit/policyPersistence.js';
 import { prunePreviousAuditBatch, type AuditRetentionResult } from '../playAudit/retention.js';
 import { persistAuditMonth } from '../playAudit/persistence.js';
+import { persistWorldUpdates } from './worldBatchPersistence.js';
 import { persistGeneralAccessScores, persistGeneralUpdates } from './generalBatchPersistence.js';
 import { areSeasonRecordsFinalized } from './seasonRecords.js';
 import {
@@ -22,13 +23,11 @@ import {
     type ReadModelJournalWriteResult,
     type TurnEngineCityUpdateInput,
     type TurnEngineDiplomacyCreateManyInput,
-    type TurnEngineDiplomacyUpdateInput,
     type TurnEngineGeneralCreateManyInput,
     type TurnEngineGeneralUpdateInput,
     type TurnEngineLogEntryCreateManyInput,
     type TurnEngineNationUpdateInput,
     type TurnEngineTroopCreateManyInput,
-    type TurnEngineTroopUpdateInput,
     type TurnEngineWorldStateUpdateInput,
 } from '@sammo-ts/infra';
 import {
@@ -840,7 +839,7 @@ export const upsertRankRows = async (
         const batch = rows.slice(offset, offset + RANK_DATA_UPSERT_BATCH_SIZE);
         // Ref와 같은 (장수, 항목) 값을 저장한다. 이미 있는 행의 ID를 재사용해
         // 매 턴 44종 갱신마다 nextval을 소비하지 않고, 신규 행만 시퀀스를 사용한다.
-        // 동시 신규 insert 경합은 기존 ON CONFLICT 계약으로 처리한다.
+        // 동일 값도 ON CONFLICT에서 행 잠금 후 판정한다. 사전 조회로 거르면 동시 변경을 놓칠 수 있다.
         await prisma.$executeRaw(GamePrisma.sql`
             INSERT INTO "rank_data" ("id", "general_id", "nation_id", "type", "value")
             SELECT
@@ -858,6 +857,8 @@ export const upsertRankRows = async (
             SET
                 "nation_id" = EXCLUDED."nation_id",
                 "value" = EXCLUDED."value"
+            WHERE ("rank_data"."nation_id", "rank_data"."value")
+                IS DISTINCT FROM (EXCLUDED."nation_id", EXCLUDED."value")
         `);
     }
 };
@@ -957,7 +958,7 @@ const buildGeneralCreate = (
 
 const buildCityUpdate = (
     city: ReturnType<InMemoryTurnWorld['consumeDirtyState']>['cities'][number]
-): TurnEngineCityUpdateInput => {
+): TurnEngineCityUpdateInput & { trade: number | null } => {
     const meta: Record<string, unknown> = {
         ...(city.meta as Record<string, unknown>),
         state: city.state,
@@ -967,7 +968,7 @@ const buildCityUpdate = (
     const region = readMetaNumber(meta, 'region');
     const { trust: _projectedTrust, trade: _projectedTrade, region: _projectedRegion, ...persistedMeta } = meta;
 
-    const data: TurnEngineCityUpdateInput = {
+    return {
         name: city.name,
         nationId: city.nationId,
         level: city.level,
@@ -987,19 +988,11 @@ const buildCityUpdate = (
         wallMax: city.wallMax,
         ...(city.conflict ? { conflict: asJson(city.conflict) } : {}),
         meta: asJson(persistedMeta),
+        ...(trust === null ? {} : { trust }),
+        // trade가 없는 도시는 레거시 DB에서 NULL이다. 기존 시세도 지워야 한다.
+        trade,
+        ...(region === null ? {} : { region }),
     };
-
-    if (trust !== null) {
-        data.trust = trust;
-    }
-    // trade가 없는 도시는 레거시 DB에서 NULL이다. City meta에 trade가
-    // 없다는 사실도 dirty city의 전체 snapshot 일부로 영속화한다.
-    data.trade = trade;
-    if (region !== null) {
-        data.region = region;
-    }
-
-    return data;
 };
 
 const buildNationUpdate = (
@@ -1022,14 +1015,7 @@ const buildNationUpdate = (
     }),
 });
 
-const buildTroopUpdate = (
-    troop: ReturnType<InMemoryTurnWorld['consumeDirtyState']>['troops'][number]
-): TurnEngineTroopUpdateInput => ({
-    nationId: troop.nationId,
-    name: troop.name,
-});
-
-const buildTroopCreate = (
+const buildTroopRow = (
     troop: ReturnType<InMemoryTurnWorld['consumeDirtyState']>['troops'][number]
 ): TurnEngineTroopCreateManyInput => ({
     troopLeaderId: troop.id,
@@ -1037,19 +1023,11 @@ const buildTroopCreate = (
     name: troop.name,
 });
 
-const buildDiplomacyCreate = (
+const buildDiplomacyRow = (
     entry: ReturnType<InMemoryTurnWorld['consumeDirtyState']>['diplomacy'][number]
 ): TurnEngineDiplomacyCreateManyInput => ({
     srcNationId: entry.fromNationId,
     destNationId: entry.toNationId,
-    stateCode: entry.state,
-    term: entry.term,
-    meta: asJson(buildDiplomacyMeta(entry)),
-});
-
-const buildDiplomacyUpdate = (
-    entry: ReturnType<InMemoryTurnWorld['consumeDirtyState']>['diplomacy'][number]
-): TurnEngineDiplomacyUpdateInput => ({
     stateCode: entry.state,
     term: entry.term,
     meta: asJson(buildDiplomacyMeta(entry)),
@@ -1420,9 +1398,11 @@ export const createDatabaseTurnHooks = async (
                 }
             }
 
+            // Keep update's missing-row error without returning the full config and meta on every turn.
             await prisma.worldState.update({
                 where: { id: state.id },
                 data: worldStateUpdate,
+                select: { id: true },
             });
 
             if (realtimeBacklogShiftTicks > 0) {
@@ -1543,7 +1523,12 @@ export const createDatabaseTurnHooks = async (
                 `);
             }
 
-            const recordsFinalized = await areSeasonRecordsFinalized(prisma, asRecord(state.meta).serverId);
+            const hasSeasonRewards =
+                pendingNationBettingFinishes.length > 0 ||
+                inheritancePointAdjustments.length > 0 ||
+                pendingInheritanceLogs.length > 0;
+            const recordsFinalized =
+                hasSeasonRewards && (await areSeasonRecordsFinalized(prisma, asRecord(state.meta).serverId));
             for (const betting of pendingNationBettingOpens) {
                 await persistNationBettingOpen(prisma, betting);
             }
@@ -1606,7 +1591,7 @@ export const createDatabaseTurnHooks = async (
 
             await persistInheritancePointAdjustments(beforeLifecycleAdjustments);
             await persistInheritanceLogs(beforeLifecycleLogs);
-            await persistGeneralLifecycleEvents(
+            const resetByLifecycle = await persistGeneralLifecycleEvents(
                 prisma,
                 lifecycleEvents,
                 meta,
@@ -1617,9 +1602,12 @@ export const createDatabaseTurnHooks = async (
             await persistInheritancePointAdjustments(afterLifecycleAdjustments);
             await persistInheritanceLogs(afterLifecycleLogs);
 
-            if (accessScoreResetGeneralIds.length > 0) {
+            // Lifecycle already reset these rows under the same access lock.
+            // Keep the full set for the read-model journal below.
+            const remainingResetIds = accessScoreResetGeneralIds.filter((id) => !resetByLifecycle.has(id));
+            if (remainingResetIds.length > 0) {
                 await prisma.generalAccessLog.updateMany({
-                    where: { generalId: { in: accessScoreResetGeneralIds } },
+                    where: { generalId: { in: remainingResetIds } },
                     data: { refreshScore: 0 },
                 });
             }
@@ -1785,12 +1773,12 @@ export const createDatabaseTurnHooks = async (
             }
             if (createdTroops.length > 0) {
                 await prisma.troop.createMany({
-                    data: createdTroops.map(buildTroopCreate),
+                    data: createdTroops.map(buildTroopRow),
                 });
             }
             if (createdDiplomacy.length > 0) {
                 await prisma.diplomacy.createMany({
-                    data: createdDiplomacy.map(buildDiplomacyCreate),
+                    data: createdDiplomacy.map(buildDiplomacyRow),
                 });
             }
             if (createdEvents.length > 0) {
@@ -1888,45 +1876,16 @@ export const createDatabaseTurnHooks = async (
                             refreshScoreTotal: Math.floor(general.refreshScoreTotal ?? 0),
                         }))
                 ),
-                ...cities.map((city) =>
-                    prisma.city.update({
-                        where: { id: city.id },
-                        data: buildCityUpdate(city),
-                    })
-                ),
-                ...nations
-                    .filter((nation) => !createdNationIds.has(nation.id))
-                    .map((nation) =>
-                        prisma.nation.upsert({
-                            where: { id: nation.id },
-                            update: buildNationUpdate(nation),
-                            create: {
-                                id: nation.id,
-                                ...buildNationUpdate(nation),
-                            },
-                        })
-                    ),
-                ...troops
-                    .filter((troop) => !createdTroopIds.has(troop.id))
-                    .map((troop) =>
-                        prisma.troop.update({
-                            where: { troopLeaderId: troop.id },
-                            data: buildTroopUpdate(troop),
-                        })
-                    ),
-                ...diplomacy
-                    .filter((entry) => !createdDiplomacyKeys.has(`${entry.fromNationId}:${entry.toNationId}`))
-                    .map((entry) =>
-                        prisma.diplomacy.update({
-                            where: {
-                                srcNationId_destNationId: {
-                                    srcNationId: entry.fromNationId,
-                                    destNationId: entry.toNationId,
-                                },
-                            },
-                            data: buildDiplomacyUpdate(entry),
-                        })
-                    ),
+                persistWorldUpdates(prisma, {
+                    cities: cities.map((city) => ({ id: city.id, ...buildCityUpdate(city) })),
+                    nations: nations
+                        .filter((nation) => !createdNationIds.has(nation.id))
+                        .map((nation) => ({ id: nation.id, ...buildNationUpdate(nation) })),
+                    troops: troops.filter((troop) => !createdTroopIds.has(troop.id)).map(buildTroopRow),
+                    diplomacy: diplomacy
+                        .filter((entry) => !createdDiplomacyKeys.has(`${entry.fromNationId}:${entry.toNationId}`))
+                        .map(buildDiplomacyRow),
+                }),
             ]);
 
             const rankTargets = generals.filter((general) => !createdIds.has(general.id));
@@ -1960,6 +1919,7 @@ export const createDatabaseTurnHooks = async (
                     await prisma.worldState.update({
                         where: { id: state.id },
                         data: { meta: world.getState().meta as GamePrisma.InputJsonValue },
+                        select: { id: true },
                     });
                 }
             }
@@ -2048,6 +2008,7 @@ export const createDatabaseTurnHooks = async (
                         clockTick: BigInt(cutTick),
                         clockWallAnchor: suspensionPreparation.cutWallAt,
                     },
+                    select: { id: true },
                 });
                 await persistClockSuspensionLedgerUnderHeldLocks({
                     db: prisma,
