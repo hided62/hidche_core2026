@@ -485,6 +485,10 @@ FAQ와 NPC 정책을 추가한 24쪽 가이드를 처음 게시할 때는 **rele
 `node tools/docs/verify-player.mjs https://sam.hided.net`으로 실행할 수 있습니다.
 결과와 화면은 `test-results/player-guide/`에 남습니다.
 
+호스트가 빈 200 응답을 404로 바꾸므로 외부에서도 `/docs/vp-icons.css`가
+`text/css`와 본문을 반환하는지 검사합니다. VitePress가 아이콘 없는 판에 만드는
+빈 파일에는 공개판 빌드가 UTF-8 선언만 씁니다. 아이콘이 있으면 원본 CSS를 유지합니다.
+
 첫 설치는 Docker builder의 고정 문서 명령과 내부 Caddy의 `/docs` 경로를 먼저
 준비합니다. 기존 환경은 controller protocol 3으로 [업그레이드](#controller-self-upgrade)한 뒤
 같은 버전의 Gateway를 배포하세요. 처음 게시한 문서가 내부에서 정상 응답하는지

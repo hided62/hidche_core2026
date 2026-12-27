@@ -80,6 +80,10 @@ try {
     const redirect = await page.request.get(origin + '/docs', { maxRedirects: 0 });
     assert.equal(redirect.status(), 308);
     assert.equal(new URL(redirect.headers().location, origin).pathname, '/docs/');
+    const icons = await page.request.get(origin + '/docs/vp-icons.css', { maxRedirects: 0 });
+    assert.equal(icons.status(), 200, 'vp-icons.css');
+    assert.match(icons.headers()['content-type'] ?? '', /^text\/css\b/iu);
+    assert.ok((await icons.body()).length > 0, 'vp-icons.css');
     for (const pathname of [
         'developer/',
         'admin-console',

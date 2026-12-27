@@ -106,6 +106,10 @@ try {
     }
     await build(root);
     const dist = path.join(configDir, 'dist');
+    // 아이콘이 없을 때도 VitePress가 이 파일을 링크한다. 호스트는 빈 200을 404로 처리한다.
+    const icons = path.join(dist, 'vp-icons.css');
+    if ((await fs.stat(icons)).size === 0) await fs.writeFile(icons, '@charset "UTF-8";\n');
+
     const htmlFiles = (await fs.readdir(dist)).filter((file) => file.endsWith('.html')).sort();
     const expected = [...pages, '404'].map((name) => `${name}.html`).sort();
     if (htmlFiles.join(',') !== expected.join(',')) throw new Error('Unexpected player guide pages');
