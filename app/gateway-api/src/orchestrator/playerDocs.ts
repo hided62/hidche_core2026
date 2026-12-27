@@ -4,7 +4,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 
 import type { FrontendArtifactManager } from './frontendArtifactManager.js';
-import { playerGuidePages, previousPlayerGuidePages } from './playerGuidePages.js';
+import { playerGuidePages, previousPlayerGuidePages, originalPlayerGuidePages } from './playerGuidePages.js';
 import { RELEASE_CONTROLLER_PROTOCOL } from './releaseManifest.js';
 import { resolveWorkspaceRoot } from './workspaceRoot.js';
 
@@ -50,7 +50,7 @@ export async function resolvePlayerGuideSource(
     return sha;
 }
 
-const pageSets = [playerGuidePages, previousPlayerGuidePages].map((pages) => ({
+const pageSets = [playerGuidePages, previousPlayerGuidePages, originalPlayerGuidePages].map((pages) => ({
     pages,
     files: new Set(['404.html', 'vp-icons.css', 'hashmap.json', ...pages.map((page) => `${page}.html`)]),
 }));

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { loadMapDefinitionByName } from '@sammo-ts/game-engine/scenario/mapLoader.js';
 import { loadUnitSetDefinitionByName } from '@sammo-ts/game-engine/scenario/unitSetLoader.js';
@@ -141,6 +142,20 @@ void test('각 병종표는 원본의 모든 병종을 한 번씩 싣고 소형 
     assert.equal(practice.personnel.find((unit) => unit.name === '청주병')!.tech, 1000);
     assert.deepEqual(practice.technology[1], { level: 1, cost: 1.15, ability: 25 });
     assert.equal(practice.technology.at(-1)?.level, 12);
+});
+
+void test('기술 등급 안내에서 소형의 모집 가능 병종을 해당 등급의 도감으로 연결한다', async () => {
+    const source = await readFile(new URL('../../../docs/user/troops.md', import.meta.url), 'utf8');
+    const levels = new Map<number, string>();
+    for (const section of source.split(/^### /mu)) {
+        const heading = /^(\d+)등급/u.exec(section);
+        if (heading) levels.set(Number(heading[1]), section);
+    }
+    for (const unit of practice.personnel) {
+        const level = Math.ceil(unit.tech / 1_000);
+        const link = `[${unit.name}](#crew-${unit.id})`;
+        assert.ok(levels.get(level)?.includes(link), `${level}등급 ${link}`);
+    }
 });
 
 void test('소형 모집 연습의 기술 보정 단가는 모든 병종에서 0.01금 단위로 표시할 수 있다', () => {

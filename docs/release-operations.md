@@ -92,7 +92,7 @@ server build는 기존 Turbo cache를 재사용할 수 있지만, 자원 보호�
   2 이상으로 올릴 수 있습니다. 기본 local cache는 원래 Core checkout의
   `.turbo/release-cache`이므로 commit별 worktree가 달라도 재사용됩니다. 별도
   persistent 경로가 필요하면 controller/orchestrator 환경에 `TURBO_CACHE_DIR`을
-  설정합니다. Cache는 재생성 가능한 build artifact이며 DB/Redis backup이 아닙니다.
+  설정합니다. 빌드 캐시는 다시 만들 수 있습니다. DB와 Redis는 별도로 백업합니다.
 - Server build 뒤 frontend release는 `typecheck:release`와 Vite bundle을 별도 Turbo
   task로 실행합니다. 정적 운영 모드의 profile은 profile별 base/API 값을 build env에서
   제거하고 `VITE_ASSET_BASE_PATH=./`인 공용 bundle을 commit당 한 번 생성합니다.
@@ -195,8 +195,8 @@ Gateway process 전환이 진행 중인 profile migration·seed 실행자를 중
 운영 계약입니다.
 
 상대 Gateway 릴리스가 terminal인데도 profile 작업이 두 번의 poll 주기 이상
-`QUEUED`, `attempts=0`이면 단순 build 지연이 아닙니다. Gateway orchestrator의 PM2
-상태뿐 아니라 최근 started 로그, 활성 release row와 profile operation row를 함께
+`QUEUED`, `attempts=0`이면 작업을 가져오는 단계부터 점검합니다. Gateway orchestrator의
+PM2 상태, 최근 started 로그, 활성 release row와 profile operation row를 함께
 확인합니다. DB에 활성 release가 없고 API/frontend/profile runtime이 정상인 경우에만
 현재 definition의 `sammo:gateway-orchestrator` 한 process를 재시작해 queue poll을
 복구할 수 있습니다. Container, release-controller와 game daemon은 함께 재시작하지
@@ -319,8 +319,8 @@ scenario 설정을 확인한 뒤 실행해 주세요.
 
 ### 잘못 연 게임 취소
 
-게임 취소는 새 시즌을 만드는 `RESET`도, 코드를 되돌리는 release rollback도
-아닙니다. `/gateway/admin/servers/:profileName/cancel`에서 별도
+게임 취소는 현재 게임만 종료합니다. 새 시즌은 `RESET`으로 시작하고,
+코드는 release rollback으로 되돌립니다. `/gateway/admin/servers/:profileName/cancel`에서 별도
 `admin.games.cancel:<name>` 권한으로만 요청합니다. 대상은 `PREOPEN`, `RUNNING`,
 `PAUSED` 상태여야 하며 이력 보존/삭제, 플레이 장수 기록 보존/삭제, 게임 중 획득한
 유산 포인트의 보전율(기본 0%)과 5자 이상의 사유를 확정해야 합니다.
@@ -444,8 +444,8 @@ transaction의 계산·RNG·write 순서는 바뀌지 않지만 lock 보유 상�
    작업이 있으면 중복 작업을 만들지 말고 readiness 또는 rollback 종료를 기다립니다.
 6. profile이 `STOPPED`이고 활성 작업이 없을 때만 `재개`를 사용합니다. metadata는
    RUNNING인데 process가 계속 없으면 자동 reconcile과 operation 오류를 먼저 확인하고,
-   원인이 없는 상태에서만 마지막 복구 수단으로 `중지` 후 `재개`를 사용합니다. DB
-   보존 배포는 health restart 버튼이 아닙니다.
+   원인이 없는 상태에서만 마지막 복구 수단으로 `중지` 후 `재개`를 사용합니다. 단순 재시작을 위해
+   DB 보존 배포를 실행하지 않습니다.
 
 ## 플레이어 가이드 게시
 
@@ -455,17 +455,15 @@ transaction의 계산·RNG·write 순서는 바뀌지 않지만 lock 보유 상�
 확인하고 요청을 전체 SHA로 고정합니다. 가이드의 Vue 코드도 게임과 같은
 출처에서 실행되므로 검토한 코드만 main에 넣어야 합니다.
 
-### 도감과 연습이 추가된 판으로 전환할 때
+### 공개 페이지가 늘어날 때
 
-최초 게시 전에 `playerGuidePages.ts`의 확장된 공개 목록과 이전 목록을 모두
-검증하는 **release-controller부터 갱신**하세요. 이전 controller는 새 HTML을
-허용하지 않습니다. [controller 갱신](#controller-self-upgrade) 후 문서만 빌드하고
-게시할 수 있습니다. 이 변경으로 게임 서버의 재시작이나 DB 변경이 필요하지 않습니다.
+FAQ와 NPC 정책을 추가한 24쪽 가이드를 처음 게시할 때는 **release-controller부터 갱신**하세요.
+[controller 갱신](#controller-self-upgrade) 후 새 검증기로 현재 게시본과 새 빌드의 파일을 확인합니다.
+실행 중인 구형 controller는 새 HTML을 거부합니다. 페이지 구성이 같으면 문서만 다시 게시할 수 있습니다.
 
-현재 검증기는 새 22쪽 전체와 종전 11쪽 전체를 각각 허용합니다. 중간에 일부만
-복사한 판이나 HTML과 `hashmap.json`의 페이지 목록이 다른 판은 거부합니다.
-이전 판으로 복구한 후에는 해당 판의 검증 명령을 사용하세요. 현재 Chromium 검증은
-새 도감과 연습 화면이 있는 것을 전제로 합니다.
+검증기는 24쪽, 도감·연습판 22쪽, 최초 공개판 11쪽을 각각 완전한 목록으로 허용합니다.
+일부만 복사한 판이나 HTML과 `hashmap.json`의 페이지 목록이 다른 판은 거부합니다.
+복구 후에는 해당 커밋의 Chromium 검증 명령을 사용하세요.
 
 ### 문서 게시와 복구 작업
 

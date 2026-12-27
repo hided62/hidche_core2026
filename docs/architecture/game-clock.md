@@ -33,7 +33,7 @@ Redis 투영은 DB commit 뒤 action ID로 멱등 적용됩니다.
 `prestart_delete_after`로 판정합니다. 음수 GAME tick이나 화면의 게임 날짜를
 그 현실 기한과 비교하지 않습니다. 사전 거병·삭제의 개시 판정은 PREOPEN phase와
 `last_turn_tick`을 사용하며, Ref의 개시 cursor 동등 경계는 유지합니다.
-`opentime` 표시 문자열은 일정 재투영 뒤에도 이 판정의 권위가 아닙니다.
+일정을 재투영한 뒤에도 `opentime` 문자열은 화면 표시에만 씁니다.
 
 일반·선택 장수 생성의 GAME 효과와 RNG에는 daemon의 `processing_game_tick`을
 사용하고, 최초 실행 턴은 PREOPEN에서 tick 0보다 앞에 놓지 않습니다. 계정에서

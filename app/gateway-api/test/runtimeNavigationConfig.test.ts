@@ -39,6 +39,10 @@ describe('RuntimeNavigationConfigStore', () => {
             '공식 오픈 톡',
             '잡담 오픈 톡',
         ]);
+        expect(config.gateway.items.find((item) => item.id === 'faq')).toMatchObject({
+            href: '/docs/faq',
+            newTab: true,
+        });
         expect(config.game.items.map((item) => (item.kind === 'split' ? item.main.label : item.label))).toEqual([
             '천통국 베팅',
             '세력일람',

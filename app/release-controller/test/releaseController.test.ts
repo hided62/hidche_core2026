@@ -15,6 +15,7 @@ import {
     GitWorkspaceManager,
     playerGuidePages,
     previousPlayerGuidePages,
+    originalPlayerGuidePages,
     type ManagedWorkspaceCleanupOptions,
     type ProcessDefinition,
     type ProcessManager,
@@ -910,7 +911,7 @@ const createGuideHarness = async (
 
 describe('player guide publication', () => {
     it('rejects incomplete expansions and mismatched page maps', async () => {
-        for (const missing of ['scenarios.html', 'time-and-turns.html', 'map-entry']) {
+        for (const missing of ['faq.html', 'npc-policy.html', 'scenarios.html', 'time-and-turns.html', 'map-entry']) {
             const h = await createGuideHarness();
             if (missing === 'map-entry') {
                 const target = path.join(h.source, 'hashmap.json');
@@ -924,6 +925,15 @@ describe('player guide publication', () => {
             expect(h.repository.completions).toEqual(['FAILED']);
             expect(await h.manager.readCurrentReleaseId('docs')).toBeNull();
         }
+    });
+    it('keeps the published sets intact and rejects an additional non-player page', async () => {
+        expect(originalPlayerGuidePages).toHaveLength(11);
+        expect(previousPlayerGuidePages).toHaveLength(22);
+        expect([...playerGuidePages].sort()).toEqual([...previousPlayerGuidePages, 'faq', 'npc-policy'].sort());
+        const h = await createGuideHarness(guideOperation, [...playerGuidePages, 'admin-console']);
+        await h.controller.runOnce();
+        expect(h.repository.completions).toEqual(['FAILED']);
+        expect(await h.manager.readCurrentReleaseId('docs')).toBeNull();
     });
     it('only builds docs and leaves Gateway, processes and migrations untouched', async () => {
         const h = await createGuideHarness();
@@ -1000,15 +1010,18 @@ describe('player guide publication', () => {
         expect(await h.manager.readCurrentReleaseId('docs')).toBe(active.releaseId);
         expect(JSON.stringify(h.repository.logs)).not.toContain('bootstrap-secret-value');
     });
-    it.each(['ok', 'previous-edition', 'tampered', 'stale'])(
+    it.each(['ok', 'previous-edition', 'original-edition', 'tampered', 'stale'])(
         'rolls back only intact matching artifacts without Git or a rebuild: %s',
         async (mode) => {
             const payload: GatewayReleaseOperationRecord['payload'] = { ...guideTarget };
-            const legacy = mode === 'previous-edition';
-            const h = await createGuideHarness(
-                { ...operation, type: 'ROLLBACK', sourceRef: OLD_SHA, payload },
-                legacy ? previousPlayerGuidePages : playerGuidePages
-            );
+            const pages =
+                mode === 'original-edition'
+                    ? originalPlayerGuidePages
+                    : mode === 'previous-edition'
+                      ? previousPlayerGuidePages
+                      : playerGuidePages;
+            const legacy = pages !== playerGuidePages;
+            const h = await createGuideHarness({ ...operation, type: 'ROLLBACK', sourceRef: OLD_SHA, payload }, pages);
             const previous = await h.manager.stageAndActivate({
                 frontendKey: 'docs',
                 sourceRoot: h.source,

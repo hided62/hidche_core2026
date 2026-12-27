@@ -170,6 +170,21 @@ export async function verifyExercises(page, origin, width, snapshot) {
     await guide.getByRole('slider', { name: '지급률' }).fill('150');
     await expect(status).toContainText('5,700');
     await expect(income).toHaveText(['2,835', '4,568']);
+    const officers = select(guide, '임지에 있는 도시 관직자');
+    await button(guide, '17%').click();
+    await expect(income).toHaveText(['2,409.75', '3,882.8']);
+    await expect(status).toContainText('상업 6,000 → 6,029');
+    await expect(status).toContainText('민심 80 → 83');
+    await button(guide, '18%').click();
+    await expect(income).toHaveText(['2,551.5', '4,111.2']);
+    await expect(status).toContainText('상업 6,000 → 5,999');
+    await expect(status).toContainText('민심 80 → 82');
+    await officers.selectOption({ index: 3 });
+    await expect(income).toHaveText(['2,953.8', '4,759.2']);
+    await expect(status).toContainText('5,700');
+    await show(guide, 'tax-officers');
+    await guide.getByRole('slider', { name: '민심' }).fill('100');
+    await expect(status).toContainText('민심 100 → 100');
     await guide.getByRole('slider', { name: '세율' }).fill('5');
     await expect(income.first()).not.toHaveText('2,835');
     await select(guide, '보급').selectOption({ label: '단절' });
@@ -178,6 +193,9 @@ export async function verifyExercises(page, origin, width, snapshot) {
     await show(guide, 'income');
     await reset.click();
     await expect(status).toContainText('3,800');
+    await expect(income).toHaveText(['2,835', '4,568']);
+    await expect(officers).toHaveValue('0');
+    await expect(status).toContainText('민심 80 → 80');
 
     await open('battle-report');
     await button(guide, '세 조건 통과').click();

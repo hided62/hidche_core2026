@@ -12,26 +12,24 @@
 | 게임 진행   | 스케줄 → 장수 턴·월간 처리 → 저장 → 알림                 | 실행 순서, 난수 소비, 실패 후 복원이 보존되는가?          |
 | 운영        | 관리자 요청 → 작업 원장 → 빌드·프로세스 전환 → 준비 확인 | 게임 상태와 배포 상태를 혼동하지 않는가?                  |
 
-HTTP 요청 하나가 게임의 한 턴인 것은 아닙니다. 조회, 예약 수정, 즉시 동작,
-시간에 따라 실행하는 턴은 서로 다른 수명주기를 가집니다. [전체 구조](../architecture/overview.md)에서
+조회, 예약 수정, 즉시 동작은 각각 HTTP 요청으로 처리합니다.
+턴은 게임 시각에 맞춰 실행합니다. [전체 구조](../architecture/overview.md)에서
 구성요소를 본 뒤 [요청·턴·저장](./request-turn-persistence.md)에서 경계를 읽으세요.
 
 ## 조회: 인증한 사람과 보여 줄 대상을 분리합니다
 
 `app/game-api/src/server.ts`, `trpc.ts`, `router.ts`에서 transport와 인증 context,
-procedure 조립을 따라갑니다. Gateway 계정과 게임 장수는 같은 식별자가 아닙니다.
+procedure 조립을 따라갑니다. Gateway 계정과 게임 장수는 각각의 식별자를 씁니다.
 클라이언트가 보낸 장수 번호만으로 소유권을 결정하지 않습니다.
 
 구체적인 예는 `app/game-api/src/router/world/index.ts`의 `getCurrentCity`입니다.
 자신의 위치, 같은 국가 장수의 위치, 소유 도시, 첩보와 인접 여부를 조합해
-정보 공개 수준을 정합니다. 응답에 없는 비밀 값을 프론트엔드에서 가리는 방식이
-아닙니다. 데이터 전달 객체(DTO)는 저장 행 전체와 다를 수 있습니다.
+정보 공개 수준을 정합니다. 서버에서 공개할 수 있는 필드만 골라 데이터 전달 객체(DTO)에 담습니다.
 
 ## 변경: 입력 원장과 결과의 원자성을 읽습니다
 
 `InputEvent`는 받아들인 변경 요청과 처리 상태를 기록하는 PostgreSQL 모델입니다.
-실제 `InputEventTarget` 값은 `API`와 `ENGINE`입니다. 엔진을 설명할 때 쓰는
-“daemon”은 프로세스 역할이며 DB enum 값이 아닙니다.
+실제 `InputEventTarget` 값은 `API`와 `ENGINE`입니다. “daemon”은 엔진 프로세스가 맡는 역할을 가리킵니다.
 
 API 쪽 경계는 `app/game-api/src/inputEventBoundary.ts`입니다. request ID만
 같다고 모든 요청을 동일시하지 않습니다. actor, event type, payload identity와
@@ -70,8 +68,8 @@ acceptance 검증과 command execution 검증을 하나로 합치지 않습니�
 필요한 외부 동작을 interface인 port로 표현하고, app/infra 쪽 adapter를 주입합니다.
 이 구분은 단위 검증과 런타임 저장 경계를 분리하기 위한 것입니다.
 
-`game-api`가 `game-engine`의 일부 loader를 import한다고 API 안에서 턴 데몬을
-실행한다는 뜻은 아닙니다. 공개 subpath와 프로세스 entrypoint를 구분하세요.
+`game-api`는 `game-engine`의 공개 subpath에서 일부 loader를 가져옵니다.
+턴 데몬은 별도 프로세스가 자체 entrypoint에서 실행합니다.
 프론트엔드의 backend router 타입 참조도 서버 실행 코드를 브라우저에 넣는 것과
 다릅니다. [패키지 경계](../architecture/package-boundaries.md)는 이 규칙의 기준입니다.
 
@@ -84,5 +82,4 @@ acceptance 검증과 command execution 검증을 하나로 합치지 않습니�
 - 관리자 조사 기록: [플레이 감사 운영](../play-audit-operations.md) → 수집 정책·snapshot·조회
 
 코드 검증은 [테스트 정책](../testing-policy.md)을 따릅니다. 순수 계산 테스트,
-실제 DB 저장 검증, 브라우저 검증은 서로 다른 질문에 답합니다. Ref는 계승 규칙의
-비교 기준이며, 별도로 결정된 Core 기능까지 예전 구현으로 되돌리는 기준은 아닙니다.
+실제 DB 저장 검증, 브라우저 검증은 서로 다른 질문에 답합니다. 계승 규칙은 Ref에, 독립적으로 설계한 Core 기능은 해당 제품 명세에 맞춰 검증합니다.

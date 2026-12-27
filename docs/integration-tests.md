@@ -29,7 +29,7 @@ INTEGRATION_LIFECYCLE_DISPOSABLE=1 pnpm test:integration:lifecycle
 허용하지 않습니다. Ref 차등과 lifecycle을 기본 명령에서 분리한 것은 test 삭제나
 silent skip이 아니라 실행 비용·외부 상태·판정 권위를 분리한 것입니다.
 
-Ref는 매 변경의 제품 실행 의존성이 아닙니다. 계승 계약을 새로 이관하거나 전투·RNG·
+일반 제품 검증은 Ref 없이 진행합니다. 계승 계약을 새로 이관하거나 전투·RNG·
 명령 의미가 바뀌는 변경, 정기 호환성 감사에서는 `test:integration:reference`를
 실행합니다. 일반 Core 변경은 Core 자체의 versioned fixture, canonical projection과
 불변조건을 기본 acceptance로 사용합니다. 확인된 의도적 제품 차이는 Core 기대값을

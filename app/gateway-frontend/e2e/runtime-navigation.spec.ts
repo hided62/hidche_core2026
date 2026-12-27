@@ -38,6 +38,9 @@ test('Gateway 상단 메뉴가 PHP 항목과 desktop geometry를 따른다', asy
 
     const navigation = page.locator('#gateway-navigation');
     await expect(navigation.locator('a')).toHaveText(defaultNavigation.gateway.items.map((item) => item.label));
+    const faq = navigation.getByRole('link', { name: '자주 묻는 질문' });
+    await expect(faq).toHaveAttribute('href', '/docs/faq');
+    await expect(faq).toHaveAttribute('target', '_blank');
     await expect(page.locator('.gateway-navbar')).toHaveCSS('height', '76px');
     await expect(page.locator('.gateway-navbar')).toHaveCSS('padding', '16px 0px');
     await expect(navigation.locator('a').first()).toHaveCSS('font-size', '16px');

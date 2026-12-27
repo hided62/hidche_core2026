@@ -100,7 +100,11 @@ try {
         assert.equal(res.status(), 200, pathname);
         await page.locator('h1').first().waitFor();
         const text = await page.locator('body').innerText();
-        assert.doesNotMatch(text, /내부 키|생성 근거|관리자 콘솔|릴리스 운영|packages\/logic|core2026 핸드북/u);
+        assert.doesNotMatch(
+            text,
+            /내부 키|생성 근거|관리자 콘솔|릴리스 운영|packages\/logic|core2026 핸드북|숙제 · 실제 메인 메뉴/u
+        );
+        assert.doesNotMatch(await page.locator('.vp-doc').innerText(), /\*\*/u, pathname);
         assert.equal(await page.locator('a.game-link').getAttribute('href'), '/gateway/');
         anchors.set(
             pathname,
@@ -131,9 +135,41 @@ try {
     await page.waitForURL('**/docs/time-and-turns#*');
     assert.equal((await page.reload()).status(), 200);
     await verifyCatalogSearch(page, origin);
+    await page.getByRole('button', { name: '가이드 검색' }).first().click();
+    await page.locator('#localsearch-input').fill('우장군');
+    await page.locator('.VPLocalSearchBox a[href*="/docs/faq#office"]').first().click();
+    await page.waitForURL('**/docs/faq#office');
+    await page.locator('h3#office').waitFor();
     for (const width of [1280, 390, 320]) {
         await page.emulateMedia({ colorScheme: width === 320 ? 'dark' : 'light' });
         await page.setViewportSize({ width, height: width === 1280 ? 900 : 800 });
+        for (const [slug, section] of [
+            ['troops', 'levels'],
+            ['economy-and-diplomacy', 'tax'],
+        ]) {
+            await page.goto(origin + '/docs/' + slug + '#' + section);
+            const table = page.locator('.vp-doc table').first();
+            await table.scrollIntoViewIfNeeded();
+            assert.ok(await table.evaluate((el) => el.scrollWidth <= el.clientWidth), slug + ' ' + width);
+            await snapshot(page, section + '-' + width);
+        }
+        await page.goto(origin + '/docs/nation-and-features');
+        const article = page.locator('.vp-doc');
+        await article.getByRole('link', { name: '게임 정보', exact: true }).click();
+        await page.waitForURL('**/nation-and-features#game');
+        await snapshot(page, 'main-guide-' + width);
+        await article.getByRole('link', { name: '자주 묻는 질문', exact: true }).click();
+        await page.waitForURL('**/docs/faq');
+        await article.locator('h3#tutorial').waitFor();
+        assert.ok((await article.locator('h3[id]').count()) >= 30);
+        await article.getByRole('link', { name: '엔장', exact: true }).click();
+        await page.waitForURL('**/faq#npc');
+        await snapshot(page, 'faq-' + width);
+        await article.getByRole('link', { name: '인구수와 인구율 비교' }).click();
+        await page.waitForURL('**/npc-policy#population');
+        await article.locator('h3#population').waitFor();
+        assert.match(await article.innerText(), /56,000/);
+        await snapshot(page, 'npc-' + width);
         await verifyExercises(page, origin, width, snapshot);
         await verifyGuideLookup(page, origin, width, snapshot);
         await page.goto(origin + '/docs/command-catalog.generated');

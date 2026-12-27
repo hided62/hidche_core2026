@@ -141,9 +141,7 @@ function reset(): void {
             다음 차례는 <b>{{ times[0] }} · {{ queue[0] }}</b
             >입니다.
         </div>
-        <div class="guide-hint">
-            일반 모드에는 앞 3칸만 보입니다. 순서와 편집만 연습하며 실제 게임에 저장되거나 자원이 바뀌지 않습니다.
-        </div>
+        <div class="guide-hint">일반 모드에서는 앞 3칸이 보입니다. 여러 턴을 한꺼번에 바꾸려면 고급 모드를 여세요.</div>
     </GuidePanel>
 </template>
 

@@ -110,7 +110,7 @@ claim/완료 식별자이므로 자동 증가를 유지합니다. 새 행 생성
 
 Redis notification 실패는 이미 commit된 PostgreSQL mutation을 되돌리지
 않습니다. 재연결 client는 DB 조회로 상태를 복구합니다.
-부분 run checkpoint 자체는 DB row가 아닙니다. 재시작 시에는 이미 commit된
+부분 run checkpoint를 별도 DB 행에 저장하지 않습니다. 재시작 시에는 이미 commit된
 `General.turnTime`과 `WorldState` calendar가 처리 완료 범위를 결정합니다.
 
 ## RNG

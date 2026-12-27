@@ -142,9 +142,9 @@ Gateway 관리자 콘솔은 `/gateway/admin`에서 시작합니다. 공개 로�
 다른 metadata action이어서 제거했습니다. 초기화와 예약은 시나리오 초기화 탭의
 `GatewayOperation(type=RESET)`만 사용합니다.
 
-`admin.games.cancel`은 `admin.profiles.runtime`, `admin.scenarios.reset`이나
-기존 운영자 role에 포함되는 포괄 권한이 아닙니다. capability catalog의 별도
-`CRITICAL` 권한이며 superuser 또는 명시적으로 범위를 받은 최고관리자만 사용합니다.
+`admin.games.cancel`은 capability catalog에서 별도로 부여하는 `CRITICAL` 권한입니다.
+`admin.profiles.runtime`, `admin.scenarios.reset`과 기존 운영자 role에는 포함되지 않습니다.
+superuser 또는 명시적으로 범위를 받은 최고관리자만 사용합니다.
 브라우저의 확인 입력과 confirm은 오조작 방지 UI이고, 실제 경계는 Gateway API의
 capability 검사와 orchestrator의 상태·lease 검사입니다.
 

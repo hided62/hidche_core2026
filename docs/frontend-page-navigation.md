@@ -28,7 +28,7 @@
 - 앱이 실제로 연 빈 탭에 고유한 `window.name`을 지정하고 `opener`를 분리한 뒤
   목적지로 이동합니다. `noreferrer`도 새 문서의 referrer 정책으로 보존합니다.
 - `app/game-frontend/src/composables/usePageExit.ts`가 표식 유무로 문구와 동작을 함께 결정합니다.
-  이 표식은 UI 상태이며 인증·권한 근거가 아닙니다. URL, localStorage 또는
+  이 표식은 UI에서만 쓰고 인증·권한 판정에서는 제외합니다. URL, localStorage 또는
   sessionStorage를 표식으로 사용하지 않아 복사한 링크와 사용자가 연 탭에 전파하지 않습니다.
 - 외부 웹사이트 및 다른 앱 prefix의 링크는 해당 앱의 탐색 정책을 따릅니다.
   게임 안의 대화상자·선택창 ‘닫기’는 해당 대화상자를 닫는 기존 동작입니다.

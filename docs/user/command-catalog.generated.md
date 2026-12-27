@@ -58,8 +58,8 @@ pageClass: command-catalog
 
 ### 다병종의 국가 연구 {#research}
 
-다병종의 국가 명령에는 **병종 연구**가 있습니다. 장수의 내정 명령인 **기술 연구**와 구분하세요.
-같은 연구를 완료 턴까지 연속으로 진행해야 합니다.
+다병종에서는 수뇌가 국가 예턴에 **병종 연구**를 연속으로 넣어 새 병종을 엽니다.
+장수는 **기술 연구**로 나라의 기술력을 올립니다.
 
 - **12턴 연속** · [대검병 연구](./commands-and-timing.md#nation-대검병연구), [화시병 연구](./commands-and-timing.md#nation-화시병연구), [산저병 연구](./commands-and-timing.md#nation-산저병연구), [음귀병 연구](./commands-and-timing.md#nation-음귀병연구)
 - **24턴 연속** · [극병 연구](./commands-and-timing.md#nation-극병연구), [원융노병 연구](./commands-and-timing.md#nation-원융노병연구), [무희 연구](./commands-and-timing.md#nation-무희연구), [상병 연구](./commands-and-timing.md#nation-상병연구), [화륜차 연구](./commands-and-timing.md#nation-화륜차연구)

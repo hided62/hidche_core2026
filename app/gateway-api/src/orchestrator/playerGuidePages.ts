@@ -4,6 +4,8 @@ export const playerGuideSections = [
         '공백지 소형으로 시작',
         [
             ['index', '첫 접속 안내'],
+            ['faq', '자주 묻는 질문'],
+            ['nation-and-features', '메인 메뉴 사용법'],
             ['first-session', '장수 만들기와 첫 예턴'],
             ['time-and-turns', '시간과 턴'],
             ['general-and-city', '장수와 도시, 내정'],
@@ -19,7 +21,7 @@ export const playerGuideSections = [
             ['map-and-supply', '지도·보급·정찰'],
             ['income-and-technology', '수입·지급과 기술'],
             ['economy-and-diplomacy', '국가 재정과 외교'],
-            ['nation-and-features', '국가 운영과 주요 기능'],
+            ['npc-policy', '엔장과 NPC 정책'],
         ],
     ],
     [
@@ -47,7 +49,7 @@ export const playerGuideSections = [
 export const playerGuidePages = playerGuideSections.flatMap(([, items]) => items.map(([name]) => name));
 
 // 이전에 게시한 도움말로 복귀하거나 해당 커밋을 다시 빌드할 수 있도록 종전의 정확한 집합을 유지한다.
-export const previousPlayerGuidePages = [
+export const originalPlayerGuidePages = [
     'index',
     'general-and-city',
     'time-and-turns',
@@ -59,4 +61,20 @@ export const previousPlayerGuidePages = [
     'commands-and-timing',
     'command-catalog.generated',
     'sources',
+] as const;
+
+// 과거 판은 현재 목차에서 빼기로 계산하지 않는다. 새 문서가 생겨도 이미 게시한 목록은 고정한다.
+export const previousPlayerGuidePages = [
+    ...originalPlayerGuidePages,
+    'first-session',
+    'growth-and-inheritance',
+    'recruitment',
+    'battle-report',
+    'income-and-technology',
+    'scenarios',
+    'personalities',
+    'traits',
+    'national-traits',
+    'equipment',
+    'troops',
 ] as const;

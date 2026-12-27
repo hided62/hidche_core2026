@@ -41,9 +41,8 @@ spec도 검사합니다. 이 spec만 확인할 때는 `pnpm typecheck:e2e:fronte
 로컬 기본값의 영향을 받지 않습니다.
 
 `packages/logic`, `app/game-engine`, `app/game-api`의 Vitest 설정은 `TZ=UTC`를
-고정합니다. 일부 기대값과 RNG seed가 로컬 시각 표기를 포함하므로 개발 호스트의
-시간대에 따라 결과가 달라지지 않게 하기 위함이며, 운영 프로세스의 시간대를
-정하거나 검증하는 설정은 아닙니다. `app/game-api`는 숫자 구분 기호가 프로세스 로케일을
+고정합니다. 로컬 시각이 들어간 기대값과 RNG seed를 모든 개발 호스트에서
+동일하게 유지하기 위해서입니다. 운영 프로세스의 시간대 설정과 검증은 별도로 진행합니다. `app/game-api`는 숫자 구분 기호가 프로세스 로케일을
 따르는 명령 설명을 검사하므로 `LC_ALL=en_US.UTF-8`도 고정합니다.
 
 문서만 변경한 경우에도 Markdown link, Prettier, 생성 문서 일치와

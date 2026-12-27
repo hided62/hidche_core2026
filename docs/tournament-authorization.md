@@ -15,8 +15,7 @@ Redis 베팅 row의 `userId`는 서버가 인증 session에서 기록합니다. 
 한도와 개인 합계는 장수 교체 후에도 이 ID로 검사합니다. `generalId`·`targetId`가
 같아도 사용자가 다르면 row를 합치지 않습니다. NPC row는 `userId: null`, 구형
 row는 field 생략으로 구분합니다. 당첨금·취소 환급의 장수 ID 기준 자산 정산은
-Ref의 기존 계약을 유지합니다. 당시 사용자의 개인 표시와 장수의 자산 귀속은
-동일한 개념이 아닙니다.
+Ref의 기존 계약을 유지합니다. 개인 화면의 표시는 당시 사용자를 기준으로, 정산은 장수를 기준으로 처리합니다.
 
 NPC worker는 deterministic 계획을 먼저 저장하고 `tournamentSeedNpcBets`의
 durable 결과를 기다립니다. ENGINE은 유저가 소유하게 된 NPC를 건너뛰고 남은

@@ -7,9 +7,11 @@ import {
     getOutcome,
     type CityIncomeSource,
 } from '../../../packages/logic/src/economy/nationIncome';
+import { resolvePassiveCityValue } from '../../../packages/logic/src/economy/cityDevelopment';
 import GuidePanel from './GuidePanel.vue';
 
 const rate = ref(20);
+const officers = ref(0);
 const bill = ref(100);
 const trust = ref(80);
 const supplied = ref(true);
@@ -35,7 +37,7 @@ const income = computed(() => {
     const args: Parameters<typeof getGoldIncome> = [
         { rate: rate.value },
         [city.value],
-        new Map<number, number>(),
+        new Map([[city.value.id, officers.value]]),
         null,
         1,
     ];
@@ -43,11 +45,22 @@ const income = computed(() => {
     const wall = getWallIncome(...args);
     return { gold: getGoldIncome(...args), rice: food + wall, food, wall };
 });
+// 수입은 현재 수치로 비교하고, 반기 변화는 한도 아래 상업과 민심만 별도로 보여 준다.
+const after = computed(() => {
+    const { commerce, commerceMax, trust } = city.value;
+    const base = Math.round(commerce * 0.99);
+    const adjustment = 20 - rate.value;
+    return {
+        commerce: resolvePassiveCityValue(base, commerceMax, base * (1 + adjustment / 200)),
+        trust: Math.min(100, Math.max(0, trust + adjustment)),
+    };
+});
 const generals = [{ dedication: 400 }, { dedication: 1600 }, { dedication: 4900 }];
 const need = computed(() => getOutcome(bill.value, generals));
 const fmt = (value: number) => value.toLocaleString('ko-KR');
 const reset = () => {
     rate.value = 20;
+    officers.value = 0;
     bill.value = 100;
     trust.value = 80;
     supplied.value = true;
@@ -57,10 +70,21 @@ const reset = () => {
 <template>
     <GuidePanel
         title="세율과 지급률 실험"
-        caption="한 도시의 수입과 장수 3명의 목표 봉급을 따로 계산합니다."
+        caption="주민 15만 명, 상업 6,000인 도시에서 장수 세 명이 일합니다."
         reset="초기화"
         @reset="reset"
     >
+        <div class="guide-actions" role="group" aria-label="세율 바로 선택">
+            <button
+                v-for="value in [17, 18, 20]"
+                :key="value"
+                type="button"
+                :aria-pressed="rate === value"
+                @click="rate = value"
+            >
+                {{ value }}%
+            </button>
+        </div>
         <div class="guide-grid">
             <label
                 >세율 {{ rate }}%
@@ -82,8 +106,16 @@ const reset = () => {
                 </select>
             </label>
         </div>
+        <label class="guide-label"
+            >임지에 있는 도시 관직자
+            <select v-model="officers">
+                <option v-for="count in [0, 1, 2, 3]" :key="count" :value="count">
+                    {{ count }}명 · 수입 {{ (1.05 ** count).toLocaleString('ko-KR', { maximumFractionDigits: 5 }) }}배
+                </option>
+            </select>
+        </label>
         <div class="guide-block" role="status">
-            <div class="guide-hint">이 도시에서 거두는 양</div>
+            <div class="guide-hint">현재 도시 수치로 계산한 세수</div>
             <div class="guide-grid">
                 <div class="money">
                     1월 금<strong>{{ fmt(income.gold) }}</strong>
@@ -93,6 +125,11 @@ const reset = () => {
                 </div>
             </div>
             <div class="guide-hint">쌀 수입 · 농업 {{ fmt(income.food) }} + 수비와 성벽 {{ fmt(income.wall) }}</div>
+            <div v-if="supplied" class="guide-status">
+                <strong>반기 정산 때 도시 변화</strong>
+                <div>상업 {{ fmt(city.commerce) }} → {{ fmt(after.commerce) }}</div>
+                <div>민심 {{ trust }} → {{ after.trust }}</div>
+            </div>
             <div class="guide-divider">
                 한 번에 지급할 목표 총액 <strong>{{ fmt(need) }}</strong>
                 <div class="guide-hint">
@@ -106,10 +143,13 @@ const reset = () => {
         <details>
             <summary>예시에 사용한 도시와 장수</summary>
             <div>
-                주민 15만 명, 농업 80%, 상업 60%, 치안 50%, 수비 4,500, 성벽 50%인 일반 도시입니다. 수도·관직·성향
-                보정은 없습니다.
+                농업 80%, 상업 60%, 치안 50%, 수비 4,500, 성벽 50%인 일반 도시입니다. 수도와 국가 성향 보정은 뺐습니다.
             </div>
-            <div>장수 세 명의 헌신은 각각 400, 1,600, 4,900입니다. 계산한 수입은 반올림해 기록하기 전의 값입니다.</div>
+            <div>장수의 헌신은 400, 1,600, 4,900입니다. 관직을 비워도 세 사람 모두 봉급을 받습니다.</div>
+            <div>
+                세율과 관직의 효과를 비교하기 위해 세수는 지금 수치로 고정해 계산합니다. 실제 정산에서는
+                인구·민심·내정치가 바뀐 뒤 세금을 걷습니다.
+            </div>
         </details>
     </GuidePanel>
 </template>

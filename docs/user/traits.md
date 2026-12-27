@@ -30,4 +30,4 @@ import collection from './.generated/traits.json'
 
 - [보병 특기](#war-보병)는 장수에게, [보병 병종](./troops.md#crew-1100)은 거느리는 병사에게 붙습니다. 병종을 바꿔도 장수의 특기가 같은 이름으로 바뀌지는 않습니다.
 - [비급](./equipment.md#books)은 일부 기수에서만 취급하는 도구입니다. 특기와 비슷한 이름의 고유품도 효과 수치가 다를 수 있으므로 장비 설명을 따로 읽으세요.
-- 도감에 나온 특기를 처음부터 전부 지정할 수 있는 것은 아닙니다. [성장·계승·빙의](./growth-and-inheritance.md)에서 선택 경로를 확인하세요.
+- 지정할 수 있는 전투 특기는 장수 생성 화면과 [다음 특기 예약](./growth-and-inheritance.md#special)에서 고릅니다.

@@ -2,13 +2,13 @@
 
 ## 환경과 ingress
 
-| 환경          | 공개 주소·prefix                               | 접속·연결 계약                                                                                  |
-| ------------- | ---------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| Ref           | `dev-sam-ref.hided.net`                        | 공개 서비스 종료(410). 작업공간의 loopback 비교 Ref와 별개입니다.                               |
-| 로컬 E2E      | `dev-sam-e2e.hided.net`                        | 외부 Caddy TLS → 개발 호스트 `172.30.1.54:14999` HTTP → Docker Caddy입니다.                     |
-| 공개 개발     | `dev-sam2026.hided.net`                        | `ssh serv`의 `core2026-dev-sam2026`/`hidche_ng_my`입니다. 로컬 E2E `14999`와 다른 호스트입니다. |
+| 환경          | 공개 주소·prefix                                              | 접속·연결 계약                                                                                  |
+| ------------- | ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Ref           | `dev-sam-ref.hided.net`                                       | 공개 서비스 종료(410). 작업공간의 loopback 비교 Ref와 별개입니다.                               |
+| 로컬 E2E      | `dev-sam-e2e.hided.net`                                       | 외부 Caddy TLS → 개발 호스트 `172.30.1.54:14999` HTTP → Docker Caddy입니다.                     |
+| 공개 개발     | `dev-sam2026.hided.net`                                       | `ssh serv`의 `core2026-dev-sam2026`/`hidche_ng_my`입니다. 로컬 E2E `14999`와 다른 호스트입니다. |
 | sam Core 운영 | `sam.hided.net`의 `/gateway/`, `/docs/`와 일곱 profile prefix | `ssh serv`의 `core2026-sam-production`/`hidche_core2026_my`입니다.                              |
-| sam PHP 게임  | `sam.hided.net/sam/`                           | 2026-10-10 종료(410). `sam_hided_net`의 게시판·위키·DB는 유지합니다.                            |
+| sam PHP 게임  | `sam.hided.net/sam/`                                          | 2026-10-10 종료(410). `sam_hided_net`의 게시판·위키·DB는 유지합니다.                            |
 
 `dev-sam2026.hided.net`과 `sam.hided.net` Core prefix는 같은 Git 구현을 사용할 수
 있지만 PostgreSQL, Redis, named volume, release queue와 active commit이 분리된
@@ -51,9 +51,8 @@ HTTP_PORT=14999
 | hwe     | `/hwe/`     |  `15014` | `15015` |
 
 표의 port는 Docker 내부 Caddy가 연결하는 frontend/API listener입니다. 외부
-Caddy가 이 port들에 직접 연결하지 않습니다. `kwe`, `pwe`, `twe`, `nya`,
-`pya`는 로컬 E2E에서 resource·profile 이름으로 사용할 수 있지만 활성 Caddy
-route가 아닙니다. `sam.hided.net`의 별도 운영 Core stack에는 이 다섯 profile도
+Caddy가 이 port들에 직접 연결하지 않습니다. 로컬 E2E는 `kwe`, `pwe`, `twe`, `nya`, `pya`를 resource·profile 이름으로만
+사용하고 이 경로를 Caddy에 등록하지 않습니다. `sam.hided.net`의 별도 운영 Core stack에는 이 다섯 profile도
 활성 prefix이므로 환경별 계약을 섞지 않습니다.
 
 Caddy는 prefix를 보존해 upstream에 전달합니다. 앱은 root 배포를 가정하지

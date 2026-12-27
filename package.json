@@ -46,7 +46,7 @@
         "test:e2e:main-records-live": "node tools/frontend-legacy-parity/run-main-records-live.mjs",
         "migrate:legacy": "pnpm --filter @sammo-ts/legacy-db-migration migrate",
         "docs:collect": "tsx --tsconfig tsconfig.paths.json tools/docs/guide/generate.ts",
-        "docs:test": "tsx --tsconfig tsconfig.paths.json --test tools/docs/guide/*.test.ts",
+        "docs:test": "tsx --tsconfig tsconfig.paths.json --test tools/docs/*.test.ts tools/docs/guide/*.test.ts",
         "docs:typecheck": "pnpm docs:collect && pnpm tsc7 -p tools/docs/guide/tsconfig.json && pnpm --filter @sammo-ts/game-frontend exec node ../../tools/vue-typecheck.mjs -p ../../docs/tsconfig.json --noEmit",
         "docs:generate": "pnpm docs:collect && node tools/docs/generate-command-reference.mjs",
         "docs:dev": "pnpm docs:generate && vitepress dev docs",

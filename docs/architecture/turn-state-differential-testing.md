@@ -3,11 +3,9 @@
 ## 목적
 
 차등 검증은 같은 입력과 seed에서 ref와 core2026의 판정, RNG 소비, 출력,
-상태 mutation과 persistence 순서를 비교합니다. 명령 이름이나 최종 성공 여부만
-같은 것은 호환성 근거가 아닙니다.
+상태 mutation과 persistence 순서를 비교합니다. 명령 이름과 성공 여부가 같아도 중간 상태가 다음 턴에 영향을 줍니다.
 
-이 비교는 차이를 검출하는 장치이지 모든 차이를 제품 결함으로 판정하는 장치가
-아닙니다. 대상 영역을 먼저 계승 계약, 의도적 제품 차이, 누락·회귀 또는 비교
+차이가 나오면 대상 영역을 계승 계약, 의도적 제품 차이, 누락·회귀 또는 비교
 불가로 분류합니다. Exact equality는 계승 계약에만 요구합니다. 밸런스 조정이나
 신규 규칙처럼 의도적으로 결과가 달라지는 영역은 목적·적용 버전·영향 필드·RNG와
 persistence 변화·migration 경계를 mapping/report에 기록하고, versioned fixture나
@@ -91,7 +89,7 @@ live Ref 명령·전투 차등 감사:
 pnpm test:integration:reference
 ```
 
-Ref runtime은 기본 Core acceptance의 필수 의존성이 아닙니다. 계승 계약 변경과
+기본 Core acceptance는 Ref runtime 없이 실행합니다. 계승 계약 변경과
 정기 감사에서만 live 비교를 실행하고, 독립한 Core 영역은 versioned Core fixture와
 불변조건을 권위값으로 사용합니다.
 
