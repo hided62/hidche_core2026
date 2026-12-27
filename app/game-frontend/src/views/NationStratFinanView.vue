@@ -183,9 +183,7 @@ onMounted(() => void loadStratFinan());
             >
                 {{ pageExitLabel }}
             </button>
-            <span />
             <strong>내무부</strong>
-            <span />
         </nav>
 
         <div v-if="error" class="feedback error" role="alert">{{ error }}</div>
@@ -490,10 +488,12 @@ onMounted(() => void loadStratFinan());
 .top-back-bar strong,
 .bottom-bar strong {
     grid-column: 3;
+    grid-row: 1;
     text-align: center;
 }
 .top-back-bar button {
     grid-column: 5;
+    grid-row: 1;
 }
 .top-back-bar .legacy-button {
     --legacy-button-height: 32px;
