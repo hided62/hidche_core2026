@@ -59,7 +59,7 @@ import CityDevelopmentDemo from './CityDevelopmentDemo.vue'
 
 <CityDevelopmentDemo />
 
-## 도시 한도를 넘겨 개발하기
+## 도시 한도를 넘겨 개발하기 {#over-limit}
 
 농지 개간·상업 투자·치안 강화·정착 장려·수비 강화·성벽 보수는 도시가 한도에
 도달한 뒤에도 실행할 수 있습니다. 한도까지는 평소대로 오르고, 남은 증가량은
@@ -67,7 +67,7 @@ import CityDevelopmentDemo from './CityDevelopmentDemo.vue'
 20을 채운 뒤 나머지 80의 1/4인 20이 더해져 4020이 됩니다. 비용과 장수 보상은
 그대로입니다. 민심과 국가 기술에는 각각 기존 규칙이 적용됩니다.
 
-1월에 금을, 7월에 쌀을 거둔 뒤 [한도를 넘은 수치가 줄어듭니다](./economy-and-diplomacy.md#도시-한도를-넘은-수치의-정산).
+1월에 금을, 7월에 쌀을 거둔 뒤 [한도를 넘은 수치가 줄어듭니다](./economy-and-diplomacy.md#over-limit-adjustment).
 증축과 감축은 현재 수치를 그대로 두고 한도를 바꿉니다. 증축으로 한도 안에
 들어온 부분은 다음 정산에서 초과분으로 계산하지 않습니다.
 

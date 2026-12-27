@@ -53,7 +53,7 @@ import collection from './.generated/commands-and-timing.json'
 - 해당 도시가 보급 상태인지
 - 필요한 금·쌀과 능력·병력이 있는지
 
-도시의 여섯 개발 수치는 한도에 도달해도 [직접 내정](./general-and-city.md#도시-한도를-넘겨-개발하기)을
+도시의 여섯 개발 수치는 한도에 도달해도 [직접 내정](./general-and-city.md#over-limit)을
 계속할 수 있습니다. 한도를 넘는 증가량만 1/4로 줄어듭니다.
 
 ### 병력이 있을 때

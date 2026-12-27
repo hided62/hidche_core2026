@@ -103,7 +103,7 @@
 | 살상률·교환비  | 적에게 준 병력 손실과 내가 입은 손실을 비교하는 지표·표현. 승률과 다름 |
 
 [전쟁 안내](./war-and-orders.md)에서 예턴 조합과 수비를, [지도 안내](./map-and-supply.md)에서 보급과 땅따를 살펴보세요.
-[불가침·선포·개전·종전](./economy-and-diplomacy.md#불가침·선포·개전·종전)은 외교 안내에 정리했습니다.
+[불가침·선포·개전·종전](./economy-and-diplomacy.md#diplomacy)은 외교 안내에 정리했습니다.
 
 [70기 전쟁 회고](https://sam.hided.net/xe/community/47834)는
 양파·발령·다굴·전쟁 금지·필즉의 사용 맥락을,
