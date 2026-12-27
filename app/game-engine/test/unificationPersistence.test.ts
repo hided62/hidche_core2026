@@ -198,6 +198,12 @@ describe('persistUnificationFinalization', () => {
     });
 
     it('uses one supplied transaction for absolute inheritance and archive writes', async () => {
+        const world = buildWorld();
+        const member = world.getGeneralById(1)!;
+        const otherIds = [8, 7, 6, 5, 4, 3, 2];
+        for (const id of otherIds) {
+            world.addGeneral({ ...member, id, name: `장수${id}`, userId: null, npcState: 2, officerLevel: 1 });
+        }
         const inheritanceUpsert = vi.fn().mockResolvedValue({});
         const inheritanceResultCreate = vi.fn().mockResolvedValue({});
         const inheritanceLogCreate = vi.fn().mockResolvedValue({});
@@ -227,6 +233,11 @@ describe('persistUnificationFinalization', () => {
             rankData: {
                 update: missingRecordUpdate,
                 findMany: vi.fn().mockResolvedValue([
+                    // DB가 동점자를 역순으로 돌려줘도 인사부의 오호장군·건안칠자 순서와 같아야 한다.
+                    ...otherIds.flatMap((generalId) => [
+                        { generalId, type: 'killnum', value: generalId === 8 ? 10 : 9 },
+                        { generalId, type: 'firenum', value: 4 },
+                    ]),
                     { generalId: 1, type: 'warnum', value: 15 },
                     { generalId: 1, type: 'killnum', value: 9 },
                     { generalId: 1, type: 'deathnum', value: 6 },
@@ -268,7 +279,7 @@ describe('persistUnificationFinalization', () => {
             oldGeneral: { update: missingRecordUpdate, upsert: oldGeneralUpsert },
             emperor: { create: emperorCreate },
         });
-        await expect(persistUnificationFinalization(transaction, input, buildWorld())).resolves.toEqual({
+        await expect(persistUnificationFinalization(transaction, input, world)).resolves.toEqual({
             status: 'APPLIED',
             generationKey: input.generationKey,
             messageMailboxes: [],
@@ -323,6 +334,8 @@ describe('persistUnificationFinalization', () => {
             expect.objectContaining({
                 data: expect.objectContaining({
                     phase: '테스트2기',
+                    tiger: '장수8【10】, 통일장수【9】, 장수2【9】, 장수3【9】, 장수4【9】',
+                    eagle: '통일장수【4】, 장수2【4】, 장수3【4】, 장수4【4】, 장수5【4】, 장수6【4】, 장수7【4】',
                     aux: { winnerNationId: 1, generationKey: input.generationKey },
                 }),
             })

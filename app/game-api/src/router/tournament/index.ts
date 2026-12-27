@@ -280,7 +280,8 @@ export const tournamentRouter = router({
             tournamentRankTypes.map((prefix) =>
                 ctx.db.rankData.findMany({
                     where: { type: `${prefix}g` },
-                    orderBy: { value: 'desc' },
+                    // Ref의 점수 상위 40명 경계에서 동점이면 저장·갱신 순서에 의존하지 않는다.
+                    orderBy: [{ value: 'desc' }, { generalId: 'asc' }],
                     take: 40,
                     select: { generalId: true },
                 })
@@ -355,7 +356,8 @@ export const tournamentRouter = router({
                         rhs.games - lhs.games ||
                         rhs.win - lhs.win ||
                         rhs.draw - lhs.draw ||
-                        lhs.lose - rhs.lose
+                        lhs.lose - rhs.lose ||
+                        lhs.generalId - rhs.generalId
                 )
                 .slice(0, 30)
                 .map((entry, index) => ({ rank: index + 1, ...entry }));

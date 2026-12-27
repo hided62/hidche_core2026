@@ -831,6 +831,34 @@ describe('tournament router permissions and mutations', () => {
         await expect(generalLessCaller.tournament.getRankings()).rejects.toMatchObject({ code: 'NOT_FOUND' });
     });
 
+    it('breaks tied tournament scores consistently at the 40-candidate and 30-place boundaries', async () => {
+        const generals = Array.from({ length: 40 }, (_, index) => buildGeneral(40 - index, `user-${40 - index}`));
+        const ctx = buildContext({
+            redis: new MemoryRedis(),
+            transport: new TournamentTransport(),
+            generals,
+            userId: 'user-1',
+            rankRows: [
+                ...generals.map(({ id }) => ({ generalId: id, type: 'ttg', value: 0 })),
+                { generalId: 40, type: 'ttw', value: 1 },
+            ],
+        });
+        const findRanks = vi.spyOn(ctx.db.rankData, 'findMany');
+        const sections = await appRouter.createCaller(ctx).tournament.getRankings();
+        for (const { prefix } of sections) {
+            expect(findRanks).toHaveBeenCalledWith({
+                where: { type: `${prefix}g` },
+                orderBy: [{ value: 'desc' }, { generalId: 'asc' }],
+                take: 40,
+                select: { generalId: true },
+            });
+        }
+        expect(sections[0]?.entries.map(({ generalId }) => generalId)).toEqual([
+            40,
+            ...Array.from({ length: 29 }, (_, index) => index + 1),
+        ]);
+    });
+
     it('joins current dedicated icon metadata to the public tournament snapshot', async () => {
         const redis = new MemoryRedis();
         const transport = new TournamentTransport();
