@@ -4,6 +4,7 @@ import {
     parseSessionRevocationWatermark,
     SessionRevocationCommandBudget,
 } from '@sammo-ts/common/auth/sessionRevocation';
+import { createBatchLookup } from '../services/batchLookup.js';
 
 export interface GatewayUserFlushEvent {
     userId: string;
@@ -44,6 +45,10 @@ interface RevocationRedisClient {
     withAbortSignal?(signal: AbortSignal): RevocationRedisClient;
 }
 
+// HTTP와 SSE는 별도 묶음을 쓴다. 한쪽의 동시 갱신이 다른 쪽의 대기 자리를 차지하지 않는다.
+// 한 묶음의 사용자 수와 전체 대기 요청 수를 모두 제한하며, 같은 사용자의 여러 요청도 각각 센다.
+const MAX_PENDING_PER_READER = 512;
+
 /** Pub/sub accelerates closure; Redis is checked again at every authorization boundary. */
 export class RedisFlushStore implements FlushStore {
     private readonly local = new Map<string, Date>();
@@ -66,20 +71,50 @@ export class RedisFlushStore implements FlushStore {
             throw new Error('Gateway session revocation must be initialized before game API startup.');
     }
 
-    async getFlushedAt(userId: string): Promise<Date | null> {
+    private async readWatermarks(userIds: readonly string[]) {
         const values = await this.commands.run(() =>
             this.commandClient().mGet([
                 buildSessionRevocationBaselineKey(this.channel),
-                buildUserSessionRevocationKey(this.channel, userId),
+                ...userIds.map((id) => buildUserSessionRevocationKey(this.channel, id)),
             ])
         );
-        if (values.length !== 2) throw new Error('Session revocation storage is unavailable.');
+        if (values.length !== userIds.length + 1) throw new Error('Session revocation storage is unavailable.');
         const baseline = parseSessionRevocationWatermark(values[0]!);
         if (!baseline) throw new Error('Session revocation storage is unavailable.');
-        const persisted = parseSessionRevocationWatermark(values[1]!);
-        return new Date(
-            Math.max(baseline.getTime(), persisted?.getTime() ?? 0, this.local.get(userId)?.getTime() ?? 0)
-        );
+        return { baseline: baseline.getTime(), values };
+    }
+
+    private resolveWatermark(userId: string, baseline: number, raw: string | null): Date {
+        const persisted = parseSessionRevocationWatermark(raw);
+        return new Date(Math.max(baseline, persisted?.getTime() ?? 0, this.local.get(userId)?.getTime() ?? 0));
+    }
+
+    async getFlushedAt(userId: string): Promise<Date> {
+        const { baseline, values } = await this.readWatermarks([userId]);
+        return this.resolveWatermark(userId, baseline, values[1]!);
+    }
+
+    // 각 reader의 MGET도 공통 명령 예산과 timeout을 거친다. 응답을 받은 뒤
+    // 사용자별로 값을 검증하고 그 사이 도착한 로컬 회수 시각까지 반영한다.
+    createBatchedReader(): Pick<FlushStore, 'getFlushedAt'> {
+        let waiting = 0;
+        const lookup = createBatchLookup(async (ids) => {
+            const { baseline, values } = await this.readWatermarks(ids);
+            return new Map(ids.map((id, index) => [id, { baseline, raw: values[index + 1]! }]));
+        });
+        return {
+            getFlushedAt: async (id) => {
+                if (waiting >= MAX_PENDING_PER_READER) throw new Error('Session revocation storage is unavailable.');
+                waiting++;
+                try {
+                    const row = await lookup(id);
+                    if (!row) throw new Error('Session revocation storage is unavailable.');
+                    return this.resolveWatermark(id, row.baseline, row.raw);
+                } finally {
+                    waiting--;
+                }
+            },
+        };
     }
 
     applyFlush(event: GatewayUserFlushEvent): void {

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { GameSessionTokenPayload } from '@sammo-ts/common/auth/gameToken';
 
-import { RedisAccessTokenStore } from '../src/auth/accessTokenStore.js';
+import { createRealtimeTokenReader, RedisAccessTokenStore } from '../src/auth/accessTokenStore.js';
 
 describe('RedisAccessTokenStore.revoke', () => {
     it('deletes only a profile-scoped game access token key', async () => {
@@ -99,5 +99,52 @@ describe('RedisAccessTokenStore.issueFromGateway', () => {
         expect([...keys].filter((key) => key.includes(':access:'))).toHaveLength(1);
         expect([...keys].filter((key) => key.includes(':gateway-used:'))).toHaveLength(1);
         await expect(store.issueFromGateway(payload)).resolves.toBe('ALREADY_USED');
+    });
+});
+
+describe('realtime game access tokens', () => {
+    const active: GameSessionTokenPayload = {
+        version: 1,
+        sessionId: 'fixture',
+        profile: 'che:default',
+        issuedAt: '2026-01-01T00:00:00.000Z',
+        expiresAt: '2099-01-01T01:00:00.000Z',
+        user: { id: 'user', username: 'tester', displayName: '장수', roles: [] },
+        sanctions: {},
+    };
+
+    it('deduplicates keys, validates each result, and re-reads revoked tokens before the next write', async () => {
+        const mGet = vi
+            .fn(async (_keys: string[]): Promise<(string | null)[]> => [null])
+            .mockResolvedValueOnce([
+                JSON.stringify(active),
+                '{',
+                JSON.stringify({ ...active, expiresAt: '2000-01-01T00:00:00.000Z' }),
+                null,
+            ]);
+        const { get } = createRealtimeTokenReader({ mGet }, active.profile);
+        const [one, two, ...invalid] = await Promise.all(
+            ['ga_a', 'ga_a', 'ga_bad', 'ga_old', 'ga_none', 'invalid'].map(get)
+        );
+        expect(one?.sessionId).toBe(active.sessionId);
+        expect(two).toEqual(one);
+        expect(two).not.toBe(one);
+        expect(invalid).toEqual([null, null, null, null]);
+        expect(mGet.mock.calls).toEqual([
+            [['ga_a', 'ga_bad', 'ga_old', 'ga_none'].map((token) => `sammo:game:access:che:default:${token}`)],
+        ]);
+        expect(await get('ga_a')).toBeNull();
+        expect(mGet).toHaveBeenCalledTimes(2);
+    });
+
+    it('fails closed on truncated or failed Redis responses and retries with a fresh batch', async () => {
+        const mGet = vi
+            .fn(async (_keys: string[]) => [JSON.stringify(active)])
+            .mockRejectedValueOnce(new Error('offline'));
+        const { get } = createRealtimeTokenReader({ mGet }, active.profile);
+        await expect(get('ga_a')).rejects.toThrow('offline');
+        const short = await Promise.allSettled([get('ga_a'), get('ga_b')]);
+        expect(short.map((row) => row.status)).toEqual(['rejected', 'rejected']);
+        expect((await get('ga_a'))?.sessionId).toBe(active.sessionId);
     });
 });

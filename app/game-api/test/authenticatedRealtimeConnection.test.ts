@@ -29,6 +29,40 @@ const fixture = (resolve: () => Promise<GameSessionTokenPayload | null>, auth = 
 afterEach(() => vi.useRealTimers());
 
 describe('authenticated realtime connection', () => {
+    it('matches queued events against the new subscription and reauthorizes each matching frame twice', async () => {
+        const auth = payload();
+        const resolve = vi.fn(async () => auth);
+        const { connection, frames } = fixture(resolve, auth);
+        let nation = 1;
+        connection.enqueue(async () => {
+            nation = 2;
+            return 'move';
+        });
+        const oldNation = vi.fn(async () => 'old');
+        connection.enqueue(oldNation, () => nation === 1);
+        connection.enqueue(
+            async () => 'new',
+            () => nation === 2
+        );
+        await connection.whenIdle();
+        expect(oldNation).not.toHaveBeenCalled();
+        expect(frames).toEqual(['move', 'new']);
+        expect(resolve).toHaveBeenCalledTimes(4);
+        connection.close();
+    });
+
+    it('still closes before any matching work when a token is revoked between queued events', async () => {
+        const auth = payload();
+        const { connection, frames } = fixture(async () => null, auth);
+        const work = vi.fn(async () => 'private');
+        connection.enqueue(work, () => false);
+        connection.enqueue(work, () => true);
+        await connection.whenIdle();
+        expect(work).not.toHaveBeenCalled();
+        expect(connection.closed).toBe(true);
+        expect(frames).toEqual([]);
+    });
+
     it('does not forward an in-flight result after the token is revoked during its work', async () => {
         const auth = payload();
         let current: GameSessionTokenPayload | null = auth;

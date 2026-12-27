@@ -5,6 +5,7 @@ import { createEmptyRealtimeReadModelChanges, type RealtimeEvent } from '@sammo-
 import { MESSAGE_MAILBOX_NATIONAL_BASE } from '@sammo-ts/logic';
 
 import {
+    matchesRealtimeViewer,
     shouldForwardRealtimeEvent,
     shouldReloadRealtimeViewerIdentity,
     toPublicRealtimeEvent as convertPublicRealtimeEvent,
@@ -24,6 +25,40 @@ const turnEvent = (changes = createEmptyRealtimeReadModelChanges()): RealtimeEve
 });
 
 describe('public realtime event privacy boundary', () => {
+    it('only filters read-model events that neither change the identity nor invalidate a visible slice', () => {
+        const empty = createEmptyRealtimeReadModelChanges();
+        const variations = [
+            {},
+            { generalIds: [99], reservedGeneralIds: [99], recordGeneralIds: [99] },
+            { generalIds: [7] },
+            { nationIds: [2] },
+            { cityIds: [8] },
+            { mapGeneralIds: [7] },
+            { lobbyGeneralIds: [7] },
+            { recordGeneralIds: [7] },
+            { frontStatusActorIds: [7] },
+            { frontStatusGeneralIds: [99] },
+            { worldChanged: true },
+            { globalRecordsChanged: true },
+        ];
+        for (const delta of variations) {
+            const changes = { ...empty, ...delta };
+            const events: RealtimeEvent[] = [
+                turnEvent(changes),
+                { type: 'readModelChanged', changes, at: '2026-08-12T12:34:56.789Z', revision: 4 },
+            ];
+            for (const event of events) {
+                expect(matchesRealtimeViewer(event, viewer)).toBe(
+                    shouldReloadRealtimeViewerIdentity(event, viewer) || toPublicRealtimeEvent(event, [viewer]) !== null
+                );
+            }
+        }
+        expect(matchesRealtimeViewer(turnEvent({ ...empty, generalIds: [99] }), viewer)).toBe(false);
+        expect(matchesRealtimeViewer({ type: 'messagesChanged', mailboxes: [7] }, viewer)).toBe(true);
+        expect(matchesRealtimeViewer({ type: 'tournamentChanged' }, viewer)).toBe(true);
+        expect(matchesRealtimeViewer({ type: 'turnCompleted', at: 'now', lastTurnTime: 'turn' }, viewer)).toBe(true);
+    });
+
     it('suppresses clock-only and unrelated private general turns', () => {
         expect(toPublicRealtimeEvent(turnEvent(), [viewer])).toBeNull();
         expect(

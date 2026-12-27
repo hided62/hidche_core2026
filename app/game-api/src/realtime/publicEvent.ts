@@ -10,15 +10,7 @@ import {
 } from '@sammo-ts/common';
 import { MESSAGE_MAILBOX_NATIONAL_BASE, MESSAGE_MAILBOX_PUBLIC } from '@sammo-ts/logic';
 
-const uniqueIdentities = (identities: readonly RealtimeViewerIdentity[]): RealtimeViewerIdentity[] => {
-    const seen = new Set<string>();
-    return identities.filter((identity) => {
-        const key = `${identity.generalId ?? ''}:${identity.cityId ?? ''}:${identity.nationId ?? ''}:${identity.canReadDiplomacy}`;
-        if (seen.has(key)) return false;
-        seen.add(key);
-        return true;
-    });
-};
+const anonymous: RealtimeViewerIdentity = { generalId: null, cityId: null, nationId: null };
 
 const isMailboxRelevant = (mailbox: number, identity: RealtimeViewerIdentity): boolean =>
     mailbox === MESSAGE_MAILBOX_PUBLIC ||
@@ -45,15 +37,26 @@ export const shouldReloadRealtimeViewerIdentity = (event: RealtimeEvent, identit
     if (!changes) return false;
     const generalId = identity.generalId;
     if (identity.nationId !== null && changes.nationIds.includes(identity.nationId)) return true;
-    return [
-        changes.generalIds,
-        changes.mapGeneralIds ?? changes.generalIds,
-        changes.frontStatusGeneralIds ?? [],
-        changes.frontStatusActorIds ?? [],
-        changes.lobbyGeneralIds ?? changes.generalIds,
-        changes.reservedGeneralIds,
-        changes.recordGeneralIds,
-    ].some((ids) => ids.includes(generalId));
+    return (
+        changes.generalIds.includes(generalId) ||
+        changes.mapGeneralIds?.includes(generalId) ||
+        changes.frontStatusGeneralIds?.includes(generalId) ||
+        changes.frontStatusActorIds?.includes(generalId) ||
+        changes.lobbyGeneralIds?.includes(generalId) ||
+        changes.reservedGeneralIds.includes(generalId) ||
+        changes.recordGeneralIds.includes(generalId)
+    );
+};
+
+// 구독 범위만 판정한다. 장수나 소속을 다시 읽을 가능성이 있으면 이전 범위만으로
+// 제외하지 않는다. 메시지·대회와 변경 내역 없는 구버전 신호는 기존 변환기를 거친다.
+export const matchesRealtimeViewer = (event: RealtimeEvent, identity: RealtimeViewerIdentity): boolean => {
+    const changes = eventChanges(event);
+    return (
+        !changes ||
+        shouldReloadRealtimeViewerIdentity(event, identity) ||
+        hasRealtimeReadModelInvalidation(resolveRealtimeReadModelInvalidation(changes, identity))
+    );
 };
 
 /**
@@ -66,9 +69,7 @@ export const toPublicRealtimeEvent = (
     identities: readonly RealtimeViewerIdentity[],
     createRefreshGrant: () => string
 ): PublicRealtimeEvent | null => {
-    const viewers = uniqueIdentities(
-        identities.length > 0 ? identities : [{ generalId: null, cityId: null, nationId: null }]
-    );
+    const viewers = identities.length > 0 ? identities : [anonymous];
     if (event.type === 'messageCreated' || event.type === 'messagesChanged') {
         const mailboxes =
             event.type === 'messageCreated' ? (event.msgType === 'diplomacy' ? [] : [event.mailbox]) : event.mailboxes;
@@ -129,9 +130,19 @@ export const toPublicRealtimeEvent = (
 
     const changes = eventChanges(event);
     if (!changes) return null;
-    const invalidation = viewers
-        .map((identity) => resolveRealtimeReadModelInvalidation(changes, identity))
-        .reduce(mergeRealtimeReadModelInvalidations);
+    // Reloading often yields the same IDs. Read-model flags depend only on these
+    // IDs, while mailbox permission above is evaluated for each identity.
+    const first = viewers[0]!;
+    let invalidation = resolveRealtimeReadModelInvalidation(changes, first);
+    for (let index = 1; index < viewers.length; index++) {
+        const next = viewers[index]!;
+        if (next.generalId === first.generalId && next.cityId === first.cityId && next.nationId === first.nationId)
+            continue;
+        invalidation = mergeRealtimeReadModelInvalidations(
+            invalidation,
+            resolveRealtimeReadModelInvalidation(changes, next)
+        );
+    }
     if (!hasRealtimeReadModelInvalidation(invalidation)) return null;
     return { type: 'readModelInvalidated', invalidation, refreshGrant: createRefreshGrant() };
 };

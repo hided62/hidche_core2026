@@ -1,8 +1,14 @@
 import sharp from 'sharp';
-import { buildGameEventChannel } from '@sammo-ts/common';
+import {
+    asRecord,
+    buildGameEventChannel,
+    createEmptyRealtimeReadModelChanges,
+    type PublicRealtimeEvent,
+    type RealtimeEvent,
+} from '@sammo-ts/common';
+import { MESSAGE_MAILBOX_NATIONAL_BASE } from '@sammo-ts/logic';
 import { createHash } from 'node:crypto';
 import { projectCurrentGeneral } from '../src/router/playAudit/projection.js';
-import { asRecord } from '@sammo-ts/common';
 import fs from 'node:fs/promises';
 import { createServer, type Server as HttpServer } from 'node:http';
 import os from 'node:os';
@@ -3631,6 +3637,146 @@ integration('game API security over HTTP transport', () => {
         return { abort, reader };
     };
 
+    it('SSE keeps each viewer’s old and new scope, then uses the new permission for the next queued frame', async () => {
+        const oldNation = 99221;
+        const newNation = 99222;
+        const actorToken = await createAccessToken('scope-move', {});
+        const peerToken = await createAccessToken('scope-peer', {}, sameNationUserId);
+        const channel = buildGameEventChannel(server!.config.profileName);
+        const publish = (event: RealtimeEvent) => redis!.client.publish(channel, JSON.stringify(event));
+        const streams: Awaited<ReturnType<typeof openRealtime>>[] = [];
+        const readEvents = async (stream: (typeof streams)[number], count: number) => {
+            const decoder = new TextDecoder();
+            let buffer = '';
+            const events: PublicRealtimeEvent[] = [];
+            while (events.length < count) {
+                const { done, value } = await stream.reader.read();
+                if (done) throw new Error('SSE disconnected before all expected frames arrived');
+                buffer += decoder.decode(value, { stream: true });
+                const frames = buffer.split('\n\n');
+                buffer = frames.pop()!;
+                for (const frame of frames) {
+                    if (frame.startsWith('event: ping')) continue;
+                    const data = frame.split('\n').find((line) => line.startsWith('data: '));
+                    if (!data) throw new Error('Missing SSE data');
+                    events.push(JSON.parse(data.slice(6)) as PublicRealtimeEvent);
+                }
+            }
+            return events;
+        };
+        try {
+            await db.nation.createMany({
+                data: [oldNation, newNation].map((id) => ({ id, name: '갱신 확인', color: '#112233' })),
+            });
+            await db.general.updateMany({
+                where: { id: { in: [generalId, sameNationGeneralId] } },
+                data: { nationId: oldNation },
+            });
+            const actor = await openRealtime(actorToken);
+            streams.push(actor);
+            const peer = await openRealtime(peerToken);
+            streams.push(peer);
+            await db.general.update({ where: { id: generalId }, data: { nationId: newNation } });
+            await db.general.update({
+                where: { id: sameNationGeneralId },
+                data: { nationId: newNation, officerLevel: 12, penalty: { noChief: true } },
+            });
+            await publish({
+                type: 'readModelChanged',
+                at: '2026-01-01T00:00:00Z',
+                revision: 1,
+                changes: {
+                    ...createEmptyRealtimeReadModelChanges(),
+                    generalIds: [generalId, sameNationGeneralId],
+                    frontStatusNationIds: [oldNation],
+                    recordGeneralIds: [sameNationGeneralId],
+                },
+            });
+            // The two updates surround a marker. Only the new nation's front may be
+            // delivered, even if both arrived before the first identity query completed.
+            const publishFront = (nationId: number, revision: number) =>
+                publish({
+                    type: 'readModelChanged',
+                    at: '2026-01-01T00:00:00Z',
+                    revision,
+                    changes: { ...createEmptyRealtimeReadModelChanges(), frontStatusNationIds: [nationId] },
+                });
+            await publishFront(oldNation, 2);
+            await publish({ type: 'tournamentChanged' });
+            await publishFront(newNation, 3);
+            await publish({
+                type: 'messagesChanged',
+                mailboxes: [],
+                diplomacyMailboxes: [MESSAGE_MAILBOX_NATIONAL_BASE + newNation],
+            });
+            await publish({ type: 'tournamentChanged' });
+            const [ownerEvents, peerEvents] = await Promise.all([readEvents(actor, 5), readEvents(peer, 4)]);
+            expect(ownerEvents.map(({ type }) => type)).toEqual([
+                'readModelInvalidated',
+                'readModelInvalidated',
+                'readModelInvalidated',
+                'messagesInvalidated',
+                'readModelInvalidated',
+            ]);
+            expect(peerEvents.map(({ type }) => type)).toEqual(Array(4).fill('readModelInvalidated'));
+            for (const events of [ownerEvents, peerEvents]) {
+                const first = events[0]!;
+                expect(first.type === 'readModelInvalidated' && first.invalidation.frontStatus).toBe(true);
+                expect(first.type === 'readModelInvalidated' && first.invalidation.records).toBe(events === peerEvents);
+                const marker = events[1]!;
+                expect(marker.type === 'readModelInvalidated' && marker.invalidation.tournament).toBe(true);
+                const front = events[2]!;
+                expect(front.type === 'readModelInvalidated' && front.invalidation.frontStatus).toBe(true);
+                const last = events[events.length - 1]!;
+                expect(last.type === 'readModelInvalidated' && last.invalidation.tournament).toBe(true);
+            }
+            const grants = [...ownerEvents, ...peerEvents].map(({ refreshGrant }) => refreshGrant);
+            expect(grants.every(Boolean)).toBe(true);
+            expect(new Set(grants).size).toBe(9);
+        } finally {
+            for (const stream of streams) stream.abort.abort();
+            await Promise.all([accessTokenStore.revoke(actorToken), accessTokenStore.revoke(peerToken)]);
+            await db.general.updateMany({
+                where: { id: { in: [generalId, sameNationGeneralId] } },
+                data: { nationId: ownerNationId, penalty: {} },
+            });
+            await db.general.update({ where: { id: sameNationGeneralId }, data: { officerLevel: 5 } });
+            await db.nation.deleteMany({ where: { id: { in: [oldNation, newNation] } } });
+        }
+    });
+
+    it('SSE revalidates more viewers than the Redis command budget and closes only the revoked viewer', async () => {
+        const users = Array.from({ length: 72 }, (_, index) => `fanout-${process.pid}-${index}`);
+        const tokens = await Promise.all(users.map((user) => createAccessToken(user, {}, user)));
+        const streams: Awaited<ReturnType<typeof openRealtime>>[] = [];
+        const revokedIndex = 17;
+        const key = `${redisPrefix}:flush:revocation:v1:user:${users[revokedIndex]}`;
+        try {
+            // Stay below the separate opening limit. All live streams receive the same event at once.
+            for (let index = 0; index < tokens.length; index += 12) {
+                streams.push(...(await Promise.all(tokens.slice(index, index + 12).map(openRealtime))));
+            }
+            await redis!.client.set(key, String(Date.now()));
+            await redis!.client.publish(
+                buildGameEventChannel(profileName),
+                JSON.stringify({ type: 'tournamentChanged' })
+            );
+            const results = await Promise.all(streams.map(({ reader }) => reader.read()));
+            for (const [index, result] of results.entries()) {
+                if (index === revokedIndex) {
+                    expect(result.done).toBe(true);
+                    continue;
+                }
+                expect(result.done).toBe(false);
+                expect(new TextDecoder().decode(result.value)).toContain('event: readModelInvalidated');
+            }
+        } finally {
+            for (const stream of streams) stream.abort.abort();
+            await redis!.client.del(key);
+            await Promise.all(tokens.map((token) => accessTokenStore.revoke(token)));
+        }
+    }, 30_000);
+
     it('SSE limits simultaneous openings for one authenticated user', async () => {
         const actor = `security-http-sse-concurrent-${process.pid}`;
         const token = await createAccessToken('sse-concurrent', {}, actor);
@@ -3932,6 +4078,31 @@ integration('game API security over HTTP transport', () => {
             await accessTokenStore.revoke(created.accessToken);
         }
     });
+
+    it('keeps concurrent HTTP refreshes isolated when one user was revoked and another watermark is corrupt', async () => {
+        const users = Array.from({ length: 300 }, (_, index) => `refresh-${process.pid}-${index}`);
+        const tokens = await Promise.all(users.map((id) => createAccessToken(id, {}, id)));
+        const key = (index: number) => `${redisPrefix}:flush:revocation:v1:user:${users[index]}`;
+        try {
+            const refresh = () => Promise.all(tokens.map((accessToken) => requestTrpc('auth.status', { accessToken })));
+            const initial = await refresh();
+            expect(initial.map(({ response }) => response.status).filter((status) => status !== 200)).toEqual([]);
+            await redis!.client.set(key(3), String(Date.now()));
+            await redis!.client.set(key(11), 'invalid');
+            const results = await refresh();
+            for (const [index, { response, body }] of results.entries()) {
+                if (index === 3 || index === 11) {
+                    expect(response.status).toBe(index === 3 ? 401 : 503);
+                    continue;
+                }
+                expect(response.status).toBe(200);
+                expect(body).toMatchObject({ result: { data: { userId: users[index] } } });
+            }
+        } finally {
+            await redis!.client.del([key(3), key(11)]);
+            await Promise.all(tokens.map((token) => accessTokenStore.revoke(token)));
+        }
+    }, 30_000);
 
     it('rejects access using persisted revocation state without any pubsub delivery', async () => {
         const actor = `security-http-durable-missed-${process.pid}`;

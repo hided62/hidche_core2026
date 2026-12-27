@@ -53,7 +53,10 @@ export class AuthenticatedRealtimeConnection {
         return current;
     }
 
-    enqueue(work: (auth: GameSessionTokenPayload) => Promise<string | null>): void {
+    enqueue(
+        work: (auth: GameSessionTokenPayload) => Promise<string | null>,
+        matchesSubscription?: () => boolean
+    ): void {
         if (this.ended) return;
         if (this.pending >= MAX_PENDING_FRAMES || this.response.writableLength > MAX_BUFFER_BYTES) {
             this.close();
@@ -62,6 +65,9 @@ export class AuthenticatedRealtimeConnection {
         this.pending += 1;
         this.queue = this.queue
             .then(async () => {
+                // 앞선 프레임이 장수·소속을 바꿀 수 있다. 순서가 왔을 때 메모리의 구독 범위만
+                // 판정한다. DB 조회·증표 발급 등 실제 작업과 전송은 각각 재인증 뒤에 수행한다.
+                if (this.ended || (matchesSubscription && !matchesSubscription())) return;
                 const current = await this.currentAuth();
                 if (!current) return;
                 const frame = await work(current);

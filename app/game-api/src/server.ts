@@ -4,14 +4,8 @@ import cors from '@fastify/cors';
 import fastifyStatic from '@fastify/static';
 import path from 'path';
 import fs from 'node:fs/promises';
-import { TRPCError } from '@trpc/server';
 import { fastifyTRPCPlugin } from '@trpc/server/adapters/fastify';
-import {
-    buildGameEventChannel,
-    REALTIME_ACCESS_GRANT_HEADER,
-    trpcJsonBodyHttpServerOptions,
-    type RealtimeViewerIdentity,
-} from '@sammo-ts/common';
+import { buildGameEventChannel, REALTIME_ACCESS_GRANT_HEADER, trpcJsonBodyHttpServerOptions } from '@sammo-ts/common';
 import type { GameSessionTokenPayload } from '@sammo-ts/common/auth/gameToken';
 import {
     createGamePostgresConnector,
@@ -23,8 +17,9 @@ import {
 import { resolveGameApiConfigFromEnv } from './config.js';
 import { createGameApiContext, type DatabaseClient as _DatabaseClient } from './context.js';
 import { DatabaseTurnDaemonTransport } from './daemon/databaseTransport.js';
-import { RedisFlushStore, RedisGatewayFlushSubscriber, type FlushStore } from './auth/flushStore.js';
-import { RedisAccessTokenStore } from './auth/accessTokenStore.js';
+import { RedisFlushStore, RedisGatewayFlushSubscriber } from './auth/flushStore.js';
+import { createRealtimeTokenReader, RedisAccessTokenStore } from './auth/accessTokenStore.js';
+import { createSessionReader } from './auth/sessionReader.js';
 import {
     consumeRealtimeAccessGrantHeader,
     createRealtimeAccessGrant,
@@ -39,11 +34,12 @@ import { AuthenticatedRealtimeConnection } from './realtime/authenticatedConnect
 import { RealtimeConnectionAdmission } from './realtime/connectionAdmission.js';
 import { formatSseFrame } from './realtime/sse.js';
 import {
+    matchesRealtimeViewer,
     shouldForwardRealtimeEvent,
     shouldReloadRealtimeViewerIdentity,
     toPublicRealtimeEvent,
 } from './realtime/publicEvent.js';
-import { resolveNationPermission } from './router/nation/shared.js';
+import { createRealtimeViewerLoader, queryRealtimeViewers } from './realtime/viewerIdentity.js';
 import { GatewayHttpAccountIconSource } from './auth/accountIconSource.js';
 import { GatewayHttpProfileStatusSource } from './auth/profileStatusSource.js';
 import { CachedTurnEngineStatus } from './services/turnEngineStatus.js';
@@ -71,31 +67,6 @@ const extractBearerToken = (value: string | string[] | undefined): string | null
         return header.slice(prefix.length).trim();
     }
     return header.trim();
-};
-
-const resolveAuthFromToken = async (
-    token: string | null,
-    accessTokenStore: RedisAccessTokenStore,
-    flushStore: FlushStore,
-    profileName: string
-): Promise<GameSessionTokenPayload | null> => {
-    if (!token) {
-        return null;
-    }
-    const stored = await accessTokenStore.get(token);
-    if (!stored || stored.profile !== profileName) {
-        return null;
-    }
-    let flushedAt: Date | null;
-    try {
-        flushedAt = await flushStore.getFlushedAt(stored.user.id);
-    } catch {
-        throw new TRPCError({ code: 'SERVICE_UNAVAILABLE', message: 'Authentication protection is unavailable.' });
-    }
-    if (flushedAt && new Date(stored.issuedAt) <= flushedAt) {
-        return null;
-    }
-    return stored;
 };
 
 export const createGameApiServer = async () => {
@@ -201,6 +172,7 @@ export const createGameApiServer = async () => {
         await postgres.disconnect();
         throw error;
     }
+    const loadViewerIdentity = createRealtimeViewerLoader((ids) => queryRealtimeViewers(postgres.prisma, ids));
     const realtimeHub = new RedisRealtimeEventHub(realtimeSubscriberClient, buildGameEventChannel(config.profileName));
     const readModelOutboxWorker = new ReadModelOutboxWorker(postgres.prisma, redis.client, config.profileName, {
         onError: (error) => app.log.error({ err: error }, 'read-model outbox dispatch failed'),
@@ -285,6 +257,7 @@ export const createGameApiServer = async () => {
         prefix: config.uploadPath.endsWith('/') ? config.uploadPath : `${config.uploadPath}/`,
     });
 
+    const readHttpSession = createSessionReader(config.profileName, accessTokenStore, flushStore.createBatchedReader());
     await app.register(fastifyTRPCPlugin, {
         prefix: config.trpcPath,
         trpcOptions: {
@@ -292,7 +265,7 @@ export const createGameApiServer = async () => {
             ...trpcJsonBodyHttpServerOptions,
             createContext: async ({ req }: { req: FastifyRequest }) => {
                 const token = extractBearerToken(req.headers.authorization);
-                const auth = await resolveAuthFromToken(token, accessTokenStore, flushStore, config.profileName);
+                const auth = await readHttpSession(token);
                 const rawIdempotencyKey = Array.isArray(req.headers['idempotency-key'])
                     ? req.headers['idempotency-key'][0]
                     : req.headers['idempotency-key'];
@@ -335,14 +308,17 @@ export const createGameApiServer = async () => {
         },
     });
 
-    const resolveRealtimeAuth = async (token: string | null): Promise<GameSessionTokenPayload | null> => {
-        const auth = await resolveAuthFromToken(token, accessTokenStore, flushStore, config.profileName);
-        if (
-            !auth ||
-            auth.profile !== config.profileName ||
-            isGameAccessBlocked(auth.sanctions, [config.profileName, config.profile])
-        )
-            return null;
+    const readRealtimeSession = createSessionReader(
+        config.profileName,
+        createRealtimeTokenReader(redis.client, config.profileName),
+        flushStore.createBatchedReader()
+    );
+    const resolveRealtimeAuth = async (
+        token: string,
+        connectedUserId?: string
+    ): Promise<GameSessionTokenPayload | null> => {
+        const auth = await readRealtimeSession(token, connectedUserId);
+        if (!auth || isGameAccessBlocked(auth.sanctions, [config.profileName, config.profile])) return null;
         return auth;
     };
 
@@ -398,29 +374,8 @@ export const createGameApiServer = async () => {
                 return;
             }
 
-            const loadViewerIdentity = async (): Promise<RealtimeViewerIdentity> => {
-                const general = await postgres.prisma.general.findFirst({
-                    where: { userId: auth.user.id, npcState: 0 },
-                    select: { id: true, cityId: true, nationId: true, officerLevel: true, meta: true, penalty: true },
-                });
-                if (!general) {
-                    return { generalId: null, cityId: null, nationId: null, canReadDiplomacy: false };
-                }
-                const nation =
-                    general.nationId > 0
-                        ? await postgres.prisma.nation.findUnique({
-                              where: { id: general.nationId },
-                              select: { meta: true },
-                          })
-                        : null;
-                return {
-                    generalId: general.id,
-                    cityId: general.cityId,
-                    nationId: general.nationId,
-                    canReadDiplomacy: Boolean(nation && resolveNationPermission(general, nation.meta, false) >= 3),
-                };
-            };
-            let viewerIdentity = await loadViewerIdentity();
+            const connectedUserId = auth.user.id;
+            let viewerIdentity = await loadViewerIdentity(connectedUserId);
             if (!opening.canContinue() || reply.raw.destroyed || !opening.startStreaming()) return;
 
             reply.hijack();
@@ -440,7 +395,7 @@ export const createGameApiServer = async () => {
             reply.raw.flushHeaders?.();
 
             const connection = new AuthenticatedRealtimeConnection(auth, reply.raw, () =>
-                resolveRealtimeAuth(tokenFromHeader)
+                resolveRealtimeAuth(tokenFromHeader, connectedUserId)
             );
             realtimeConnections.add(connection);
             connection.onClose(() => {
@@ -452,10 +407,11 @@ export const createGameApiServer = async () => {
             connection.enqueue(async () => formatSseFrame({ event: 'ready', data: '{}' }));
             const unsubscribe = realtimeHub.subscribe((event) => {
                 if (!shouldForwardRealtimeEvent(event, subscriptionScope)) return;
+                const matchesSubscription = () => matchesRealtimeViewer(event, viewerIdentity);
                 connection.enqueue(async (currentAuth) => {
                     const identities = [viewerIdentity];
                     if (shouldReloadRealtimeViewerIdentity(event, viewerIdentity)) {
-                        const nextIdentity = await loadViewerIdentity();
+                        const nextIdentity = await loadViewerIdentity(currentAuth.user.id);
                         identities.push(nextIdentity);
                         viewerIdentity = nextIdentity;
                     }
@@ -477,7 +433,7 @@ export const createGameApiServer = async () => {
                         }
                     }
                     return formatSseFrame({ event: publicEvent.type, data: JSON.stringify(publicEvent) });
-                });
+                }, matchesSubscription);
             });
             connection.onClose(unsubscribe);
             let heartbeatPending = false;
@@ -527,7 +483,7 @@ export const createGameApiServer = async () => {
         realtimeHubStarted = true;
         await flushSubscriber.start();
         flushSubscriberStarted = true;
-        readModelOutboxWorker.start();
+        readModelOutboxWorker.start(realtimeHub);
         webPushOutboxWorker.start();
         deferredGeneralAccessWorker.start();
         accountIconResetReconciler.start();

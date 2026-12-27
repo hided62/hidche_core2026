@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import { createEmptyRealtimeReadModelChanges } from '@sammo-ts/common';
 import type { RedisConnector } from '@sammo-ts/infra';
 import type { ReadModelOutboxDatabase } from '@sammo-ts/infra';
 
+import type { RealtimeListener } from '../src/realtime/eventHub.js';
 import { ReadModelOutboxWorker } from '../src/realtime/outboxWorker.js';
 
 const payload = (
@@ -45,6 +47,43 @@ const createFixture = (rows: readonly object[]) => {
 };
 
 describe('ReadModelOutboxWorker', () => {
+    it('wakes on committed engine changes without polling on its own publications or clock ticks', async () => {
+        const listeners = new Set<RealtimeListener>();
+        const events = {
+            subscribe: (listener: RealtimeListener) => {
+                listeners.add(listener);
+                return () => listeners.delete(listener);
+            },
+        };
+        const fixture = createFixture([]);
+        const worker = new ReadModelOutboxWorker(fixture.db, fixture.redis, 'che:default', {
+            intervalMs: 60_000,
+        });
+        const at = new Date(0).toISOString();
+        const changes = createEmptyRealtimeReadModelChanges();
+        worker.start(events);
+        worker.start(events);
+        try {
+            expect(listeners.size).toBe(1);
+            await vi.waitFor(() => expect(fixture.queryRaw).toHaveBeenCalledOnce());
+            // 첫 실행이 끝난 뒤에만 동작을 검사한다.
+            await new Promise<void>((resolve) => setImmediate(resolve));
+            for (const listener of listeners) {
+                listener({ type: 'readModelChanged', at, changes, revision: 1 });
+                listener({ type: 'turnCompleted', at, lastTurnTime: at, changes });
+                expect(fixture.queryRaw).toHaveBeenCalledOnce();
+                fixture.queryRaw.mockResolvedValueOnce([{ id: 12n, payload: payload('front.general'), attempts: 1 }]);
+                listener({ type: 'turnCompleted', at, lastTurnTime: at, changes, revision: 2 });
+            }
+            await vi.waitFor(() => expect(fixture.executeRaw).toHaveBeenCalledOnce());
+            expect(fixture.publish).toHaveBeenCalledOnce();
+            expect(fixture.queryRaw).toHaveBeenCalledTimes(2);
+        } finally {
+            await worker.stop();
+        }
+        expect(listeners.size).toBe(0);
+    });
+
     it('drains more than one full retention batch rather than leaving a permanent 100-per-minute backlog', async () => {
         let now = new Date('2026-11-09T00:00:00Z');
         const fixture = createFixture([]);
