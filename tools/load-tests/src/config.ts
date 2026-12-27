@@ -8,6 +8,14 @@ const execFileAsync = promisify(execFile);
 
 export type PhaseKind = 'idle' | 'own' | 'global' | 'mixed';
 
+export const parseTurnMeasurementMonths = (value: string | undefined): number => {
+    if (value === undefined) return 1;
+    if (!/^[1-9]\d*$/u.test(value) || !Number.isSafeInteger(Number(value))) {
+        throw new Error('LOAD_TEST_TURN_MONTHS must be a positive integer');
+    }
+    return Number(value);
+};
+
 export interface LoadOperation {
     name: string;
     procedure: string;

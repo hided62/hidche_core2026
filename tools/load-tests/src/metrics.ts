@@ -35,6 +35,40 @@ export const summarizeDistribution = (values: readonly number[]): DistributionSu
     };
 };
 
+// 인재탐색으로 생성된 장수의 첫 행동 시각은 생성 시점보다 이를 수 있다.
+// 전체 분포를 그대로 제공하고, 실행 중 새로 등장한 장수의 첫 턴만 별도로 집계한다.
+export class TurnScheduleMetrics {
+    private readonly seen = new Set<number>();
+    private readonly firstTurns: number[] = [];
+    private readonly otherTurns: number[] = [];
+    private backdated = 0;
+
+    registerInitial(generals: readonly { id: number }[]): void {
+        for (const general of generals) this.seen.add(general.id);
+    }
+
+    record(generalId: number, lagMs: number | null): void {
+        if (lagMs === null) this.backdated++;
+        else if (this.seen.has(generalId)) this.otherTurns.push(lagMs);
+        else this.firstTurns.push(lagMs);
+        this.seen.add(generalId);
+    }
+
+    summary(): {
+        backdatedGeneralTurns: number;
+        generalScheduleLagMs: DistributionSummary;
+        newGeneralFirstTurnLagMs: DistributionSummary;
+        otherGeneralTurnLagMs: DistributionSummary;
+    } {
+        return {
+            backdatedGeneralTurns: this.backdated,
+            generalScheduleLagMs: summarizeDistribution([...this.firstTurns, ...this.otherTurns]),
+            newGeneralFirstTurnLagMs: summarizeDistribution(this.firstTurns),
+            otherGeneralTurnLagMs: summarizeDistribution(this.otherTurns),
+        };
+    }
+}
+
 export class PhaseMetrics {
     readonly httpLatencyMs = new Map<string, number[]>();
     readonly httpSuccess = new Map<string, number>();

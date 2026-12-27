@@ -3,13 +3,28 @@ import { chmod, readFile, symlink, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
 
-import { assertRuntimeMetadataFinalized, canonicalJson, expandWeightedOperations, loadTokens, validateLoadConfig } from '../src/config.js';
+import {
+    assertRuntimeMetadataFinalized,
+    canonicalJson,
+    expandWeightedOperations,
+    loadTokens,
+    parseTurnMeasurementMonths,
+    validateLoadConfig,
+} from '../src/config.js';
 
 const samplePath = new URL('../config/300-users-900-npcs-5m.json', import.meta.url);
 const oneMinuteProfilePaths = [
     new URL('../config/nya-10-users-800-npcs-1m.json', import.meta.url),
     new URL('../config/pya-10-users-800-npcs-1m.json', import.meta.url),
 ];
+
+void test('turn measurements default to one month and require an explicit positive count for a longer run', () => {
+    assert.equal(parseTurnMeasurementMonths(undefined), 1);
+    assert.equal(parseTurnMeasurementMonths('6'), 6);
+    for (const value of ['', '0', '-2', '2.5', '1e2', '6x', '9007199254740992']) {
+        assert.throws(() => parseTurnMeasurementMonths(value), /LOAD_TEST_TURN_MONTHS/u);
+    }
+});
 
 void test('the 300 viewer, 900 NPC, five-minute sample validates', async () => {
     const config = validateLoadConfig(JSON.parse(await readFile(samplePath, 'utf8')));

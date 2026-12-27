@@ -21,6 +21,11 @@ PostgreSQL transaction, flush, lease, Redis, API와 다른 프로세스 경합�
 기본 실행은 고정 seed, 시나리오 2601, 880명, 94도시, 10분 턴과 300년 안전
 상한을 사용한다.
 
+통일까지 진행하는 시계는 실제 통일 처리기가 대기 또는 종료로 전환할 수 있도록
+`realtime`의 `RUNNING`에서 시작한다. `runOneTick`에 매달 다음 턴의 게임 시각을
+직접 전달하므로 실제 10분을 기다리지 않는다. 1,200장수 고정 기간 성능 시험은
+기존 수동 시계를 쓴다.
+
 ```sh
 NPC_UNIFICATION_BENCHMARK_CONVERGENCE_ASSIST=none \
 NPC_UNIFICATION_BENCHMARK_MAX_YEAR=300 \
@@ -56,6 +61,12 @@ pnpm --filter @sammo-ts/game-engine profile:npc-unification-timing
 월마다 `world.consumeDirtyState()`와 예약 큐 acknowledgement를 호출해 log,
 message와 persistence draft를 메모리 sink로 비운다. DB write는 수행하지 않지만
 운영 flush 뒤 메모리 draft가 정리되는 경계는 재현한다.
+
+`NPC_UNIFICATION_BENCHMARK_TRACE_PATH`를 지정하면 같은 입력에서 최초로 달라진 달을
+찾을 수 있도록 세계와 장수·도시·국가, 변경 행과 로그·메시지, 장수·국가 전체 예약을
+월마다 별도로 해시한다. 월 처리 시간에 해시 비용을 포함하지 않으며, 추적을 켠 실행의
+전체 경과 시간에는 포함한다. 저장소의 `tools/load-tests/README.md`에 기간 지정과
+비교 방법을 정리했다.
 
 ## 계측 정의
 

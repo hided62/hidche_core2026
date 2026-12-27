@@ -1,7 +1,31 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { PhaseMetrics, percentile, summarizeDistribution, summarizePhaseMetrics } from '../src/metrics.js';
+import {
+    PhaseMetrics,
+    TurnScheduleMetrics,
+    percentile,
+    summarizeDistribution,
+    summarizePhaseMetrics,
+} from '../src/metrics.js';
+
+void test('a newly created general contributes only its first turn to the separate lag distribution', () => {
+    const metrics = new TurnScheduleMetrics();
+    metrics.registerInitial([{ id: 41 }, { id: 73 }]);
+    metrics.record(41, 2);
+    metrics.record(10, 287000);
+    metrics.record(73, 0);
+    metrics.record(10, 3);
+    // A turn dated before the start of the month is counted separately, even for a new general.
+    metrics.record(94, null);
+    metrics.record(94, 4);
+    assert.deepEqual(metrics.summary(), {
+        backdatedGeneralTurns: 1,
+        generalScheduleLagMs: summarizeDistribution([2, 287000, 0, 3, 4]),
+        newGeneralFirstTurnLagMs: summarizeDistribution([287000]),
+        otherGeneralTurnLagMs: summarizeDistribution([2, 0, 3, 4]),
+    });
+});
 
 void test('nearest-rank percentiles and summaries are deterministic', () => {
     const values = [100, 1, 5, 3, 2, 4];

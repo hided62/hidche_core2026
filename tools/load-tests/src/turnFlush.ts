@@ -8,9 +8,9 @@ import {
 } from '@sammo-ts/game-engine';
 import { createGamePostgresConnector, GamePrisma } from '@sammo-ts/infra';
 
-import type { LoadConfig } from './config.js';
+import { parseTurnMeasurementMonths, type LoadConfig } from './config.js';
 import { verifyCapacityFixture } from './fixture.js';
-import { summarizeDistribution } from './metrics.js';
+import { summarizeDistribution, TurnScheduleMetrics } from './metrics.js';
 
 type DatabaseStatsRow = {
     xactCommit: bigint;
@@ -97,7 +97,7 @@ const includeSubMillisecondGameTick = (turnTime: Date): Date =>
     new Date(turnTime.getTime() + 1);
 
 /**
- * Runs exactly one logical month through the production loader, lease/fencing,
+ * Runs consecutive logical months through the production loader, lease/fencing,
  * dirty-state flush, journal/outbox and Redis publication boundaries. General
  * turns are committed one at a time in chronological order, matching a healthy
  * realtime daemon rather than a catch-up chunk.
@@ -112,6 +112,7 @@ export const measureTurnFlush = async (options: {
     if (options.confirmation !== options.config.isolation.postgresSchema) {
         throw new Error('turn-flush confirmation must exactly equal isolation.postgresSchema');
     }
+    const months = parseTurnMeasurementMonths(env.LOAD_TEST_TURN_MONTHS);
     const databaseUrl = env.LOAD_TEST_DATABASE_URL;
     const redisUrl = env.LOAD_TEST_REDIS_URL;
     if (!databaseUrl || !redisUrl) {
@@ -169,8 +170,7 @@ export const measureTurnFlush = async (options: {
     let finalGeneralCount: number | null = null;
     let scheduledStartAtEpochMs: number | null = null;
     let actualStartAtEpochMs: number | null = null;
-    const scheduleLagMs: number[] = [];
-    let backdatedGeneralTurns = 0;
+    const schedule = new TurnScheduleMetrics();
     let runError: unknown;
 
     try {
@@ -187,10 +187,10 @@ export const measureTurnFlush = async (options: {
             databaseTransactionTimeoutMs: 30_000,
         });
         const initialState = runtime.world.getState();
-        initialGeneralCount = runtime.world.listGenerals().length;
+        const initialGenerals = runtime.world.listGenerals();
+        initialGeneralCount = initialGenerals.length;
+        if (options.paced) schedule.registerInitial(initialGenerals);
         startYearMonth = `${initialState.currentYear}-${String(initialState.currentMonth).padStart(2, '0')}`;
-        const tickMinutes = Math.max(1, Math.round(initialState.tickSeconds / 60));
-        const boundary = getNextTickTime(initialState.lastTurnTime, tickMinutes);
         let checkpoint: TurnCheckpoint | undefined = await runtime.stateStore.loadCheckpoint();
 
         if (env.LOAD_TEST_START_AT_EPOCH_MS) {
@@ -203,7 +203,7 @@ export const measureTurnFlush = async (options: {
             if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs));
         }
         actualStartAtEpochMs = Date.now();
-        const pacingStarted = performance.now();
+        const runStarted = performance.now();
         histogram.enable();
         cpuStart = process.cpuUsage();
         wallStartNs = process.hrtime.bigint();
@@ -235,35 +235,47 @@ export const measureTurnFlush = async (options: {
             return result;
         };
 
-        while (true) {
-            const nextGeneral = await runtime.stateStore.loadNextGeneralTurnTime();
-            if (!nextGeneral || nextGeneral.getTime() >= boundary.getTime()) break;
-            if (options.paced) {
-                const targetElapsedMs = nextGeneral.getTime() - initialState.lastTurnTime.getTime();
-                if (targetElapsedMs < 0) {
-                    backdatedGeneralTurns += 1;
-                } else {
-                    const remainingMs = targetElapsedMs - (performance.now() - pacingStarted);
-                    if (remainingMs > 0) await new Promise((resolve) => setTimeout(resolve, remainingMs));
-                    scheduleLagMs.push(Math.max(0, performance.now() - pacingStarted - targetElapsedMs));
+        for (let index = 0; index < months; index++) {
+            const monthStart = runtime.world.getState();
+            const tickMinutes = Math.max(1, Math.round(monthStart.tickSeconds / 60));
+            const boundary = getNextTickTime(monthStart.lastTurnTime, tickMinutes);
+            // Keep a single wall-clock schedule. A slow month-end commit must show up as lag next month.
+            const pacingStarted = runStarted + index * options.config.capacity.turnIntervalMs;
+            while (true) {
+                const nextGeneral = await runtime.stateStore.loadNextGeneralTurnTime();
+                if (!nextGeneral || nextGeneral.getTime() >= boundary.getTime()) break;
+                const target = includeSubMillisecondGameTick(nextGeneral);
+                // 완료 시 checkpoint는 지워진다. 대기 전에 실행기와 같은 순서로 첫 장수를 확인한다.
+                const scheduledId = options.paced
+                    ? runtime.world.listDueGenerals(target, checkpoint)[0]?.id
+                    : undefined;
+                let lagMs: number | null = null;
+                if (options.paced) {
+                    if (scheduledId === undefined) throw new Error('no scheduled general at measured turn time');
+                    const targetElapsedMs = nextGeneral.getTime() - monthStart.lastTurnTime.getTime();
+                    if (targetElapsedMs >= 0) {
+                        const remainingMs = targetElapsedMs - (performance.now() - pacingStarted);
+                        if (remainingMs > 0) await new Promise((resolve) => setTimeout(resolve, remainingMs));
+                        lagMs = Math.max(0, performance.now() - pacingStarted - targetElapsedMs);
+                    }
                 }
+                const result = await execute(target, 1);
+                if (result.processedGenerals !== 1 || result.processedTurns !== 0) {
+                    throw new Error(
+                        `chronological turn-flush run expected one general and zero months; got ${result.processedGenerals} generals and ${result.processedTurns} months`
+                    );
+                }
+                if (scheduledId !== undefined) schedule.record(scheduledId, lagMs);
             }
-            const result = await execute(includeSubMillisecondGameTick(nextGeneral), 1);
-            if (result.processedGenerals !== 1 || result.processedTurns !== 0) {
-                throw new Error(
-                    `chronological turn-flush run expected one general and zero months; got ${result.processedGenerals} generals and ${result.processedTurns} months`
-                );
-            }
-        }
 
-        if (options.paced) {
-            const remainingMs =
-                options.config.capacity.turnIntervalMs - (performance.now() - pacingStarted);
-            if (remainingMs > 0) await new Promise((resolve) => setTimeout(resolve, remainingMs));
-        }
-        const monthly = await execute(boundary, 200);
-        if (monthly.processedTurns !== 1) {
-            throw new Error('turn-flush measurement did not cross exactly one monthly boundary');
+            if (options.paced) {
+                const remainingMs = options.config.capacity.turnIntervalMs - (performance.now() - pacingStarted);
+                if (remainingMs > 0) await new Promise((resolve) => setTimeout(resolve, remainingMs));
+            }
+            const monthly = await execute(boundary, 200);
+            if (monthly.processedTurns !== 1) {
+                throw new Error('turn-flush measurement did not cross exactly one monthly boundary');
+            }
         }
         const finalState = runtime.world.getState();
         finalGeneralCount = runtime.world.listGenerals().length;
@@ -352,8 +364,7 @@ export const measureTurnFlush = async (options: {
             actualStartAtEpochMs,
             startDelayMs:
                 scheduledStartAtEpochMs === null ? null : Math.max(0, actualStartAtEpochMs - scheduledStartAtEpochMs),
-            backdatedGeneralTurns,
-            generalScheduleLagMs: summarizeDistribution(scheduleLagMs),
+            ...schedule.summary(),
         },
         postgres: {
             statsScope: 'database-wide-including-observer-sampler',
