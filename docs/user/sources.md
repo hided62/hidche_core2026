@@ -23,10 +23,9 @@
 | [43기 국가열전](https://sam.hided.net/xe/community/25102)                  | 초반 확장과 보급 차단, 길목 수복                |
 | [70기 전쟁 회고](https://sam.hided.net/xe/community/47834)                 | 모훈사출출, 양파, 발령, 전쟁 금지, 다굴         |
 | [84기 유산채굴국 열전](https://sam.hided.net/xe/community/72721)           | 183년 땅따                                      |
-| [89기 후기](https://sam.hided.net/xe/community/75894)                      | 최후 2국 약속과 길막, 역할 분담                 |
+| [89기 후기](https://sam.hided.net/xe/community/75894)                      | 길막과 역할 분담                                |
 | [97기 장수열전](https://sam.hided.net/xe/community/78162)                  | 모출, 예턴, 기연, 발령, 삭턴                    |
 | [99기 국가열전](https://sam.hided.net/xe/community/79329)                  | NPC 정책, 세율 담당, 외교, 의병과 수뇌          |
-| [외교 옵션 건의](https://sam.hided.net/xe/devel/12712)                     | 최후 2국을 약속할 때 정할 내용                  |
 | [물조 명성 관련 건의](https://sam.hided.net/xe/devel/2569)                 | 물자 조달을 쓰던 상황                           |
 | [게임 질문과 답변](https://sam.hided.net/xe/devel/31537)                   | 환약 사용 횟수, 도시 장수 정렬과 턴 순서        |
 
