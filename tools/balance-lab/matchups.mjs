@@ -17,20 +17,21 @@ async function run() {
             jobs: string,
             suite: string,
             tech: string,
+            gold: string,
         },
     });
     const { suite = 'field', seed = 'niches-v1' } = values;
     const samples = Number(values.samples ?? 64);
     const jobs = Number(values.jobs ?? 2);
-    const techs = (values.tech ?? '0,1000,2000,3000').split(',').map((s) => (/^\d+$/.test(s) ? Number(s) : NaN));
+    const list = (input) => input.split(',').map((s) => (/^\d+$/.test(s) ? Number(s) : NaN));
+    const techs = list(values.tech ?? '0,1000,2000,3000');
+    const gold = values.gold === undefined ? undefined : list(values.gold);
     if (!Object.hasOwn(suites, suite)) throw new Error('Unknown suite');
     if (!Number.isSafeInteger(samples) || samples < 2 || samples > 1024) throw new Error('--samples must be 2..1024');
     if (!Number.isSafeInteger(jobs) || jobs < 1 || jobs > 8) throw new Error('--jobs must be 1..8');
     if (techs.some((n) => !Number.isInteger(n) || n < 0 || n > 12000) || new Set(techs).size !== techs.length)
         throw new Error('Invalid tech levels');
     const out = path.resolve(root, values.out ?? 'test-results/balance-lab/matchups');
-    await mkdir(path.dirname(out), { recursive: true });
-    await mkdir(out);
     const mapPath = path.join(root, 'resources/map/map_che.json');
     const sourceHash = await sourceDigest();
     const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
@@ -44,7 +45,7 @@ async function run() {
         JSON.parse(await readFile(path.join(root, 'resources/unitset/unitset_che.json'), 'utf8'))
     );
     const stages = techs.map((tech) => choiceSets(logic, unitSet, map, tech));
-    const plan = matchupPlan(stages, suite);
+    const plan = matchupPlan(stages, suite, gold);
     const digest = (s) => createHash('sha256').update(s).digest('hex');
     const manifest = {
         version: 'che-matchups-v1',
@@ -52,6 +53,7 @@ async function run() {
         seed,
         samples,
         techs,
+        gold,
         cells: plan.length,
         battles: plan.length * samples,
         commit,
@@ -62,6 +64,8 @@ async function run() {
         fields: ['attackerDead', 'defenderDead', 'attackerRice', 'defenderRice', 'wallDamage', 'conquered'],
         completed: false,
     };
+    await mkdir(path.dirname(out), { recursive: true });
+    await mkdir(out);
     const save = () => writeFile(path.join(out, 'manifest.json'), JSON.stringify(manifest, null, 2));
     await save();
     console.error(JSON.stringify(manifest));

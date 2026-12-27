@@ -146,6 +146,7 @@ node "$M" --suite field --samples 256 --jobs 4 --out "$D/field"
 node "$M" --suite specialist --tech 3000 --samples 256 --jobs 4 --out "$D/expert"
 node "$M" --suite magic --tech 3000 --samples 256 --jobs 4 --out "$D/magic"
 node "$M" --suite budget --tech 3000 --samples 256 --jobs 4 --out "$D/budget"
+node "$M" --suite budget --tech 3000 --gold 1566,1696,1827 --samples 128 --jobs 4 --out "$D/thresholds"
 node "$M" --suite siege --samples 256 --jobs 4 --out "$D/siege"
 node "$M" --suite garrison --tech 1000,3000 --samples 256 --jobs 4 --out "$D/guard"
 node "$A" --from "$D/field" > "$D/field.json"
@@ -165,6 +166,9 @@ node "$A" --from "$D/before" > "$D/nation.json"
   병종군 특기(보병·궁병·기병·귀병·공성)를 붙인 7000명과 동일 금 대진이다.
   `magic`은 특기 7000명에서 귀병군의 전투 특기만 집중(`focus`) 또는 신산(`scheme`)으로 바꾼다.
   `budget`은 무특기 징병의 금을 600(`low`), 1200(`middle`), 1500(`high`)으로 바꾼다.
+  `--suite budget --gold 1566,1827`처럼 서로 다른 양의 정수를 나열하면 기본 세 예산을
+  지정한 금액으로 대체한다. 결과의 조건 이름은 `gold-1566`, `gold-1827`이다.
+  양측 모두 최소 징병 인원 100명을 채울 수 있어야 한다.
 - `siege`는 성방·성벽을 각각 2000, 5000, 10000으로 두고 수비 장수 없이 비교한다. `field` 세 조건과
   특기 7000명을 쓴다. `garrison`은 차병이 성방·성벽 5000과 수비 장수 1명을 공격한다.
   양측 7000명, 수비만 2500명(`thin`), 동일 금을 비교한다.
@@ -188,6 +192,14 @@ node "$A" --from "$D/before" > "$D/nation.json"
   `near`는 최고값에서 허용폭 이내인 과제 수(전원 동률 포함), `sole`은 최선의 다른
   대안보다 허용폭을 초과해 앞선 수다. `meanGap`은 대안 최고값과의 차이의 평균이다.
   `kills`와 `rice`는 한 전투의 평균 상대 손실 인원과 아군 쌀 소비량이다.
+- `unit[].roleShare`는 한 병력 조건에서 동군 야전 강점을 나눈 비중이다. 교환차·적 손실률·
+  아군 잔존율에 같은 비중을 두고, 기존 조사와 같이 전원 동률 과제를 제외한 뒤 공동 우위는
+  나눈다. `withinFamily[].share`는 이 값을 같은 기술의 구별 가능한 병력 조건별로 평균한다.
+  비교할 동군이 없거나 모든 조건이 평탄하면 null이다. 공성은 별도로 해석한다.
+- `unit[].mixedSole`은 적 손실률과 아군 잔존율을 어떤 비율로 섞으면 동군에서 단독 우위가
+  되는 과제 수다. 두 계수 중 큰 쪽을 1로 고정하고 다른 하나는 0~1에서 연속으로 고른다.
+  각 대안을 허용폭보다 크게 앞서는 구간이 겹쳐야 한다. 과제별로 최선의 비율을 허용하므로
+  고정된 한 가지 플레이 성향에서 얻을 수 있는 과제 수의 상한이다.
 - `siege`는 성벽 HP 피해 `damage`와 장수 잔존율 `kept` 등을 보여 준다. 성벽 선제공격이
   있는 경우 중복된 성벽 보고를 더하지 않는다. 공성 결과에는 야전 허용폭을 적용하지 않는다.
 - 국가 성향은 농상·기술·수성·치안·민심 및 인구 내정·금·쌀·양의 인구 증가·계략·전략에

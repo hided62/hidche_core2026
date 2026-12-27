@@ -34,18 +34,29 @@ export const suites = {
     garrison: ['equal', 'thin', 'draft'],
 };
 
-export function matchupPlan(stages, suite) {
+export function matchupPlan(stages, suite, gold) {
+    if (
+        gold !== undefined &&
+        (suite !== 'budget' ||
+            !gold.length ||
+            new Set(gold).size !== gold.length ||
+            gold.some((n) => !Number.isSafeInteger(n) || n < 1))
+    )
+        throw new Error('Use distinct positive --gold values with --suite budget');
+    const profiles = gold
+        ? gold.map((wallet) => ({ profile: 'gold-' + wallet, wallet }))
+        : suites[suite].map((profile) => ({ profile }));
     const rows = [];
     for (const { tech, all } of stages) {
-        for (const profile of suites[suite]) {
+        for (const options of profiles) {
             for (const unit of all) {
                 if (suite === 'siege') {
-                    for (const wall of [2000, 5000, 10000]) rows.push({ tech, profile, unit, wall });
+                    for (const wall of [2000, 5000, 10000]) rows.push({ tech, ...options, unit, wall });
                 } else if (suite === 'garrison') {
                     if (nativeBuild(unit) !== 'command') continue;
-                    for (const opponent of all) rows.push({ tech, profile, unit, opponent, wall: 5000 });
+                    for (const opponent of all) rows.push({ tech, ...options, unit, opponent, wall: 5000 });
                 } else {
-                    for (const opponent of all) rows.push({ tech, profile, unit, opponent });
+                    for (const opponent of all) rows.push({ tech, ...options, unit, opponent });
                 }
             }
         }
@@ -57,7 +68,7 @@ export async function makeRunner(logic, CommandResolver, unitSet) {
     const war = await logic.loadWarTraitModules([...logic.WAR_TRAIT_KEYS]);
     const economy = economicTools(logic, CommandResolver, [], war, []);
     const classes = new Map(unitSet.crewTypes.map((u) => [u.id, u.armType]));
-    function setup({ tech, profile, unit, opponent, wall }, seed) {
+    function setup({ tech, profile, unit, opponent, wall, wallet = budgets[profile] }, seed) {
         const enemy = opponent ?? 1100;
         const patch = (id) => {
             const arm = classes.get(id);
@@ -84,7 +95,7 @@ export async function makeRunner(logic, CommandResolver, unitSet) {
             if (profile === 'thin') payload.defenderGenerals[0].crew = 2500;
         }
         // 징병 직후의 훈련·사기 저하를 제거하고, 같은 금으로 모집 가능한 병력 차이만 비교한다.
-        if (budgets[profile]) economy.recruit(payload, { ...cell, wallet: budgets[profile], quality: 'trained' });
+        if (wallet) economy.recruit(payload, { ...cell, wallet, quality: 'trained' });
         return payload;
     }
     function measure(row, seed, samples) {

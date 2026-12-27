@@ -1,4 +1,5 @@
 import { BASE_UNITS } from './design.mjs';
+import { scoreGroup } from './opportunities.mjs';
 
 const avg = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length;
 
@@ -44,6 +45,46 @@ export function alternatives(stage, ids, unit) {
     const eligible = Object.values(stage.local).filter((s) => s.includes(unit));
     if (!eligible.length) throw new Error('No matching city for ' + unit);
     return ids.filter((id) => id !== unit && eligible.every((s) => s.includes(id)));
+}
+
+// 적 손실률과 아군 잔존율 중 큰 가중치를 1로 정규화한다.
+// 각 경쟁자를 허용폭보다 더 앞서는 가중치 구간의 교집합을 계산한다.
+export function leadsAtSomeWeight(subject, others, margin) {
+    const possible = (primary, secondary) => {
+        let low = 0,
+            high = 1;
+        for (const other of others) {
+            // intercept + slope * w > 0,  0 <= w <= 1
+            const intercept = subject[primary] - other[primary] - margin;
+            const slope = subject[secondary] - other[secondary];
+            if (Math.abs(slope) < 1e-12) {
+                if (intercept <= 1e-12) return false;
+            } else if (slope > 0) low = Math.max(low, -intercept / slope);
+            else high = Math.min(high, -intercept / slope);
+            if (high - low <= 1e-12) return false;
+        }
+        return true;
+    };
+    return others.length > 0 && (possible('loss', 'kept') || possible('kept', 'loss'));
+}
+
+// 기존 조사의 평탄 과제 제외와 동률 분할 규칙을 동군에 그대로 적용한다.
+function roleShares(groups, tasks, margin) {
+    const result = new Map();
+    for (const ids of Object.values(groups)) {
+        const group = { id: 'peers', choices: ids.map((id) => ({ key: String(id) })) };
+        const cases = tasks.flatMap((t, index) =>
+            ['exchange', 'loss', 'kept'].map((need) => ({
+                id: need + '/' + index,
+                need,
+                direction: 'max',
+                margin,
+                values: Object.fromEntries(ids.map((id) => [id, [t[id][need]]])),
+            }))
+        );
+        for (const { key, share } of scoreGroup(group, cases, {}, 1).choices) result.set(Number(key), share);
+    }
+    return result;
 }
 
 export function comparisons(data, { half = null, margin = 0.02 } = {}) {
@@ -104,6 +145,7 @@ export function comparisons(data, { half = null, margin = 0.02 } = {}) {
                     });
                 }
             }
+            const shares = roleShares(groups, tasks, margin);
             for (const id of all) {
                 const group = groups[arm(id)];
                 const linked = alternatives(stage, group, id);
@@ -131,6 +173,16 @@ export function comparisons(data, { half = null, margin = 0.02 } = {}) {
                     crew: cases[0].crew,
                     tasks: tasks.length,
                     linked,
+                    roleShare: shares.get(id),
+                    mixedSole: others.length
+                        ? tasks.filter((t) =>
+                              leadsAtSomeWeight(
+                                  t[id],
+                                  others.map((peer) => t[peer]),
+                                  margin
+                              )
+                          ).length
+                        : null,
                     exchange: avgMetric('exchange'),
                     kills: avgMetric('kills'),
                     rice: avgMetric('rice'),
@@ -146,5 +198,17 @@ export function comparisons(data, { half = null, margin = 0.02 } = {}) {
             }
         }
     }
+    summary.withinFamily = Object.values(Object.groupBy(summary.unit, (r) => r.tech + '/' + r.id)).map((rows) => {
+        const { tech, family, id, name } = rows[0];
+        const active = rows.filter((r) => r.roleShare !== null);
+        return {
+            tech,
+            family,
+            id,
+            name,
+            profiles: active.length,
+            share: active.length ? avg(active.map((r) => r.roleShare)) : null,
+        };
+    });
     return summary;
 }

@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import * as logic from '../../packages/logic/dist/index.js';
 import { CommandResolver } from '../../packages/logic/dist/src/actions/turn/general/che_징병.js';
 import { prepareSurvey } from './survey-engine.mjs';
-import { alternatives, comparisons, readBattle } from './matchup-analysis.mjs';
+import { alternatives, comparisons, leadsAtSomeWeight, readBattle } from './matchup-analysis.mjs';
 import { choiceSets, makeRunner, matchupPlan } from './matchup-design.mjs';
 import { nationPreferences } from './nation-preferences.mjs';
 
@@ -64,6 +64,20 @@ test('고정 인원, 통솔 한도, 양측 실제 징병비와 병종 특기를 
     assert.ok(early.attackerGeneral.crew > late.attackerGeneral.crew);
 });
 
+test('임의 예산으로 통솔 한도 전후의 병력을 측정하고 잘못된 목록을 거부한다', () => {
+    const candidates = [{ tech: 3000, all: [1305, 1307] }];
+    const plan = matchupPlan(candidates, 'budget', [900, 1827]);
+    assert.equal(plan.length, 8);
+    assert.equal(plan[4].profile, 'gold-1827');
+    const scarce = runner.setup(plan[0], 's');
+    const full = runner.setup(plan[4], 's');
+    assert.ok(full.attackerGeneral.crew > scarce.attackerGeneral.crew);
+    assert.ok(full.defenderGenerals[0].crew > scarce.defenderGenerals[0].crew);
+    assert.throws(() => matchupPlan(candidates, 'field', [900]), /--gold/);
+    for (const gold of [[], [0], [2.5], [10, 10], [NaN]])
+        assert.throws(() => matchupPlan(candidates, 'budget', gold), /--gold/);
+});
+
 test('하나의 전투에서 공수 손실률을 각자의 최초 병력으로 계산하고 반분 표본을 보존한다', () => {
     const row = {
         unit: 1100,
@@ -116,6 +130,37 @@ test('동군 경쟁자가 없는 경우와 과제 차이가 없는 경우는 우
     assert.equal(base[0].active, 2);
     assert.equal(base[0].sole, 1);
     for (const key of ['share', 'byArm']) assert.ok(Math.abs(base.reduce((s, r) => s + r[key], 0) - 1) < 1e-10);
+});
+
+test('중간 가중치에서만 생기는 단독 우위와 정확히 허용폭인 경계를 구별한다', () => {
+    const unit = { loss: 0.6, kept: 0.6 };
+    const others = [
+        { loss: 0.7, kept: 0.3 },
+        { loss: 0.4, kept: 0.9 },
+    ];
+    assert.ok(leadsAtSomeWeight(unit, others, 0.02));
+    assert.ok(!leadsAtSomeWeight(unit, others, 0.05));
+    assert.ok(!leadsAtSomeWeight(unit, [unit], 0));
+    assert.ok(!leadsAtSomeWeight(unit, [], 0));
+    assert.ok(leadsAtSomeWeight(unit, [{ loss: 0.6, kept: 0.3 }], 0.02));
+});
+
+test('동군이 전부 비슷하면 비중을 비우고 나머지는 자원 조건별로 균등하게 나눈다', () => {
+    const stage = stages[1];
+    const rows = matchupPlan([stage], 'field').map((r) => ({
+        ...r,
+        attack: 1000,
+        defend: 1000,
+        values: [
+            [0, r.unit === (r.profile === 'equal' ? 1301 : r.profile === 'draft' ? 1302 : 0) ? 100 : 0, 0, 0, 0, 0],
+        ],
+    }));
+    const data = comparisons({ stages: [stage], units: unitSet.crewTypes, rows });
+    const cavalry = data.withinFamily.filter((r) => r.family === 3);
+    assert.ok(cavalry.every((r) => r.profiles === 2));
+    assert.ok(Math.abs(cavalry.reduce((s, r) => s + r.share, 0) - 1) < 1e-10);
+    assert.ok(data.withinFamily.filter((r) => r.family !== 3).every((r) => r.share === null));
+    assert.ok(data.unit.some((r) => r.id === 1301 && r.profile === 'equal' && r.mixedSole > 0));
 });
 
 test('국가별 중복 효과를 묶고 불이익을 반영해 공동·단독 최선을 구분한다', async () => {
