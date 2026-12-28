@@ -50,6 +50,8 @@ import { buildSeedBase } from './seed.js';
 import { WorldStateView } from './worldStateView.js';
 import type { GeneralAIOptions, GeneralAiDebugState } from './types.js';
 
+type ReservedNationFailureHandler = (text: string, constraintName?: string) => void;
+
 const ACTION_REST = '휴식';
 const lastAttackableByWorld = new WeakMap<object, Map<number, number>>();
 
@@ -467,11 +469,17 @@ export class GeneralAI {
         this.nationPolicy = nationPolicy;
     }
 
-    chooseNationTurn(reservedTurn: ReservedTurnEntry): AiCommandCandidate | null {
-        return this.traceDecision('nation', reservedTurn, () => this.chooseNationTurnObserved(reservedTurn));
+    chooseNationTurn(
+        reservedTurn: ReservedTurnEntry,
+        onFailure?: ReservedNationFailureHandler
+    ): AiCommandCandidate | null {
+        return this.traceDecision('nation', reservedTurn, () => this.chooseNationTurnObserved(reservedTurn, onFailure));
     }
 
-    private chooseNationTurnObserved(reservedTurn: ReservedTurnEntry): AiCommandCandidate | null {
+    private chooseNationTurnObserved(
+        reservedTurn: ReservedTurnEntry,
+        onFailure?: ReservedNationFailureHandler
+    ): AiCommandCandidate | null {
         this.updateInstance();
         if (!this.nation || !this.worldRef) {
             return null;
@@ -488,7 +496,14 @@ export class GeneralAI {
         }
 
         if (reservedTurn.action !== ACTION_REST) {
-            const reservedCandidate = this.buildNationCandidate(reservedTurn.action, reservedTurn.args, 'reserved');
+            const reservedCandidate = this.buildCandidate(
+                this.nationDefinitions,
+                this.nationFallback,
+                reservedTurn.action,
+                reservedTurn.args,
+                'reserved',
+                onFailure
+            );
             if (reservedCandidate) {
                 return reservedCandidate;
             }
@@ -1112,12 +1127,14 @@ export class GeneralAI {
         fallback: GeneralActionDefinition,
         action: string,
         args: Record<string, unknown>,
-        reason: string
+        reason: string,
+        onFailure?: ReservedNationFailureHandler
     ): AiCommandCandidate | null {
         const definition = definitions.get(action) ?? fallback;
         const parsedArgs = definition.parseArgs(args);
         if (parsedArgs === null) {
             this.trace({ kind: 'CANDIDATE', action, result: 'INVALID_ARGS', constraint: null });
+            onFailure?.(`인자가 올바르지 않습니다. ${definition.name} 실패.`);
             return null;
         }
         const constraintArgs = withCanonicalArgumentAliases(parsedArgs as Record<string, unknown>);
@@ -1144,6 +1161,14 @@ export class GeneralAI {
             constraint: result.kind === 'deny' ? (result.constraintName ?? null) : null,
         });
         if (result.kind !== 'allow') {
+            if (onFailure) {
+                const failure = result.kind === 'deny' ? result.reason : '조건을 확인할 수 없습니다.';
+                onFailure(
+                    definition.formatConstraintFailure?.(failure, ctx, parsedArgs, view) ??
+                        `${failure} ${definition.name} 실패.`,
+                    result.kind === 'deny' ? result.constraintName : undefined
+                );
+            }
             if ((process.env.CORE_AI_TRACE_GENERAL_IDS?.split(',') ?? []).includes(String(this.general.id))) {
                 process.stdout.write(
                     `AI_GENERAL_CONSTRAINT_TRACE ${JSON.stringify({ generalId: this.general.id, action, args: parsedArgs, result })}\n`

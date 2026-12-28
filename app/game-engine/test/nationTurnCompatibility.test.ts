@@ -39,12 +39,15 @@ const createChief = (userId: string | null): TurnGeneral => ({
 });
 
 describe('레거시 사령부 턴 실행 호환성', () => {
-    it('피장파장은 같은 두 턴의 사기진작과 병행해도 2회째에 완료한다', async () => {
+    const setupStrategy = async (diplomacyState = 0, autorun = false) => {
         const cities = buildLargeTestCities();
         for (const city of cities) {
             city.nationId = city.id === 1 ? 1 : city.id === 2 ? 2 : 0;
         }
         const chief = createChief('test-user');
+        if (autorun) {
+            chief.meta = { ...chief.meta, autorun_limit: 9999, use_auto_nation_turn: 1 };
+        }
         chief.crew = 1_000;
         chief.train = 80;
         chief.atmos = 80;
@@ -81,8 +84,22 @@ describe('레거시 사령부 턴 실행 호환성', () => {
             ],
             troops: [],
             diplomacy: [
-                { fromNationId: 1, toNationId: 2, state: 0, term: 1200, dead: 0, meta: {} },
-                { fromNationId: 2, toNationId: 1, state: 0, term: 1200, dead: 0, meta: {} },
+                {
+                    fromNationId: 1,
+                    toNationId: 2,
+                    state: diplomacyState,
+                    term: diplomacyState === 0 ? 1200 : 12,
+                    dead: 0,
+                    meta: {},
+                },
+                {
+                    fromNationId: 2,
+                    toNationId: 1,
+                    state: diplomacyState,
+                    term: diplomacyState === 0 ? 1200 : 12,
+                    dead: 0,
+                    meta: {},
+                },
             ],
             events: [],
             initialEvents: [],
@@ -114,25 +131,80 @@ describe('레거시 사령부 턴 실행 호환성', () => {
         };
         const schedule: TurnSchedule = { entries: [{ startMinute: 0, tickMinutes: 10 }] };
         const resolvedActions: Array<{ kind: string; actionKey: string; completed?: boolean }> = [];
-        const { world, reservedTurnStore, runOneTick } = await createTurnTestHarness({
+        const rngTrace: unknown[] = [];
+        const harness = await createTurnTestHarness({
             snapshot,
+            collectLogs: true,
+            onDecisionTrace: (event) => {
+                if (event.kind === 'RNG') rngTrace.push([event.phase, event.method, event.parameters, event.result]);
+            },
             state,
             schedule,
             map: LARGE_TEST_MAP,
             reservedTurnStoreOptions: { maxGeneralTurns: 12, maxNationTurns: 12 },
             onActionResolved: (event) => resolvedActions.push(event),
         });
+        return { ...harness, resolvedActions, rngTrace };
+    };
+
+    it.each([true, false])(
+        '개전 전 수몰은 개인 기록에 실패 사유를 한 번 남긴다 (국가 자율행동 %s)',
+        async (autorun) => {
+            const { world, reservedTurnStore, runOneTick, getCollectedLogs } = await setupStrategy(1, autorun);
+            const flood = { action: 'che_수몰', args: { destCityId: 2 } };
+            reservedTurnStore.getNationTurns(1, 12)[0] = flood;
+            const defence = world.getCityById(2)!.defence;
+            await runOneTick();
+            const failures = getCollectedLogs().filter((log) => log.text.includes('수몰 실패'));
+            expect(failures).toHaveLength(1);
+            expect(failures[0]).toMatchObject({
+                generalId: 1,
+                text: expect.stringContaining('교전중인 국가의 도시가 아닙니다. 수몰 실패.'),
+            });
+            expect(world.getCityById(2)!.defence).toBe(defence);
+            expect(world.getNationById(1)!.meta.next_execute_수몰).toBeUndefined();
+            expect(reservedTurnStore.getNationTurns(1, 12)[0]!.action).toBe('휴식');
+        }
+    );
+
+    it('예약 실패 기록은 이후 자동 명령 선택과 난수 소비를 바꾸지 않는다', async () => {
+        const rest = await setupStrategy(1, true);
+        const denied = await setupStrategy(1, true);
+        denied.reservedTurnStore.getNationTurns(1, 12)[0] = { action: 'che_수몰', args: { destCityId: 2 } };
+        await rest.runOneTick();
+        await denied.runOneTick();
+        expect(denied.rngTrace.length).toBeGreaterThan(0);
+        expect(denied.rngTrace).toEqual(rest.rngTrace);
+        expect(denied.resolvedActions.map(({ actionKey }) => actionKey)).toEqual(
+            rest.resolvedActions.map(({ actionKey }) => actionKey)
+        );
+        expect(rest.getCollectedLogs().some((log) => log.text.includes('실패.'))).toBe(false);
+    });
+
+    it('교전 중 자율행동에서 예약된 수몰은 3턴째 발동한다', async () => {
+        const { world, reservedTurnStore, runOneTick, getCollectedLogs } = await setupStrategy(0, true);
+        const flood = { action: 'che_수몰', args: { destCityId: 2 } };
+        reservedTurnStore.getNationTurns(1, 12).splice(0, 3, flood, flood, flood);
+        const defence = world.getCityById(2)!.defence;
+        await runOneTick();
+        await runOneTick();
+        expect(world.getCityById(2)!.defence).toBe(defence);
+        await runOneTick();
+        expect(world.getCityById(2)!.defence).toBe(defence * 0.2);
+        expect(getCollectedLogs().filter((log) => log.text.includes('수몰 발동!'))).toHaveLength(1);
+        expect(getCollectedLogs().some((log) => log.text.includes('수몰 실패'))).toBe(false);
+    });
+
+    it('피장파장은 같은 두 턴의 사기진작과 병행해도 2회째에 완료한다', async () => {
+        const { world, reservedTurnStore, runOneTick, resolvedActions } = await setupStrategy();
         const counterStrategy = {
             action: 'che_피장파장',
             args: { destNationId: 2, commandType: 'che_허보' },
         };
         reservedTurnStore.getNationTurns(1, 12).splice(0, 2, counterStrategy, counterStrategy);
-        reservedTurnStore.getGeneralTurns(1).splice(
-            0,
-            2,
-            { action: 'che_사기진작', args: {} },
-            { action: 'che_사기진작', args: {} }
-        );
+        reservedTurnStore
+            .getGeneralTurns(1)
+            .splice(0, 2, { action: 'che_사기진작', args: {} }, { action: 'che_사기진작', args: {} });
 
         await runOneTick();
         expect(world.getNationById(1)!.meta.turn_last_12).toMatchObject({

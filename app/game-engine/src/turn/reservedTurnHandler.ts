@@ -2191,7 +2191,16 @@ export const createReservedTurnHandler = async (options: {
                         nationFallback,
                     });
                     const ai = sharedAi;
-                    const candidate = ai.chooseNationTurn(nationCommand);
+                    // Ref GeneralAI::chooseNationTurn은 자동 대체 명령을 고르기 전에 예약 실패를 기록한다.
+                    const candidate = ai.chooseNationTurn(nationCommand, (text, constraintName) => {
+                        logs.push(
+                            createGeneralActionLog(
+                                currentGeneral.id,
+                                text,
+                                constraintName ? { meta: { constraintName } } : {}
+                            )
+                        );
+                    });
                     if (options.onActionProfiled) {
                         nationAiDecisionDurationNs = process.hrtime.bigint() - aiStartedAt;
                     }
