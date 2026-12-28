@@ -1,10 +1,13 @@
+import { setImmediate } from 'node:timers/promises';
 import { describe, expect, it, vi } from 'vitest';
 
 import { applyReadModelDelta } from '@sammo-ts/common';
 import type { GameSessionTokenPayload } from '@sammo-ts/common/auth/gameToken';
 
 import type { GameApiContext } from '../src/context.js';
+import * as board from '../src/router/board/index.js';
 import { dashboardRouter, requiresDashboardProjection } from '../src/router/dashboard/index.js';
+import * as turns from '../src/router/turns/index.js';
 
 const auth: GameSessionTokenPayload = {
     version: 1,
@@ -314,6 +317,67 @@ describe('dashboardRouter.getContextBundleDelta', () => {
         expect(results.filter((entry) => entry.status === 'rejected')).toHaveLength(2);
         expect(results.at(-1)).toMatchObject({ status: 'rejected', reason: { message: 'viewer disconnected' } });
         expect(started).toBe(24);
+    });
+
+    it('keeps failed bundles in the four slots until command loading and Redis writes finish', async () => {
+        const { context } = buildContext(true);
+        const { queryRaw } = installSourceRevisionState(context);
+        const caller = dashboardRouter.createCaller(context);
+        let releaseCommands!: () => void;
+        let releaseWrites!: () => void;
+        const commands = new Promise<void>((resolve) => {
+            releaseCommands = resolve;
+        });
+        const writes = new Promise<void>((resolve) => {
+            releaseWrites = resolve;
+        });
+        const loadCommands = vi.spyOn(turns, 'getTurnCommandTable').mockImplementation(async () => {
+            await commands;
+            throw new Error('later command failure');
+        });
+        const loadBoard = vi.spyOn(board, 'getBoardAccess').mockRejectedValue(new Error('board unavailable'));
+        const save = vi.fn(async () => {
+            await writes;
+            return 'OK';
+        });
+        Object.assign(context.redis, { set: save });
+        const settled = vi.fn();
+        const burst = Promise.allSettled(
+            Array.from({ length: 12 }, () =>
+                caller
+                    .getContextBundleDelta({
+                        include: { context: true, commandTable: true, boardAccess: true },
+                        forceSnapshot: true,
+                    })
+                    .finally(settled)
+            )
+        );
+        try {
+            await setImmediate();
+            expect(queryRaw).toHaveBeenCalledTimes(12);
+            expect(loadCommands).toHaveBeenCalledTimes(4);
+            expect(save).toHaveBeenCalledTimes(4);
+            expect(settled).not.toHaveBeenCalled();
+
+            releaseCommands();
+            await setImmediate();
+            expect(loadCommands).toHaveBeenCalledTimes(4);
+            expect(settled).not.toHaveBeenCalled();
+
+            releaseWrites();
+            const results = await burst;
+            expect(loadCommands).toHaveBeenCalledTimes(12);
+            expect(save).toHaveBeenCalledTimes(12);
+            for (const result of results) {
+                expect(result).toMatchObject({ status: 'rejected', reason: { message: 'board unavailable' } });
+            }
+        } finally {
+            releaseCommands();
+            releaseWrites();
+            await burst;
+            loadCommands.mockRestore();
+            loadBoard.mockRestore();
+        }
     });
 
     it('falls back to full computation while coverage is zero', async () => {
