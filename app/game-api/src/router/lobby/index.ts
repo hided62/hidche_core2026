@@ -2,15 +2,32 @@ import { TRPCError } from '@trpc/server';
 
 import { asNumber, asRecord } from '@sammo-ts/common';
 
-import { zWorldStateConfig, zWorldStateMeta } from '../../context.js';
+import { type DatabaseClient, zWorldStateConfig, zWorldStateMeta } from '../../context.js';
 import { isSelectionPoolWorld, resolveSelectionMaxGeneral } from '@sammo-ts/game-engine/turn/selectPoolService.js';
-import { loadCurrentGameTime } from '../../services/gameClock.js';
+import { resolveGameTimeFromWorldState } from '../../services/gameClock.js';
 import { loadTurnEngineRunning } from '../../services/turnEngineStatus.js';
 import { procedure, router } from '../../trpc.js';
 
+interface LobbyCounts {
+    userCnt: number;
+    npcCnt: number;
+    nationCnt: number;
+}
+
+export const loadLobbyCounts = async (db: Pick<DatabaseClient, '$queryRaw'>): Promise<LobbyCounts> => {
+    const [counts] = await db.$queryRaw<LobbyCounts[]>`
+        SELECT (count(*) FILTER (WHERE npc_state < 2))::int AS "userCnt",
+               (count(*) FILTER (WHERE npc_state >= 2))::int AS "npcCnt",
+               (SELECT count(*)::int FROM nation WHERE level > 0) AS "nationCnt"
+        FROM general
+    `;
+    if (!counts) throw new Error('Missing lobby counts.');
+    return counts;
+};
+
 export const lobbyRouter = router({
     info: procedure.query(async ({ ctx }) => {
-        const rawWorldState = await ctx.db.worldState.findFirst();
+        const rawWorldState = await ctx.db.worldState.findFirst({ orderBy: { id: 'asc' } });
         if (!rawWorldState) {
             throw new TRPCError({
                 code: 'NOT_FOUND',
@@ -24,9 +41,7 @@ export const lobbyRouter = router({
             meta: zWorldStateMeta.parse(rawWorldState.meta),
         };
 
-        const userCnt = await ctx.db.general.count({ where: { npcState: { lt: 2 } } });
-        const npcCnt = await ctx.db.general.count({ where: { npcState: { gte: 2 } } });
-        const nationCnt = await ctx.db.nation.count({ where: { level: { gt: 0 } } });
+        const { userCnt, npcCnt, nationCnt } = await loadLobbyCounts(ctx.db);
         const rawConfig = asRecord(rawWorldState.config);
         const scenarioTitle = asRecord(asRecord(rawWorldState.meta).scenarioMeta).title;
         const autorunUser = worldState.meta.autorun_user;
@@ -35,7 +50,7 @@ export const lobbyRouter = router({
                   .filter(([, enabled]) => enabled)
                   .map(([option]) => option)
             : [];
-        const gameTime = await loadCurrentGameTime(ctx.db);
+        const gameTime = await resolveGameTimeFromWorldState(ctx.db, rawWorldState);
         const turnEngineRunning = await loadTurnEngineRunning(ctx.profileStatusSource, ctx.db, ctx.profile.name);
 
         let myGeneral = null;

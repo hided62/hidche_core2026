@@ -14,6 +14,7 @@ export default defineConfig({
         'legacyArchive/ArchivedGeneralSnapshot': 'src/legacyArchive/ArchivedGeneralSnapshot.ts',
         'logging/formatLegacyLogHtml': 'src/logging/formatLegacyLogHtml.ts',
         'navigation/menuConfig': 'src/navigation/menuConfig.ts',
+        'game/commandRoster': 'src/game/commandRoster.ts',
         'realtime/delta': 'src/realtime/delta.ts',
         'realtime/types': 'src/realtime/types.ts',
         'time/ServerDateTime': 'src/time/ServerDateTime.ts',

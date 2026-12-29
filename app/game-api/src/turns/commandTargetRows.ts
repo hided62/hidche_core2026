@@ -1,4 +1,7 @@
+import { readCommandGenerals, readCommandNationGenerals } from './commandGeneralRows.js';
+import { createCommandGeneralProjection } from './commandTargets.js';
 import type { DatabaseClient, GameApiContext } from '../context.js';
+import { readCommandListRevision } from '../services/dashboardSourceRevision.js';
 import { waitForAllReads } from '../services/waitForAllReads.js';
 
 type QueryContext = Pick<GameApiContext, 'db' | 'profile' | 'auditInput' | 'changeJournal'>;
@@ -58,28 +61,14 @@ const readCommandTargetRows = async (db: DatabaseClient) => {
             },
             orderBy: { id: 'asc' },
         }),
-        db.general.findMany({
-            select: {
-                id: true,
-                name: true,
-                nationId: true,
-                cityId: true,
-                npcState: true,
-                officerLevel: true,
-                gold: true,
-                rice: true,
-                leadership: true,
-                strength: true,
-                intel: true,
-                crew: true,
-                train: true,
-                atmos: true,
-                troopId: true,
-            },
-            orderBy: [{ npcState: 'asc' }, { name: 'asc' }, { id: 'asc' }],
-        }),
+        readCommandGenerals(db),
     ]);
-    return { cities, nations, generals };
+    const candidatesForNation = createCommandGeneralProjection({
+        generals,
+        nationNames: new Map(nations.map((entry) => [entry.id, entry.name])),
+        cityNames: new Map(cities.map((entry) => [entry.id, entry.name])),
+    });
+    return { cities, nations, generals, candidatesForNation };
 };
 
 const loadGlobalRows = createCommandRead(readCommandTargetRows);
@@ -89,19 +78,86 @@ export const loadCommandNationRows = createCommandRead(async (db, nationId) => {
     if (nationId <= 0) return { nation: null, nationGenerals: null, diplomacy: [], troops: [] };
     const [nation, nationGenerals, diplomacy, troops] = await waitForAllReads([
         db.nation.findUnique({ where: { id: nationId } }),
-        db.general.findMany({
-            where: { nationId },
-            select: {
-                id: true,
-                nationId: true,
-                troopId: true,
-                officerLevel: true,
-                npcState: true,
-                meta: true,
-            },
-        }),
+        readCommandNationGenerals(db, nationId),
         db.diplomacy.findMany({ where: { srcNationId: nationId } }),
         db.troop.findMany({ where: { nationId }, orderBy: { troopLeaderId: 'asc' } }),
     ]);
     return { nation, nationGenerals, diplomacy, troops };
 });
+
+type TargetRows = Awaited<ReturnType<typeof loadCommandTargetRows>>;
+type NationRows = Awaited<ReturnType<typeof loadCommandNationRows>>;
+
+interface CommandTableRows {
+    targets: TargetRows;
+    nation: NationRows;
+    candidates: ReturnType<TargetRows['candidatesForNation']>;
+}
+
+interface CommandLists {
+    profile: string;
+    revision: string;
+    targets?: TargetRows;
+    nations: Map<number, { result: Promise<CommandTableRows>; waiting: number }>;
+}
+
+// 대시보드 대기열에 들어가기 전의 revision은 이미 오래됐을 수 있다.
+// 소유권을 확인한 뒤 같은 DB에서 다시 읽고, 전체 목록을 포괄하는 head가
+// 없거나 coverage를 내린 경우에는 매번 원본 SQL로 돌아간다.
+const latest = new WeakMap<DatabaseClient, CommandLists>();
+
+const currentLists = async (ctx: QueryContext): Promise<CommandLists | undefined> => {
+    const { db, profile } = ctx;
+    if (ctx.auditInput || ctx.changeJournal) return undefined;
+    const revision = await readCommandListRevision(db);
+    if (!revision) {
+        latest.delete(db);
+        return undefined;
+    }
+    const lists = latest.get(db);
+    if (lists && lists.profile === profile.name && lists.revision === revision) return lists;
+    const next: CommandLists = { profile: profile.name, revision, nations: new Map() };
+    latest.set(db, next);
+    return next;
+};
+
+const readCommandTableRows = async (
+    ctx: QueryContext,
+    nationId: number,
+    lists?: CommandLists
+): Promise<CommandTableRows> => {
+    const [nation, targets] = await waitForAllReads([
+        loadCommandNationRows(ctx, nationId),
+        lists?.targets ?? loadCommandTargetRows(ctx),
+    ]);
+    // 같은 국가끼리만 설명을 재사용한다. 본인 제외와 명령별 제약은
+    // 요청별로 판정하고 어느 사용자에게도 DB 행을 직접 내보내지 않는다.
+    const candidates = targets.candidatesForNation(
+        nationId,
+        new Map(nation.troops.map((entry) => [entry.troopLeaderId, entry.name]))
+    );
+    if (lists) lists.targets ??= targets;
+    return { nation, targets, candidates };
+};
+
+export const loadCommandTableRows = async (ctx: QueryContext, nationId: number) => {
+    const lists = await currentLists(ctx);
+    if (!lists) return readCommandTableRows(ctx, nationId);
+    // 같은 head를 직접 확인한 요청끼리만 진행 중인 조회에도 참여한다.
+    // 갱신 중에 head가 바뀌어도 이전 결과는 이전 목록에만 쓴다.
+    const previous = lists.nations.get(nationId);
+    if (previous && previous.waiting < MAX_READERS_PER_BATCH) {
+        if (previous.waiting) previous.waiting++;
+        return previous.result;
+    }
+    const batch = { result: readCommandTableRows(ctx, nationId, lists), waiting: 1 };
+    lists.nations.set(nationId, batch);
+    try {
+        return await batch.result;
+    } catch (error) {
+        if (lists.nations.get(nationId) === batch) lists.nations.delete(nationId);
+        throw error;
+    } finally {
+        batch.waiting = 0;
+    }
+};

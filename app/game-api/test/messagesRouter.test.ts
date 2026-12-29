@@ -80,7 +80,7 @@ const buildContext = (overrides: Record<string, unknown> = {}, contextOverrides:
 
 describe('messages router missing-flow compatibility', () => {
     it('only loads contacts after validating the session and owned general', async () => {
-        const queryRaw = vi.fn(async () => [{ nations: [], generals: [] }]);
+        const queryRaw = vi.fn(async () => [{ nations: [], generals: '[]' }]);
         const anonymous = buildContext({ $queryRaw: queryRaw }, { auth: null });
         const { caller } = buildContext({ $queryRaw: queryRaw });
         await expect(anonymous.caller.messages.getContacts({ generalId: general.id })).rejects.toMatchObject({

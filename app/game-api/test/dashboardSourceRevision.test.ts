@@ -11,6 +11,7 @@ const row = (overrides: Record<string, unknown> = {}) => ({
     cityId: 3,
     nationId: 2,
     coverageVersion: 1,
+    activation: '9',
     globalRevision: 10n,
     generalRevision: 11n,
     cityRevision: 12n,
@@ -75,6 +76,18 @@ describe('dashboard source revision', () => {
         expect(nationChanged.sourceRevisions.boardAccess).not.toBe(initial.sourceRevisions.boardAccess);
     });
 
+    it('changes only the command source revision when switching the roster format', async () => {
+        const db = { $queryRaw: vi.fn(async () => [row()]) } as Pick<DatabaseClient, '$queryRaw'>;
+        const read = async (compact?: boolean) =>
+            (await readDashboardSourceRevisionStateForUser(db, 'viewer-7', undefined, compact))!.sourceRevisions;
+        const legacy = await read();
+        const compact = await read(true);
+        expect(await read(false)).toEqual(legacy);
+        expect(compact.commandTable).not.toBe(legacy.commandTable);
+        expect(compact.context).toBe(legacy.context);
+        expect(compact.boardAccess).toBe(legacy.boardAccess);
+    });
+
     it('resolves the authenticated actor and revision vector in one user-owned statement', async () => {
         const queryRaw = vi.fn(async (_query: unknown) => [row()]);
         await expect(
@@ -120,6 +133,17 @@ describe('dashboard source revision', () => {
         expect(changed.sourceRevisions.context).not.toBe(initial.sourceRevisions.context);
         expect(changed.sourceRevisions.commandTable).toBe(initial.sourceRevisions.commandTable);
         expect(changed.sourceRevisions.boardAccess).toBe(initial.sourceRevisions.boardAccess);
+    });
+
+    it('invalidates old snapshots when coverage resumes without a head increment', async () => {
+        const active = (await read([row()])).state!.sourceRevisions;
+        const inactive = (await read([row({ coverageVersion: 0 })])).state!.sourceRevisions;
+        const resumed = (await read([row({ activation: '10' })])).state!.sourceRevisions;
+        for (const slice of ['context', 'commandTable', 'boardAccess'] as const) {
+            expect(resumed[slice]).not.toBe(active[slice]);
+            expect(inactive[slice]).not.toBe(active[slice]);
+        }
+        await expect(read([row({ activation: null })])).resolves.toMatchObject({ state: null });
     });
 
     it('rejects missing meta/actor rows, malformed values, and query failures', async () => {

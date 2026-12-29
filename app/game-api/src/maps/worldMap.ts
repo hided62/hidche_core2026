@@ -282,6 +282,7 @@ export const loadWorldMap = async (
     if (options.generalId) {
         const general = await ctx.db.general.findUnique({
             where: { id: options.generalId },
+            select: { cityId: true, nationId: true },
         });
         if (general) {
             if (options.showMe !== false && general.cityId > 0) {
@@ -296,6 +297,7 @@ export const loadWorldMap = async (
     if (myNation !== null) {
         const nation = await ctx.db.nation.findUnique({
             where: { id: myNation },
+            select: { meta: true },
         });
         if (nation) {
             spyList = resolveSpyList(asRecord(nation.meta));

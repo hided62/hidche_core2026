@@ -4,15 +4,11 @@ import { GamePrisma } from '@sammo-ts/infra';
 
 import type { DatabaseClient } from '../context.js';
 
-/**
- * Reserved target version for the revision-first protocol tests. Do not set the
- * database coverage meta to this value until every transitive context/command
- * dependency and producer has been reconciled; migrations/runtime remain at 0.
- */
+// 모든 쓰기 경로 배포 후 별도로 활성화한다. 마이그레이션의 기본값은 0이다.
 export const DASHBOARD_SOURCE_REVISION_COVERAGE_VERSION = 1;
 
 const SOURCE_REVISION_LENGTH = 22;
-const SOURCE_REVISION_CODE_VERSION = 'dashboard-private-slices-v3';
+const SOURCE_REVISION_CODE_VERSION = 'dashboard-private-slices-v4';
 
 export type DashboardSourceSlice = 'context' | 'commandTable' | 'boardAccess';
 
@@ -31,6 +27,7 @@ interface DashboardSourceRevisionRow {
     cityId: number;
     nationId: number;
     coverageVersion: number;
+    activation: string;
     globalRevision: bigint;
     generalRevision: bigint;
     cityRevision: bigint;
@@ -108,14 +105,15 @@ export const createDashboardAuthSourceRevision = (source: DashboardAuthSource | 
         .digest('base64url')
         .slice(0, SOURCE_REVISION_LENGTH);
 
-const isCompleteRevisionVector = (
-    revisions: ParsedDashboardRevisionVector
-): revisions is DashboardRevisionVector => Object.values(revisions).every((revision) => revision !== null);
+const isCompleteRevisionVector = (revisions: ParsedDashboardRevisionVector): revisions is DashboardRevisionVector =>
+    Object.values(revisions).every((revision) => revision !== null);
 
 const buildSourceRevisions = (
     identity: DashboardSourceRevisionState['identity'],
     revisions: DashboardRevisionVector,
-    authSourceRevision: string
+    authSourceRevision: string,
+    compactCommandTargets: boolean,
+    coverage: RevisionTuple
 ): Record<DashboardSourceSlice, string> => {
     const global = ['dashboard.global', 0, revisions.global] as const;
     const general = ['general.content', identity.generalId, revisions.general] as const;
@@ -125,10 +123,40 @@ const buildSourceRevisions = (
     const auth = ['auth.context', 0, authSourceRevision] as const;
 
     return {
-        context: digestSourceRevision('context', [global, general, city, nation, world, auth]),
-        commandTable: digestSourceRevision('commandTable', [global, general, city, nation, world]),
-        boardAccess: digestSourceRevision('boardAccess', [general, nation]),
+        context: digestSourceRevision('context', [coverage, global, general, city, nation, world, auth]),
+        // 리더 탭 교체나 서버 롤백 뒤에 서로 다른 형식을 unchanged로 오인하지 않는다.
+        commandTable: digestSourceRevision(
+            'commandTable',
+            compactCommandTargets
+                ? [coverage, global, general, city, nation, world, ['command.roster', 0, '1']]
+                : [coverage, global, general, city, nation, world]
+        ),
+        boardAccess: digestSourceRevision('boardAccess', [coverage, general, nation]),
     };
+};
+
+// coverage가 내려간 동안에는 head가 바뀌지 않을 수 있다. meta 행을 다시
+// 활성화한 트랜잭션을 이전 세대와 구별한다. 브라우저에는 해시만 전달한다.
+const isActivation = (value: unknown): value is string => typeof value === 'string' && /^[1-9]\d*$/u.test(value);
+
+export const readCommandListRevision = async (db: Pick<DatabaseClient, '$queryRaw'>): Promise<string | undefined> => {
+    let rows: { revision: bigint; activation: string }[];
+    try {
+        rows = await db.$queryRaw<typeof rows>(GamePrisma.sql`
+            SELECT head."revision", meta.xmin::text AS "activation"
+            FROM "read_model_revision_meta" AS meta
+            JOIN "read_model_revision" AS head
+              ON head."domain" = 'dashboard.global' AND head."entity_id" = 0
+            WHERE meta."id" = 1 AND meta."coverage_version" = ${DASHBOARD_SOURCE_REVISION_COVERAGE_VERSION}
+        `);
+    } catch {
+        return undefined;
+    }
+    const row = Array.isArray(rows) && rows.length === 1 ? rows[0] : undefined;
+    if (!row || typeof row.revision !== 'bigint' || row.revision <= 0n || !isActivation(row.activation)) {
+        return undefined;
+    }
+    return `${row.activation}:${row.revision}`;
 };
 
 /**
@@ -139,7 +167,8 @@ const buildSourceRevisions = (
 const readDashboardSourceRevisionStateByActor = async (
     db: Pick<DatabaseClient, '$queryRaw'>,
     actorCondition: GamePrisma.Sql,
-    authSource?: DashboardAuthSource
+    authSource?: DashboardAuthSource,
+    compactCommandTargets = false
 ): Promise<DashboardSourceRevisionState | null> => {
     let rows: DashboardSourceRevisionRow[];
     try {
@@ -149,6 +178,7 @@ const readDashboardSourceRevisionStateByActor = async (
                 actor."city_id" AS "cityId",
                 actor."nation_id" AS "nationId",
                 meta."coverage_version" AS "coverageVersion",
+                meta.xmin::text AS "activation",
                 COALESCE(global_revision."revision", 0) AS "globalRevision",
                 COALESCE(general_revision."revision", 0) AS "generalRevision",
                 COALESCE(city_revision."revision", 0) AS "cityRevision",
@@ -178,7 +208,7 @@ const readDashboardSourceRevisionStateByActor = async (
         return null;
     }
 
-    const row = rows.length === 1 ? rows[0] : undefined;
+    const row = Array.isArray(rows) && rows.length === 1 ? rows[0] : undefined;
     if (!row) {
         return null;
     }
@@ -201,6 +231,7 @@ const readDashboardSourceRevisionStateByActor = async (
         identity.cityId === null ||
         identity.nationId === null ||
         coverageVersion === null ||
+        !isActivation(row.activation) ||
         !isCompleteRevisionVector(revisions)
     ) {
         return null;
@@ -217,7 +248,9 @@ const readDashboardSourceRevisionStateByActor = async (
         sourceRevisions: buildSourceRevisions(
             validIdentity,
             revisions,
-            createDashboardAuthSourceRevision(authSource)
+            createDashboardAuthSourceRevision(authSource),
+            compactCommandTargets,
+            ['coverage', coverageVersion, row.activation]
         ),
     };
 };
@@ -236,12 +269,18 @@ export const readDashboardSourceRevisionState = async (
 export const readDashboardSourceRevisionStateForUser = async (
     db: Pick<DatabaseClient, '$queryRaw'>,
     userId: string,
-    authSource?: DashboardAuthSource
+    authSource?: DashboardAuthSource,
+    compactCommandTargets = false
 ): Promise<DashboardSourceRevisionState | null> => {
     if (!userId) {
         return null;
     }
-    return readDashboardSourceRevisionStateByActor(db, GamePrisma.sql`actor."user_id" = ${userId}`, authSource);
+    return readDashboardSourceRevisionStateByActor(
+        db,
+        GamePrisma.sql`actor."user_id" = ${userId}`,
+        authSource,
+        compactCommandTargets
+    );
 };
 
 export const canUseDashboardSourceRevision = (options: {

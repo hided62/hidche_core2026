@@ -66,6 +66,7 @@ type NavigationFixture = {
     commandBlockedCount?: number;
     forceSnapshotCalls?: number;
     refreshDelayMs?: number;
+    frontStatusGate?: Promise<void>;
     accessLimitAfterCalls?: number;
     largeCommandTable?: boolean;
     draftCommandTable?: boolean;
@@ -117,6 +118,7 @@ type JsonPatchOperation = {
 
 type DashboardBundleInput = {
     include?: { context?: boolean; commandTable?: boolean; boardAccess?: boolean };
+    compactCommandTargets?: boolean;
     known?: { context?: string; commandTable?: string; boardAccess?: string };
     knownSource?: { context?: string; commandTable?: string; boardAccess?: string };
     forceSnapshot?: boolean;
@@ -632,6 +634,7 @@ const installFixture = async (page: Page | BrowserContext, state: NavigationFixt
             body: route.request().postDataJSON(),
         });
         state.operations.push(...operations);
+        if (operations.includes('general.getFrontStatus')) await state.frontStatusGate;
         if (
             operations.some((operation) => ['general.me', 'dashboard.getContextBundleDelta'].includes(operation)) &&
             state.generalMeCalls > 0 &&
@@ -689,7 +692,7 @@ const installFixture = async (page: Page | BrowserContext, state: NavigationFixt
                 const context = include.context
                     ? {
                           ...deltaSlice(
-                              generalContext(state),
+                              { ...generalContext(state), serverId: state.serverId },
                               revision,
                               input.known?.context,
                               forceSnapshot,
@@ -6262,6 +6265,47 @@ test('seasonless map keeps its fixed background and does not start a month-bound
     if (mapSeasonArtifactRoot) {
         await map.screenshot({ path: resolve(mapSeasonArtifactRoot, 'seasonless-ludo-complete.png') });
     }
+});
+
+test('opens one realtime stream before a delayed front status and switches on a new season', async ({ page }) => {
+    let release!: () => void;
+    const state: NavigationFixture = {
+        officerLevel: 5,
+        permission: 2,
+        nationLevel: 3,
+        stage: 1,
+        npcMode: 1,
+        generalMeCalls: 0,
+        operations: [],
+        serverId: 'first-season',
+        frontStatusGate: new Promise<void>((resolve) => {
+            release = resolve;
+        }),
+    };
+    await installRealtimeHarness(page);
+    await installFixture(page, state);
+    const stats = () =>
+        page.evaluate(() =>
+            (
+                window as unknown as {
+                    __mainRealtimeStats: () => { active: boolean; created: number; closed: number };
+                }
+            ).__mainRealtimeStats()
+        );
+    try {
+        await page.goto('./', { waitUntil: 'domcontentloaded' });
+        await expect.poll(() => state.operations).toContain('general.getFrontStatus');
+        await waitForMainRealtime(page);
+    } finally {
+        release();
+    }
+    await expect(page.locator('.tournament-status')).toHaveText('토너먼트: 참가 모집중');
+    expect(state.dashboardRequests?.[0]).toMatchObject({ compactCommandTargets: true, forceSnapshot: true });
+    expect(await stats()).toMatchObject({ active: true, created: 1, closed: 0 });
+
+    state.serverId = 'new-season';
+    await emitReadModelInvalidation(page, readModelInvalidation({ frontStatus: true }));
+    await expect.poll(stats).toMatchObject({ active: true, created: 2, closed: 1 });
 });
 
 test('same-account main tabs share one realtime diff and exclude a tab while sync is off', async ({

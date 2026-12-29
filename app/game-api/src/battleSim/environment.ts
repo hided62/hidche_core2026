@@ -41,14 +41,14 @@ const resolveOptionalString = (record: Record<string, unknown>, keys: string[]):
     return null;
 };
 
-const resolveUnitSetName = (worldState: WorldStateRow, fallback: string): string => {
+export const resolveBattleResourceKeys = (worldState: Pick<WorldStateRow, 'config'>, fallback: string) => {
     const config = asRecord(worldState.config);
     const environment = asRecord(config.environment ?? config.map);
     const unitSet = environment.unitSet;
-    if (typeof unitSet === 'string' && unitSet.trim().length > 0) {
-        return unitSet;
-    }
-    return fallback;
+    return {
+        unitSetName: typeof unitSet === 'string' && unitSet.trim().length > 0 ? unitSet : fallback,
+        scenarioEffect: environment.scenarioEffect,
+    };
 };
 
 const resolveStartYear = (worldState: WorldStateRow): number => {
@@ -108,11 +108,10 @@ export const buildBattleSimEnvironment = async (
     worldState: WorldStateRow,
     profileFallback: string
 ): Promise<BattleSimEnvironment> => {
-    const unitSetName = resolveUnitSetName(worldState, profileFallback);
+    const { unitSetName, scenarioEffect } = resolveBattleResourceKeys(worldState, profileFallback);
     const unitSet = await loadUnitSetDefinitionByName(unitSetName);
 
     const configRecord = asRecord(worldState.config);
-    const scenarioEnvironment = asRecord(configRecord.environment ?? configRecord.map);
     const constValues = asRecord(configRecord.const ?? configRecord.consts);
     const castleCrewTypeId = resolveNumber(constValues, ['castleCrewTypeId'], resolveCastleCrewTypeId(unitSet));
     const castleArmType = resolveCastleArmType(unitSet, castleCrewTypeId);
@@ -143,7 +142,7 @@ export const buildBattleSimEnvironment = async (
         unitSet,
         config,
         startYear: resolveStartYear(worldState),
-        scenarioEffect: normalizeScenarioEffect(scenarioEnvironment.scenarioEffect),
+        scenarioEffect: normalizeScenarioEffect(scenarioEffect),
         defaultSpecialDomestic: resolveOptionalString(constValues, ['defaultSpecialDomestic']) ?? 'None',
     };
 };

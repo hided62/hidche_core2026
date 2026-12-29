@@ -23,7 +23,7 @@ import {
 import { ConflictingTurnDaemonCommandError } from '../../daemon/databaseTransport.js';
 import { resolveAccessWindows } from '../../services/generalAccess.js';
 import { waitForAllReads } from '../../services/waitForAllReads.js';
-import { loadCurrentGameTime, type CurrentGameTime } from '../../services/gameClock.js';
+import { GAME_CLOCK_SELECT, resolveGameTimeFromWorldState, type CurrentGameTime } from '../../services/gameClock.js';
 import { adjustAccountIconForUser } from '../../services/accountIconSync.js';
 import {
     loadCrewTypeDisplayDetails,
@@ -280,7 +280,26 @@ const resolvePenalty = (penalty: unknown): Record<string, number> => {
     return result;
 };
 
-export const getGeneralContext = async (ctx: GameApiContext) => {
+const loadGeneralWorld = async (db: GameApiContext['db']) => {
+    const now = new Date();
+    const worldState = await db.worldState.findFirst({
+        orderBy: { id: 'asc' },
+        select: {
+            ...GAME_CLOCK_SELECT,
+            currentYear: true,
+            currentMonth: true,
+            lastTurnTick: true,
+            config: true,
+            meta: true,
+        },
+    });
+    return { worldState, gameTime: await resolveGameTimeFromWorldState(db, worldState, now) };
+};
+
+const resolveServerId = (serverId: unknown, ctx: GameApiContext) =>
+    (typeof serverId === 'string' && serverId.trim()) || ctx.profile?.name || 'game';
+
+export const getGeneralContext = async (ctx: GameApiContext, { includeServerId = false } = {}) => {
     const userId = ctx.auth?.user.id;
     if (!userId) {
         throw new TRPCError({ code: 'UNAUTHORIZED' });
@@ -335,14 +354,13 @@ export const getGeneralContext = async (ctx: GameApiContext) => {
     const [
         city,
         queriedNation,
-        worldState,
+        { worldState, gameTime },
         officerCity,
         troop,
         troopLeader,
         troopLeaderFirstTurn,
         accessLog,
         rankRows,
-        gameTime,
     ] = await waitForAllReads([
         general.cityId > 0
             ? ctx.db.city.findUnique({
@@ -389,16 +407,7 @@ export const getGeneralContext = async (ctx: GameApiContext) => {
                   },
               })
             : Promise.resolve(NEUTRAL_NATION_CONTEXT),
-        ctx.db.worldState.findFirst({
-            select: {
-                currentYear: true,
-                currentMonth: true,
-                tickSeconds: true,
-                lastTurnTick: true,
-                config: true,
-                meta: true,
-            },
-        }),
+        loadGeneralWorld(ctx.db),
         officerCityId > 0
             ? ctx.db.city.findUnique({ where: { id: officerCityId }, select: { name: true } })
             : Promise.resolve(null),
@@ -423,7 +432,6 @@ export const getGeneralContext = async (ctx: GameApiContext) => {
             where: { generalId: general.id, type: { in: [...PERSONAL_RECORD_TYPES] } },
             select: { type: true, value: true },
         }),
-        loadCurrentGameTime(ctx.db),
     ]);
     const nation = queriedNation ?? NEUTRAL_NATION_CONTEXT;
 
@@ -554,6 +562,7 @@ export const getGeneralContext = async (ctx: GameApiContext) => {
               : 'away';
 
     return {
+        ...(includeServerId ? { serverId: resolveServerId(worldMeta.serverId, ctx) } : {}),
         general: {
             id: general.id,
             name: general.name,
@@ -726,6 +735,16 @@ export const getGeneralContext = async (ctx: GameApiContext) => {
         settings,
         penalties,
     };
+};
+
+const getFrontActor = async (ctx: GameApiContext) => {
+    const userId = getAuthenticatedUserId(ctx);
+    const actor = await ctx.db.general.findFirst({
+        where: { userId },
+        select: { id: true, nationId: true, officerLevel: true, penalty: true },
+    });
+    if (!actor) throw new TRPCError({ code: 'NOT_FOUND', message: 'General not found' });
+    return actor;
 };
 
 export const generalRouter = router({
@@ -930,7 +949,7 @@ export const generalRouter = router({
             })
         )
         .query(async ({ ctx, input }) => {
-            const me = await getMyGeneral(ctx);
+            const me = await getFrontActor(ctx);
             const take = MAIN_RECORD_LIMIT + 1;
             const [global, general, history] = await Promise.all([
                 ctx.db.logEntry.findMany({
@@ -976,11 +995,11 @@ export const generalRouter = router({
     // 호출한다. 클라이언트가 주장하는 갱신 원인을 신뢰해 구분하지 않고 이
     // projection 전체를 무가점으로 두되, 이미 제한된 사용자의 gate는 유지한다.
     getFrontStatus: deferredAccessLimitAuthedProcedure.query(async ({ ctx }) => {
-        const me = await getMyGeneral(ctx);
+        const me = await getFrontActor(ctx);
         const worldState = await ctx.db.worldState.findFirst({
             orderBy: { id: 'asc' },
             select: {
-                tickSeconds: true,
+                ...GAME_CLOCK_SELECT,
                 meta: true,
             },
         });
@@ -1013,7 +1032,7 @@ export const generalRouter = router({
                     closedAt: true,
                 },
             }),
-            loadCurrentGameTime(ctx.db, now),
+            resolveGameTimeFromWorldState(ctx.db, worldState, now),
             me.nationId > 0 && me.officerLevel >= 5 && !asRecord(me.penalty).noChief
                 ? ctx.db.general.findMany({
                       where: {
@@ -1041,10 +1060,7 @@ export const generalRouter = router({
               })
             : null;
         const worldMeta = asRecord(worldState.meta);
-        const serverId =
-            typeof worldMeta.serverId === 'string' && worldMeta.serverId.trim()
-                ? worldMeta.serverId.trim()
-                : ctx.profile?.name || 'game';
+        const serverId = resolveServerId(worldMeta.serverId, ctx);
         const rawLastExecuted = worldMeta.lastTurnTime ?? worldMeta.turntime;
         const parsedLastExecuted = parseServerDateTime(rawLastExecuted);
 

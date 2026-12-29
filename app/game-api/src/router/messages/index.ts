@@ -31,7 +31,7 @@ import {
     tombstoneMessagesWithinDeleteWindow,
     type MessageView,
 } from '../../messages/store.js';
-import { getOwnedGeneral } from '../shared/general.js';
+import { assertGeneralOwner, getOwnedGeneral } from '../shared/general.js';
 import { resolveNationPermission } from '../nation/shared.js';
 import { respondToDiplomaticMessage } from '../../messages/diplomaticResponse.js';
 import { executeInputEvent } from '../../inputEventBoundary.js';
@@ -201,7 +201,7 @@ export const messagesRouter = router({
     getContacts: authedProcedure
         .input(z.object({ generalId: z.number().int().positive() }))
         .query(async ({ ctx, input }) => {
-            await getOwnedGeneral(ctx, input.generalId);
+            await assertGeneralOwner(ctx, input.generalId);
             return loadMessageContacts(ctx.db);
         }),
     readLatest: wallAuthedProcedure

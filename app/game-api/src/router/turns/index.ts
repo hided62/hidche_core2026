@@ -1,11 +1,11 @@
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
-import { loadActionModuleBundle } from '@sammo-ts/logic';
 import { asRecord } from '@sammo-ts/common';
+import { expandCommandGeneralRoster, expandCommandNationRoster } from '@sammo-ts/common/game/commandRoster';
 import { GamePrisma } from '@sammo-ts/infra';
 
 import { accessAuthedInputProcedure, authedProcedure, router } from '../../trpc.js';
-import { buildBattleSimEnvironment } from '../../battleSim/environment.js';
+import { loadCommandTableResources } from '../../turns/commandTableResources.js';
 import { loadBattleSimTraitOptions } from '../../battleSim/simulatorOptions.js';
 import {
     buildRecruitmentCommandInfo,
@@ -19,7 +19,6 @@ import {
     assertReservedTurnActionAvailable,
     assertReservedTurnArgsPassLegacyBasicValidation,
     buildEquipmentTradeItemOptions,
-    loadEquipmentTradeItemOrder,
     parseReservedTurnArgs,
     TURN_COMMAND_NATION_COLORS,
     type TurnCommandInputOptions,
@@ -41,13 +40,12 @@ import {
     shiftGeneralTurns,
     shiftNationTurns,
 } from '../../turns/reservedTurns.js';
-import { loadCommandNationRows, loadCommandTargetRows } from '../../turns/commandTargetRows.js';
+import { loadCommandTableRows } from '../../turns/commandTargetRows.js';
 import { getOwnedGeneral } from '../shared/general.js';
 import type { GameApiContext, GeneralRow, WorldStateRow } from '../../context.js';
 import {
     buildRefAmountPresets,
-    buildRefGeneralTargetOptions,
-    buildRefNationTargetOptions,
+    projectCommandNations,
     COUNTER_STRATEGY_COMMAND_KEYS,
 } from '../../turns/commandTargets.js';
 import { resolveImpossibleStrategicCommands } from '../../services/mainNationProjection.js';
@@ -246,7 +244,7 @@ const assertReservedTurnPermission = async (
     });
 };
 
-export const getTurnCommandTable = async (ctx: GameApiContext, generalId: number) => {
+export const getTurnCommandTable = async (ctx: GameApiContext, generalId: number, compactCommandTargets = false) => {
     const [worldState, general] = await waitForAllReads([
         ctx.db.worldState.findFirst(),
         getOwnedGeneral(ctx, generalId),
@@ -259,26 +257,20 @@ export const getTurnCommandTable = async (ctx: GameApiContext, generalId: number
         });
     }
 
-    const environmentPromise = buildBattleSimEnvironment(worldState, ctx.profile.id);
-    const moduleBundlePromise = environmentPromise.then((environment) =>
-        loadActionModuleBundle(environment.unitSet, environment.scenarioEffect)
-    );
     const [
-        { nation, nationGenerals, diplomacy, troops },
-        { cities, nations, generals },
-        environment,
+        {
+            nation: { nation, nationGenerals, diplomacy },
+            targets: { cities, nations, generals },
+            candidates,
+        },
+        { unitSet, moduleBundle, itemOrder },
         traits,
-        moduleBundle,
         map,
-        itemOrder,
     ] = await waitForAllReads([
-        loadCommandNationRows(ctx, general.nationId),
-        loadCommandTargetRows(ctx),
-        environmentPromise,
+        loadCommandTableRows(ctx, general.nationId),
+        loadCommandTableResources(worldState, ctx.profile.id),
         loadBattleSimTraitOptions(),
-        moduleBundlePromise,
         loadMapDefinitionByName(resolveMapName(worldState, ctx.profile.id)),
-        loadEquipmentTradeItemOrder(worldState.scenarioCode),
     ]);
 
     const nationById = new Map(nations.map((entry) => [entry.id, entry]));
@@ -310,7 +302,7 @@ export const getTurnCommandTable = async (ctx: GameApiContext, generalId: number
             (entry) => [`che_${entry.name}`, entry.remainingTurns]
         )
     );
-    const nationTargetOptions = buildRefNationTargetOptions({
+    const nationTargetOptions = projectCommandNations({
         actorNationId: general.nationId,
         join: { actorNpcState: general.npcState, ...resolveCommandJoinEnv(worldState) },
         strategyAvailable: COUNTER_STRATEGY_COMMAND_KEYS.some((key) => strategyCooldowns[key] === undefined),
@@ -337,14 +329,7 @@ export const getTurnCommandTable = async (ctx: GameApiContext, generalId: number
             };
         }),
     });
-    const generalTargetOptions = buildRefGeneralTargetOptions({
-        actorId: general.id,
-        actorNationId: general.nationId,
-        generals,
-        nationNames: new Map(nations.map((entry) => [entry.id, entry.name])),
-        cityNames: new Map(cities.map((entry) => [entry.id, entry.name])),
-        troopNames: new Map(troops.map((entry) => [entry.troopLeaderId, entry.name])),
-    });
+    const generalRoster = { actorId: general.id, candidates };
     const items = buildEquipmentTradeItemOptions({
         itemOrder,
         configConst: asRecord(asRecord(worldState.config).const),
@@ -366,15 +351,16 @@ export const getTurnCommandTable = async (ctx: GameApiContext, generalId: number
             targetNames: { name: entry.name, nationName: nationById.get(entry.nationId)?.name ?? null },
         })),
         nations: nationTargetOptions.nations,
-        nationTargets: nationTargetOptions.nationTargets,
+        ...(compactCommandTargets
+            ? { targetRoster: { generals: generalRoster, nations: nationTargetOptions.roster } }
+            : { nationTargets: expandCommandNationRoster(nationTargetOptions.nations, nationTargetOptions.roster) }),
         nationScoutMessages: nationTargetOptions.nationScoutMessages,
         strategyCooldowns,
-        generals: generalTargetOptions.generals,
-        generalTargets: generalTargetOptions.generalTargets,
-        crewTypes: (environment.unitSet.crewTypes ?? [])
+        ...(compactCommandTargets ? { generals: [] } : expandCommandGeneralRoster(generalRoster)),
+        crewTypes: (unitSet.crewTypes ?? [])
             .filter((entry) => !entry.requirements.some((requirement) => requirement.type === 'Impossible'))
             .map((entry) => ({ value: entry.id, label: entry.name })),
-        armTypes: Object.entries(environment.unitSet.armTypes ?? {}).map(([value, label]) => {
+        armTypes: Object.entries(unitSet.armTypes ?? {}).map(([value, label]) => {
             const dexterity = readGeneralMetaNumber(general.meta, `dex${value}`);
             if (dexterity !== null) dexterityByArmType[value] = dexterity;
             return {
@@ -401,7 +387,7 @@ export const getTurnCommandTable = async (ctx: GameApiContext, generalId: number
             nation,
             cities,
             map,
-            unitSet: environment.unitSet,
+            unitSet,
             generalActionModules: moduleBundle.general,
         }),
         amountPresets: buildRefAmountPresets(

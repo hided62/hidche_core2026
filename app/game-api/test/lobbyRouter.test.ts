@@ -33,16 +33,10 @@ const buildContext = (
                     updatedAt: new Date('2026-07-31T00:00:00.000Z'),
                 })),
             },
-            general: {
-                count: vi.fn(async () => 0),
-            },
-            nation: {
-                count: vi.fn(async () => 0),
-            },
             turnDaemonLease: {
                 findUnique: vi.fn(async () => ({ leaseUntil: new Date('2099-01-01T00:00:00.000Z') })),
             },
-            $queryRaw: vi.fn(async () => [{ running: true }]),
+            $queryRaw: vi.fn(async () => [{ running: true, userCnt: 3, npcCnt: 4, nationCnt: 2 }]),
         } as unknown as DatabaseClient,
         profileStatusSource: { get: vi.fn(async () => 'RUNNING' as const) },
     }) as unknown as GameApiContext;
@@ -136,6 +130,15 @@ describe('lobby season state', () => {
         expect(result.npcPossessionEnabled).toBe(true);
     });
 
+    it('returns both general groups and active nations from a single statement', async () => {
+        const ctx = buildContext({});
+        const result = await appRouter.createCaller(ctx).lobby.info();
+        expect(ctx.db.worldState.findFirst).toHaveBeenCalledTimes(1);
+        expect(result).toMatchObject({ userCnt: 3, npcCnt: 4, nationCnt: 2 });
+        expect(
+            vi.mocked(ctx.db.$queryRaw).mock.calls.filter(([query]) => String(query).includes('npc_state'))
+        ).toHaveLength(1);
+    });
     it('preserves zero as the first official game index', async () => {
         const result = await appRouter.createCaller(buildContext({ gameIdx: 0 })).lobby.info();
 

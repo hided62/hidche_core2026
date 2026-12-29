@@ -7,6 +7,7 @@ import type { GameSessionTokenPayload } from '@sammo-ts/common/auth/gameToken';
 import type { GameApiContext } from '../src/context.js';
 import * as board from '../src/router/board/index.js';
 import { dashboardRouter, requiresDashboardProjection } from '../src/router/dashboard/index.js';
+import { generalRouter } from '../src/router/general/index.js';
 import * as turns from '../src/router/turns/index.js';
 
 const auth: GameSessionTokenPayload = {
@@ -122,6 +123,7 @@ const installSourceRevisionState = (
         cityId: 0,
         nationId: 0,
         coverageVersion: 1,
+        activation: '9',
         globalRevision: 1n,
         generalRevision: 1n,
         cityRevision: 0n,
@@ -144,6 +146,76 @@ const contextOnly = {
 };
 
 describe('dashboardRouter.getContextBundleDelta', () => {
+    it.each([
+        [' season-2 ', 'season-2'],
+        [' ', 'hwe:default'],
+    ])('provides the initial tab scope for server %j without a second world lookup', async (serverId, expected) => {
+        const { context, findWorld } = buildContext(true);
+        const world = await findWorld();
+        Object.assign(world.meta, { serverId });
+        findWorld.mockClear().mockResolvedValue(world);
+
+        const initial = await dashboardRouter.createCaller(context).getContextBundleDelta(contextOnly);
+        expect(initial.context).toMatchObject({ kind: 'snapshot', data: { serverId: expected } });
+        expect(findWorld).toHaveBeenCalledTimes(1);
+        expect(await generalRouter.createCaller(context).me()).not.toHaveProperty('serverId');
+    });
+
+    it('does not acknowledge or patch the other command format during a rolling upgrade or rollback', async () => {
+        const { context } = buildContext(true);
+        installSourceRevisionState(context);
+        const caller = dashboardRouter.createCaller(context);
+        const include = { context: false, commandTable: true, boardAccess: false };
+        const load = vi.spyOn(turns, 'getTurnCommandTable').mockImplementation(async (_, actorId, compact) => ({
+            general: [],
+            nation: [],
+            inputOptions: {
+                cities: [],
+                nations: [],
+                generals: [],
+                crewTypes: [],
+                armTypes: [],
+                nationTypes: [],
+                colors: [],
+                items: {},
+                recruitment: null,
+                ...(compact
+                    ? {
+                          targetRoster: {
+                              generals: { actorId, candidates: [] },
+                              nations: { relations: [], choices: {} },
+                          },
+                      }
+                    : { generalTargets: {} }),
+            },
+        }));
+        try {
+            const legacy = (await caller.getContextBundleDelta({ include })).commandTable!;
+            const known = (delta: typeof legacy) => ({
+                known: { commandTable: delta.revision },
+                knownSource: { commandTable: delta.sourceRevision },
+            });
+            const upgrade = (
+                await caller.getContextBundleDelta({ include, compactCommandTargets: true, ...known(legacy) })
+            ).commandTable!;
+            expect(upgrade).toMatchObject({
+                kind: 'snapshot',
+                data: { inputOptions: { targetRoster: { generals: { actorId: 7 } } } },
+            });
+            expect(upgrade.sourceRevision).not.toBe(legacy.sourceRevision);
+            const again = await caller.getContextBundleDelta({
+                include,
+                compactCommandTargets: true,
+                ...known(upgrade),
+            });
+            expect(again.commandTable).toMatchObject({ kind: 'unchanged', revision: upgrade.revision });
+            expect((await caller.getContextBundleDelta({ include, ...known(upgrade) })).commandTable).toEqual(legacy);
+            expect(load).toHaveBeenCalledTimes(3);
+        } finally {
+            load.mockRestore();
+        }
+    });
+
     it('classifies revision-only checks separately from PostgreSQL projection rebuilds', () => {
         const sourceRevision = 'S'.repeat(22);
         const sourceState = {
@@ -429,12 +501,14 @@ describe('dashboardRouter.getContextBundleDelta', () => {
             const cities = vi.fn().mockRejectedValue(new Error('city offline'));
             const slow = vi.fn(() => held);
             Object.assign(context.db.city, { findMany: cities });
-            Object.assign(context.db.general, {
-                findUnique: owner,
-                findMany: scope === 'global' ? slow : async () => [],
+            Object.assign(context.db.general, { findUnique: owner });
+            Object.assign(context.db.nation, { findMany: scope === 'global' ? slow : async () => [] });
+            Object.assign(context.db, {
+                $queryRaw: (query: { sql?: string }) =>
+                    query.sql?.includes('read_model_revision') ? queryRaw() : Promise.resolve([{ rows: '[]' }]),
+                diplomacy: { findMany: async () => [] },
+                troop: { findMany: slow },
             });
-            Object.assign(context.db.nation, { findMany: async () => [] });
-            Object.assign(context.db, { diplomacy: { findMany: async () => [] }, troop: { findMany: slow } });
             const settled = vi.fn();
             const burst = Promise.allSettled(
                 Array.from({ length: 12 }, () =>
@@ -445,7 +519,8 @@ describe('dashboardRouter.getContextBundleDelta', () => {
             );
             try {
                 await setImmediate();
-                expect(queryRaw).toHaveBeenCalledTimes(12);
+                // 12건의 접근 검사 뒤 실행 자리를 얻은 4건만 목록 revision을 다시 확인한다.
+                expect(queryRaw).toHaveBeenCalledTimes(12 + 4);
                 expect(owner).toHaveBeenCalledTimes(4);
                 expect(findWorld).toHaveBeenCalledTimes(4);
                 expect(cities).toHaveBeenCalledOnce();

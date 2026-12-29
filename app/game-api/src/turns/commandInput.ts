@@ -10,36 +10,18 @@ import {
 import { asRecord, isRecord } from '@sammo-ts/common';
 import type { ItemModule } from '@sammo-ts/logic/items/types.js';
 import { resolveLegacyPurchasableItemKeys } from '@sammo-ts/logic/rewards/legacyUniqueItemPool.js';
+import type {
+    CommandTargetRoster,
+    TurnCommandOption,
+    TurnCommandOptionValue,
+} from '@sammo-ts/common/game/commandRoster';
 import { z } from 'zod';
 import { formatCommandNumber, plainLegacyInfo } from './commandFormat.js';
 import { loadScenarioItemOrder } from '../services/scenarioItemOrder.js';
 
 import { loadScenarioTurnCommandProfile } from '@sammo-ts/game-engine/turn/turnCommandProfile.js';
 
-export type TurnCommandOptionValue = string | number;
-
-export interface TurnCommandOption {
-    value: TurnCommandOptionValue;
-    label: string;
-    /** 원본 이름. 없는 소속/부대/수도는 null이며 대체 문구는 화면에서 표시한다. */
-    targetNames?: {
-        name: string;
-        nationName?: string | null;
-        cityName?: string | null;
-        troopName?: string | null;
-        capitalName?: string | null;
-    };
-    color?: string;
-    description?: string;
-    availableNow?: boolean;
-    gold?: number;
-    rice?: number;
-    crew?: number;
-    troopId?: number;
-    npcState?: number;
-    /** 등용·장수대상임관처럼 여러 국가 장수를 고르는 목록의 국가별 묶음 기준. */
-    nationId?: number;
-}
+export type { TurnCommandOption, TurnCommandOptionValue } from '@sammo-ts/common/game/commandRoster';
 
 export interface TurnCommandAmountPreset {
     values: number[];
@@ -117,6 +99,8 @@ export interface TurnCommandInputOptions {
     strategyCooldowns?: Record<string, number>;
     generals: TurnCommandOption[];
     generalTargets?: Record<string, TurnCommandOption[]>;
+    /** 대시보드가 요청한 경우에만 명령별 장수·국가 목록 대신 보낸다. */
+    targetRoster?: CommandTargetRoster;
     crewTypes: TurnCommandOption[];
     armTypes: TurnCommandOption[];
     nationTypes: TurnCommandOption[];
@@ -383,13 +367,20 @@ const buildField = (key: string, rawSchema: unknown, required: boolean): TurnCom
     throw new Error(`Unsupported turn command argument schema: ${key}`);
 };
 
+// Zod 스키마는 불변이다. 장수나 연월에 따라 달라지는 입력 기본값은 보관하지 않는다.
+const inputSchemas = new WeakMap<z.ZodType, ReturnType<typeof collectObjectSchema>>();
+
 export const buildTurnCommandInputFields = (
     spec: GeneralTurnCommandSpec | NationTurnCommandSpec
 ): TurnCommandInputField[] => {
     if (!spec.reqArg) {
         return [];
     }
-    const jsonSchema = collectObjectSchema(asRecord(z.toJSONSchema(spec.argsSchema)));
+    let jsonSchema = inputSchemas.get(spec.argsSchema);
+    if (!jsonSchema) {
+        jsonSchema = collectObjectSchema(asRecord(z.toJSONSchema(spec.argsSchema)));
+        inputSchemas.set(spec.argsSchema, jsonSchema);
+    }
     const properties = asRecord(jsonSchema.properties);
     const required = new Set(
         Array.isArray(jsonSchema.required)
@@ -399,16 +390,24 @@ export const buildTurnCommandInputFields = (
     return Object.entries(properties).map(([key, schema]) => buildField(key, schema, required.has(key)));
 };
 
+let lastSpecs: { key: string; general: GeneralTurnCommandSpec[]; nation: NationTurnCommandSpec[] } | undefined;
+
 export const loadTurnCommandSpecs = async (scenarioConst?: unknown) => {
     const resolution = await loadScenarioTurnCommandProfile({ scenarioConst });
     const profile = resolution.profile;
-    const [general, nation] = await Promise.all([
-        loadGeneralTurnCommandSpecs(profile.general),
-        loadNationTurnCommandSpecs(profile.nation),
-    ]);
+    // 파일과 시나리오의 명령 구성은 매번 판정한다. 선택된 키와 순서가 일치하면
+    // 이미 로드한 모듈만 사용한다. 그룹 정보와 실행 조건은 공유하지 않는다.
+    const key = JSON.stringify([profile.general, profile.nation]);
+    if (lastSpecs?.key !== key) {
+        const [general, nation] = await Promise.all([
+            loadGeneralTurnCommandSpecs(profile.general),
+            loadNationTurnCommandSpecs(profile.nation),
+        ]);
+        lastSpecs = { key, general, nation };
+    }
     return {
-        general,
-        nation,
+        general: [...lastSpecs.general],
+        nation: [...lastSpecs.nation],
         generalGroups: resolution.generalGroups,
         nationGroups: resolution.nationGroups,
     };

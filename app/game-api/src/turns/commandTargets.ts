@@ -1,7 +1,19 @@
+import {
+    expandCommandGeneralRoster,
+    expandCommandNationRoster,
+    type CommandNationRoster,
+    type NationChoice,
+    type CommandGeneralCandidate,
+    type CommandGeneralSummary,
+    type CommandNationMember,
+    type RefGeneralTargetOptions,
+} from '@sammo-ts/common/game/commandRoster';
 import { DIPLOMACY_STATE } from '@sammo-ts/logic';
 
 import { formatCommandNumber } from './commandFormat.js';
 import type { TurnCommandAmountPreset, TurnCommandNationScoutMessage, TurnCommandOption } from './commandInput.js';
+
+export type { RefGeneralTargetOptions } from '@sammo-ts/common/game/commandRoster';
 
 export interface GeneralTargetSource {
     id: number;
@@ -50,19 +62,11 @@ export interface NationJoinContext {
     initialNationGenLimit: number;
 }
 
-export interface RefGeneralTargetOptions {
-    generals: TurnCommandOption[];
-    generalTargets: Record<string, TurnCommandOption[]>;
-}
-
 export interface RefNationTargetOptions {
     nations: TurnCommandOption[];
     nationTargets: Record<string, TurnCommandOption[]>;
     nationScoutMessages: TurnCommandNationScoutMessage[];
 }
-
-const SAME_NATION_GENERAL_COMMANDS = ['che_증여'] as const;
-const SAME_NATION_NATION_COMMANDS = ['che_발령', 'che_포상', 'che_몰수', 'che_부대탈퇴지시'] as const;
 
 const statsText = (entry: GeneralTargetSource): string =>
     [
@@ -73,8 +77,19 @@ const statsText = (entry: GeneralTargetSource): string =>
         .filter(Boolean)
         .join(' · ');
 
-// 한 요청 안에서만 계산한다. 공개 후보에는 stats 외의 상세를 넣지 않는다.
-const describeNationMember = ({ entry, stats }: { entry: GeneralTargetSource; stats: string }) => {
+interface GeneralTargetQuery {
+    actorNationId: number;
+    generals: readonly GeneralTargetSource[];
+    nationNames: ReadonlyMap<number, string>;
+    cityNames: ReadonlyMap<number, string>;
+    troopNames?: ReadonlyMap<number, string>;
+}
+
+const projectMember = (
+    entry: GeneralTargetSource,
+    cityNames: ReadonlyMap<number, string>,
+    troopNames?: ReadonlyMap<number, string>
+): CommandNationMember => {
     const resources = [
         entry.gold === undefined ? null : `금 ${formatCommandNumber(entry.gold)}`,
         entry.rice === undefined ? null : `쌀 ${formatCommandNumber(entry.rice)}`,
@@ -89,109 +104,51 @@ const describeNationMember = ({ entry, stats }: { entry: GeneralTargetSource; st
         .filter(Boolean)
         .join(' · ');
     return {
-        entry,
-        stats,
-        assignment: [stats, readiness, resources].filter(Boolean).join('\n'),
-        standard: [resources, readiness, stats].filter(Boolean).join(' · '),
+        cityName: cityNames.get(entry.cityId) ?? null,
+        troopName: entry.troopId ? (troopNames?.get(entry.troopId) ?? null) : null,
+        gold: entry.gold,
+        rice: entry.rice,
+        crew: entry.crew,
+        troopId: entry.troopId,
+        resources,
+        readiness,
     };
 };
 
-/** Ref 각 처리 화면의 SELECT 조건을 공통 command table의 명령별 option으로 투영한다. */
-export const buildRefGeneralTargetOptions = (options: {
-    actorId: number;
-    actorNationId: number;
-    generals: readonly GeneralTargetSource[];
-    nationNames: ReadonlyMap<number, string>;
-    cityNames: ReadonlyMap<number, string>;
-    troopNames?: ReadonlyMap<number, string>;
-}): RefGeneralTargetOptions => {
-    const toOption = (member: ReturnType<typeof describeNationMember>, action: string): TurnCommandOption => {
-        const { entry, stats, assignment, standard } = member;
-        const troopName = entry.troopId ? options.troopNames?.get(entry.troopId) : undefined;
-        const cityName = options.cityNames.get(entry.cityId) ?? '재야';
-        const isTroopMember = Boolean(entry.troopId && entry.troopId !== entry.id);
-        const isTroopExit = action === 'che_부대탈퇴지시';
-        const availableNow = isTroopExit ? isTroopMember && entry.id !== options.actorId : undefined;
-        const label = (() => {
-            // 같은 국가 후보만 있는 명령은 국명을 반복하지 않는다.
-            if (['che_발령', 'che_포상', 'che_몰수', 'che_선양'].includes(action)) {
-                return `${entry.name} (${cityName})`;
-            }
-            return `${entry.name} (${options.nationNames.get(entry.nationId) ?? '무소속'} · ${cityName})`;
-        })();
-        // Ref 선양은 능력치만, 발령은 능력치·준비 상태·자원을 한 줄씩 보여준다.
-        const description = (() => {
-            if (action === 'che_선양') return stats;
-            if (action === 'che_발령') return assignment;
-            if (!isTroopExit) return standard;
-            const exit = availableNow ? '현재 탈퇴 지시 가능' : '현재 탈퇴 지시 불가';
-            return standard ? `${exit} · ${standard}` : exit;
-        })();
-        return {
-            value: entry.id,
-            label,
-            targetNames: {
-                name: entry.name,
-                nationName: options.nationNames.get(entry.nationId) ?? null,
-                cityName: options.cityNames.get(entry.cityId) ?? null,
-                troopName: troopName ?? null,
-            },
-            description,
-            ...(availableNow === undefined ? {} : { availableNow }),
-            ...(entry.gold === undefined ? {} : { gold: entry.gold }),
-            ...(entry.rice === undefined ? {} : { rice: entry.rice }),
-            ...(entry.crew === undefined ? {} : { crew: entry.crew }),
-            ...(entry.troopId === undefined ? {} : { troopId: entry.troopId }),
-            npcState: entry.npcState,
-        };
-    };
-    // Ref che_등용·che_장수대상임관 exportJSVars()는 타국·재야 장수의
-    // no,name,nation,officer_level,npc,leadership,strength,intel만 내보낸다.
-    // 명령표는 모든 장수에게 전달되므로 금·쌀·병력·훈련·사기·부대·위치 도시를 싣지 않는다.
-    const candidates = options.generals.map((entry) => ({ entry, stats: statsText(entry) }));
-    const toPublicOption = ({ entry, stats }: (typeof candidates)[number]): TurnCommandOption => {
-        const nationName = options.nationNames.get(entry.nationId) ?? null;
-        return {
-            value: entry.id,
-            label: `${entry.name} (${nationName ?? '재야'})`,
-            targetNames: { name: entry.name, nationName },
-            description: stats,
-            npcState: entry.npcState,
-            nationId: entry.nationId,
-        };
-    };
-    const projectPublic = (predicate: (entry: GeneralTargetSource) => boolean): TurnCommandOption[] =>
-        candidates.filter(({ entry }) => predicate(entry)).map(toPublicOption);
-    // 재야는 국가가 아니므로 같은 국가 명령 후보가 없다. 해당 명령도 NotBeNeutral로 막힌다.
-    const isSameNation = (entry: GeneralTargetSource): boolean =>
-        options.actorNationId !== 0 && entry.nationId === options.actorNationId;
-
-    const sameNation = candidates.filter(({ entry }) => isSameNation(entry)).map(describeNationMember);
-    const generalTargets: Record<string, TurnCommandOption[]> = {};
-    for (const action of SAME_NATION_GENERAL_COMMANDS) {
-        generalTargets[action] = sameNation.map((member) => toOption(member, action));
-    }
-    for (const action of SAME_NATION_NATION_COMMANDS) {
-        generalTargets[action] = sameNation.map((member) => toOption(member, action));
-        if (action === 'che_부대탈퇴지시') {
-            generalTargets[action].sort((left, right) => Number(right.availableNow) - Number(left.availableNow));
-        }
-    }
-
-    generalTargets.che_선양 = sameNation
-        .filter(({ entry }) => entry.id !== options.actorId)
-        .map((member) => toOption(member, 'che_선양'));
-    generalTargets.che_등용 = projectPublic(
-        (entry) => entry.npcState < 2 && entry.officerLevel !== 12 && entry.id !== options.actorId
-    );
-    generalTargets.che_장수대상임관 = projectPublic((entry) => entry.id !== options.actorId);
-
-    return {
-        // 기존 profile의 공통 fallback은 유저장 목록을 유지한다. 타국 장수가 섞이므로 공개 필드만 둔다.
-        generals: projectPublic((entry) => entry.npcState < 2),
-        generalTargets,
+// Ref 등용·장수대상임관의 공개 정보는 전체 목록당 한 번만 만든다.
+// 자국 장수의 상세는 새 행에만 덧붙여 다른 소속이 읽는 공개 행을 바꾸지 않는다.
+export const createCommandGeneralProjection = ({
+    generals,
+    nationNames,
+    cityNames,
+}: Pick<GeneralTargetQuery, 'generals' | 'nationNames' | 'cityNames'>) => {
+    const summaries = generals.map<CommandGeneralSummary>((entry) => [
+        entry.id,
+        entry.name,
+        entry.nationId,
+        nationNames.get(entry.nationId) ?? null,
+        entry.npcState,
+        statsText(entry),
+        entry.npcState < 2 && entry.officerLevel !== 12,
+    ]);
+    return (actorNationId: number, troopNames?: ReadonlyMap<number, string>): CommandGeneralCandidate[] => {
+        if (actorNationId === 0) return summaries;
+        return summaries.map((summary, index): CommandGeneralCandidate => {
+            const entry = generals[index]!;
+            return actorNationId === entry.nationId
+                ? [...summary, projectMember(entry, cityNames, troopNames)]
+                : summary;
+        });
     };
 };
+
+export const buildRefGeneralTargetOptions = (
+    options: GeneralTargetQuery & { actorId: number }
+): RefGeneralTargetOptions =>
+    expandCommandGeneralRoster({
+        actorId: options.actorId,
+        candidates: createCommandGeneralProjection(options)(options.actorNationId, options.troopNames),
+    });
 
 const DIPLOMACY_LABELS: Record<number, string> = {
     [DIPLOMACY_STATE.WAR]: '전쟁',
@@ -288,14 +245,16 @@ const nationAvailability = (
 };
 
 /** 사령턴 외교 대상은 현재 명령에 맞는 국가부터 보이되, 예약 자체는 모든 대상을 유지한다. */
-export const buildRefNationTargetOptions = (options: {
+interface NationTargetQuery {
     actorNationId: number;
     nations: readonly NationTargetSource[];
     /** 없으면 임관 대상 가능 여부를 계산하지 않고 기본 국가 목록을 쓴다. */
     join?: NationJoinContext;
     /** 피장파장으로 지정할 수 있는 전략이 하나라도 있는지. 기본값 true. */
     strategyAvailable?: boolean;
-}): RefNationTargetOptions => {
+}
+
+export const projectCommandNations = (options: NationTargetQuery) => {
     const strategyAvailable = options.strategyAvailable ?? true;
     const baseOptions = options.nations.map<TurnCommandOption>((entry) => ({
         value: entry.id,
@@ -304,45 +263,35 @@ export const buildRefNationTargetOptions = (options: {
         color: entry.color,
         description: `수도 ${entry.capitalName ?? '-'} · 국력 ${formatCommandNumber(entry.power)} · 도시 ${formatCommandNumber(entry.cityCount)} · 장수 ${formatCommandNumber(entry.generalCount)}`,
     }));
-    const nationTargets: Record<string, TurnCommandOption[]> = {};
+    const relations = options.nations.map(({ diplomacyState, diplomacyTerm }) => {
+        const relation = DIPLOMACY_LABELS[diplomacyState] ?? `관계 ${diplomacyState}`;
+        return diplomacyTerm > 0 ? `${relation} ${diplomacyTerm}턴` : relation;
+    });
+    // 외교 명령은 지금 가능한 대상부터, 이후 국력 내림차순과 같은 국력의 ID 순이다.
+    // 공통 순서를 한 번 정하고 각 명령은 가부에 따라 순서를 유지하며 둘로 나눈다.
+    const ordered = options.nations
+        .map((entry, index) => ({ entry, index }))
+        .sort((a, b) => b.entry.power - a.entry.power || a.entry.id - b.entry.id);
+    const choices: CommandNationRoster['choices'] = {};
     for (const action of NATION_TARGET_COMMANDS) {
-        nationTargets[action] = options.nations
-            .map((entry) => {
-                const availability = nationAvailability(action, options.actorNationId, entry, strategyAvailable);
-                const relation = DIPLOMACY_LABELS[entry.diplomacyState] ?? `관계 ${entry.diplomacyState}`;
-                const term = entry.diplomacyTerm > 0 ? ` ${entry.diplomacyTerm}턴` : '';
-                return {
-                    value: entry.id,
-                    label: entry.name,
-                    targetNames: { name: entry.name, capitalName: entry.capitalName ?? null },
-                    color: entry.color,
-                    availableNow: availability.available,
-                    description: `${availability.reason} · ${relation}${term} · 수도 ${entry.capitalName ?? '-'} · 국력 ${formatCommandNumber(entry.power)} · 도시 ${formatCommandNumber(entry.cityCount)} · 장수 ${formatCommandNumber(entry.generalCount)}`,
-                    power: entry.power,
-                } as TurnCommandOption & { power: number };
-            })
-            .sort(
-                (left, right) =>
-                    Number(right.availableNow) - Number(left.availableNow) ||
-                    right.power - left.power ||
-                    Number(left.value) - Number(right.value)
-            )
-            .map(({ power: _power, ...entry }) => entry);
+        const allowed: NationChoice[] = [];
+        const blocked: NationChoice[] = [];
+        for (const { entry, index } of ordered) {
+            const { available, reason } = nationAvailability(action, options.actorNationId, entry, strategyAvailable);
+            (available ? allowed : blocked).push([index, available, reason]);
+        }
+        choices[action] = allowed.concat(blocked);
     }
     const join = options.join;
     if (join) {
         // Ref 임관 목록은 nation 표 순서 그대로이며 불가 국가도 남긴다. 재야(0)는 국가가 아니다.
-        nationTargets.che_임관 = options.nations.flatMap((entry, index) => {
-            if (entry.id <= 0) return [];
-            const availability = joinAvailability(join, options.actorNationId, entry);
-            return [
-                {
-                    ...baseOptions[index]!,
-                    availableNow: availability.available,
-                    description: `${availability.reason} · ${baseOptions[index]!.description}`,
-                },
-            ];
+        const targets: NationChoice[] = [];
+        options.nations.forEach((entry, index) => {
+            if (entry.id <= 0) return;
+            const { available, reason } = joinAvailability(join, options.actorNationId, entry);
+            targets.push([index, available, reason]);
         });
+        choices.che_임관 = targets;
     }
     // Ref che_임관·che_장수대상임관은 모든 국가의 권유문(scout_msg)을 함께 내보낸다.
     const nationScoutMessages = options.nations
@@ -353,7 +302,12 @@ export const buildRefNationTargetOptions = (options: {
             color: entry.color,
             message: entry.scoutMessage ?? '',
         }));
-    return { nations: baseOptions, nationTargets, nationScoutMessages };
+    return { nations: baseOptions, roster: { relations, choices }, nationScoutMessages };
+};
+
+export const buildRefNationTargetOptions = (options: NationTargetQuery): RefNationTargetOptions => {
+    const { nations, roster, nationScoutMessages } = projectCommandNations(options);
+    return { nations, nationTargets: expandCommandNationRoster(nations, roster), nationScoutMessages };
 };
 
 const RESOURCE_ACTION_GUIDE = [

@@ -20,11 +20,7 @@ export const getMyGeneral = async (ctx: Pick<GameApiContext, 'db' | 'auth'>) => 
     return general;
 };
 
-export const getOwnedGeneral = async (ctx: Pick<GameApiContext, 'db' | 'auth'>, generalId: number) => {
-    const userId = getAuthenticatedUserId(ctx);
-    const general = await ctx.db.general.findUnique({
-        where: { id: generalId },
-    });
+const requireOwner = <T extends { userId: string | null }>(general: T | null, userId: string): T => {
     if (!general) {
         throw new TRPCError({ code: 'NOT_FOUND', message: 'General not found.' });
     }
@@ -35,4 +31,21 @@ export const getOwnedGeneral = async (ctx: Pick<GameApiContext, 'db' | 'auth'>, 
         });
     }
     return general;
+};
+
+export const assertGeneralOwner = async (
+    ctx: Pick<GameApiContext, 'db' | 'auth'>,
+    generalId: number
+): Promise<void> => {
+    const userId = getAuthenticatedUserId(ctx);
+    const general = await ctx.db.general.findUnique({ where: { id: generalId }, select: { userId: true } });
+    requireOwner(general, userId);
+};
+
+export const getOwnedGeneral = async (ctx: Pick<GameApiContext, 'db' | 'auth'>, generalId: number) => {
+    const userId = getAuthenticatedUserId(ctx);
+    const general = await ctx.db.general.findUnique({
+        where: { id: generalId },
+    });
+    return requireOwner(general, userId);
 };

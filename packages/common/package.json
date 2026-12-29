@@ -46,6 +46,10 @@
             "types": "./dist/navigation/menuConfig.d.ts",
             "default": "./dist/navigation/menuConfig.js"
         },
+        "./game/commandRoster": {
+            "types": "./dist/game/commandRoster.d.ts",
+            "default": "./dist/game/commandRoster.js"
+        },
         "./realtime/delta": {
             "types": "./dist/realtime/delta.d.ts",
             "default": "./dist/realtime/delta.js"

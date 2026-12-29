@@ -108,6 +108,10 @@ describe('general.getFrontStatus', () => {
 
         const result = await caller.general.getFrontStatus();
 
+        expect(context.db.worldState.findFirst).toHaveBeenCalledExactlyOnceWith({
+            orderBy: { id: 'asc' },
+            select: expect.objectContaining({ clockTick: true, clockRevision: true, meta: true }),
+        });
         expect(result).toEqual({
             serverId: 'che_260819_front',
             cityOfficeRequests: { generalId: 7, nationId: 2, ids: [] },

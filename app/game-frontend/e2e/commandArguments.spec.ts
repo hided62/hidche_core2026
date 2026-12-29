@@ -14,6 +14,7 @@ import { touchDrag } from './touchDrag.js';
 
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const imageRoots = [
+    ...(process.env.FRONTEND_PARITY_IMAGE_ROOT ? [resolve(process.env.FRONTEND_PARITY_IMAGE_ROOT)] : []),
     resolve(repositoryRoot, '../image'),
     resolve(repositoryRoot, '../../image'),
     resolve(repositoryRoot, '../sam_rebuild/image'),

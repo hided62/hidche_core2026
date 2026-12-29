@@ -8,7 +8,7 @@ import {
 } from '@sammo-ts/common';
 
 import type { DatabaseClient } from '../context.js';
-import { readTurnRuntimeReady } from '@sammo-ts/infra';
+import { type GamePrisma, readTurnRuntimeReady } from '@sammo-ts/infra';
 
 export interface CurrentGameTime {
     now: Date;
@@ -25,37 +25,36 @@ export interface CurrentGameTime {
     dateToTick(date: Date): number | null;
 }
 
+export const GAME_CLOCK_SELECT = {
+    clockBaseTime: true,
+    clockTick: true,
+    clockMode: true,
+    clockWallAnchor: true,
+    clockRecoveryStartTick: true,
+    clockRecoveryEndTick: true,
+    clockRecoveryStartWallAt: true,
+    tickSeconds: true,
+    clockPhase: true,
+    clockRevision: true,
+    deadlineGeneration: true,
+} as const;
+
+type ClockState = GamePrisma.WorldStateGetPayload<{ select: typeof GAME_CLOCK_SELECT }>;
+
 export const loadCurrentGameTime = async (db: DatabaseClient, wallNow = new Date()): Promise<CurrentGameTime> => {
-    if (!db.worldState) {
-        return {
-            now: wallNow,
-            wallNow,
-            tick: null,
-            mode: null,
-            phase: null,
-            revision: null,
-            deadlineGeneration: null,
-            running: true,
-            startsAt: null,
-            dateToTick: () => null,
-        };
-    }
-    const state = await db.worldState.findFirst({
-        orderBy: { id: 'asc' },
-        select: {
-            clockBaseTime: true,
-            clockTick: true,
-            clockMode: true,
-            clockWallAnchor: true,
-            clockRecoveryStartTick: true,
-            clockRecoveryEndTick: true,
-            clockRecoveryStartWallAt: true,
-            tickSeconds: true,
-            clockPhase: true,
-            clockRevision: true,
-            deadlineGeneration: true,
-        },
-    });
+    const state = db.worldState
+        ? await db.worldState.findFirst({ orderBy: { id: 'asc' }, select: GAME_CLOCK_SELECT })
+        : null;
+    return resolveGameTimeFromWorldState(db, state, wallNow);
+};
+
+// 한 요청에서 이미 읽은 월드와 같은 시각 기준을 사용한다. 데몬 준비 상태는
+// 요청마다 해당 clockRevision으로 확인하고 다른 요청과 공유하지 않는다.
+export const resolveGameTimeFromWorldState = async (
+    db: DatabaseClient,
+    state: ClockState | null,
+    wallNow = new Date()
+): Promise<CurrentGameTime> => {
     if (!state?.clockBaseTime || state.clockTick === null || !state.clockWallAnchor) {
         return {
             now: wallNow,

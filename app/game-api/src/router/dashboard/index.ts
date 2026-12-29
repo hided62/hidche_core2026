@@ -41,6 +41,7 @@ const zContextBundleInput = z.object({
         })
         .optional(),
     forceSnapshot: z.boolean().optional(),
+    compactCommandTargets: z.boolean().optional(),
 });
 
 type DashboardSliceRequest = {
@@ -115,7 +116,7 @@ export const dashboardRouter = router({
 
         const includesProjection = Object.values(input.include).some(Boolean);
         const sourceState = includesProjection
-            ? await readDashboardSourceRevisionStateForUser(ctx.db, viewerId, authUser)
+            ? await readDashboardSourceRevisionStateForUser(ctx.db, viewerId, authUser, input.compactCommandTargets)
             : null;
         let generalId: number | null = sourceState?.identity.generalId ?? null;
         if (includesProjection) {
@@ -165,7 +166,7 @@ export const dashboardRouter = router({
             return waitForAllReads([
                 createDashboardSliceDelta({
                     ...context,
-                    load: () => getGeneralContext(ctx),
+                    load: () => getGeneralContext(ctx, { includeServerId: true }),
                     create: (value) =>
                         createReadModelDelta({
                             store: ctx.redis,
@@ -179,13 +180,18 @@ export const dashboardRouter = router({
                 }),
                 createDashboardSliceDelta({
                     ...commandTable,
-                    load: () => (generalId ? getTurnCommandTable(ctx, generalId) : Promise.resolve(undefined)),
+                    load: () =>
+                        generalId
+                            ? getTurnCommandTable(ctx, generalId, input.compactCommandTargets)
+                            : Promise.resolve(undefined),
                     create: (value) =>
                         createReadModelDelta({
                             store: ctx.redis,
                             profile: ctx.profile.name,
                             viewerId,
-                            slice: `main-command-table:${generalId}`,
+                            slice: input.compactCommandTargets
+                                ? `main-command-roster:${generalId}`
+                                : `main-command-table:${generalId}`,
                             value,
                             knownRevision: input.known?.commandTable,
                             forceSnapshot: input.forceSnapshot,
