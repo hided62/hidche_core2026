@@ -1,6 +1,6 @@
 import type { General } from '@sammo-ts/logic/domain/entities.js';
 import { allow, unknownOrDeny } from './helpers.js';
-import type { Constraint, RequirementKey } from './types.js';
+import type { Constraint, ConstraintGeneralListEntry, RequirementKey } from './types.js';
 
 export const mustBeTroopLeader = (): Constraint => ({
     name: 'mustBeTroopLeader',
@@ -37,7 +37,7 @@ export const reqTroopMembers = (): Constraint => ({
         if (!view.has(listReq)) {
             return unknownOrDeny(ctx, [listReq], '장수 정보가 없습니다.');
         }
-        const generals = view.get(listReq) as General[] | null;
+        const generals = view.get(listReq) as ConstraintGeneralListEntry[] | null;
         if (!generals) {
             return unknownOrDeny(ctx, [listReq], '장수 정보가 없습니다.');
         }

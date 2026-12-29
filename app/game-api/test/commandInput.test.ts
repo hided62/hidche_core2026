@@ -11,6 +11,7 @@ import {
     assertReservedTurnArgsPassLegacyBasicValidation,
     buildEquipmentTradeItemOptions,
     loadEquipmentTradeItemOrder,
+    loadTurnCommandSpecs,
     buildTurnCommandInputFields,
     parseReservedTurnArgs,
     sanitizeReservedTurnArgs,
@@ -30,6 +31,20 @@ const buildShopItem = (key: string, name: string) => ({
 });
 
 describe('turn command argument input', () => {
+    it('does not share scenario selection, ordering or groups across command tables', async () => {
+        const read = (category: string, keys: string[]) =>
+            loadTurnCommandSpecs({ availableGeneralCommand: { [category]: keys } });
+        const first = await read('처음', ['휴식', 'che_농지개간']);
+        const expected = first.general.map((entry) => entry.key);
+        expect(expected).toHaveLength(2);
+        first.general.pop();
+        const next = await read('변경', ['휴식', 'che_농지개간']);
+        expect(next.general.map((entry) => entry.key)).toEqual(expected);
+        expect(next.generalGroups).not.toEqual(first.generalGroups);
+        const other = await read('변경', ['che_농지개간', '휴식']);
+        expect(other.general.map((entry) => entry.key)).toEqual([...expected].reverse());
+    });
+
     it('builds supported fields for every argument-bearing command module', async () => {
         const [general, nation] = await Promise.all([
             loadGeneralTurnCommandSpecs([...GENERAL_TURN_COMMAND_KEYS]),

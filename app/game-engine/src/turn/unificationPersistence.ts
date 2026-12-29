@@ -599,15 +599,14 @@ export const persistUnificationFinalization = async (
             .filter((general) => general.officerLevel >= 5)
             .map((general) => [general.officerLevel, general] as const)
     );
+    // 인사부와 같은 동점 순서를 적용한다. rank_data의 물리적 갱신 순서는 순위가 아니다.
     const topList = (type: 'killnum' | 'firenum', limit: number): string =>
-        rankRows
-            .filter((row) => row.type === type && row.value > 0 && winnerGenerals.some((g) => g.id === row.generalId))
-            .sort((left, right) => right.value - left.value)
+        winnerGenerals
+            .map(({ id, name }) => ({ id, name, value: ranksByGeneral.get(id)?.[type] ?? 0 }))
+            .filter(({ value }) => value > 0)
+            .sort((left, right) => right.value - left.value || left.id - right.id)
             .slice(0, limit)
-            .map(
-                (row) =>
-                    `${generals.find((general) => general.id === row.generalId)?.name ?? '무명'}【${row.value.toLocaleString('ko-KR')}】`
-            )
+            .map(({ name, value }) => `${name}【${value.toLocaleString('ko-KR')}】`)
             .join(', ');
     const previousNationArchives = await transaction.oldNation.findMany({
         where: { serverId },

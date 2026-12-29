@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import type { DatabaseClient } from '../src/context.js';
-import { loadCurrentGameTime } from '../src/services/gameClock.js';
+import { loadCurrentGameTime, resolveGameTimeFromWorldState } from '../src/services/gameClock.js';
 
 const buildDatabase = (
     mode: 'realtime' | 'manual' = 'realtime',
@@ -44,7 +44,15 @@ describe('current game time projection', () => {
         } as unknown as DatabaseClient;
         const now = new Date('2026-09-06T05:00:00Z');
         expect(await loadCurrentGameTime(db, now)).toMatchObject({ tick: 0, running: false, runtimeReady: false });
+        const state = await db.worldState.findFirst();
+        const reads = vi.mocked(db.worldState.findFirst).mock.calls.length;
+        expect(await resolveGameTimeFromWorldState(db, state, now)).toMatchObject({ tick: 0, runtimeReady: false });
         ready = true;
+        expect(await resolveGameTimeFromWorldState(db, state, now)).toMatchObject({
+            tick: 72_000_000,
+            runtimeReady: true,
+        });
+        expect(db.worldState.findFirst).toHaveBeenCalledTimes(reads);
         expect(await loadCurrentGameTime(db, now)).toMatchObject({
             tick: 72_000_000,
             running: true,

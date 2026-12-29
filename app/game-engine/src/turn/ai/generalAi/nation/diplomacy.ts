@@ -1,3 +1,4 @@
+import { filterDiplomacy } from '../../worldQueries.js';
 import type { GeneralAI } from '../core.js';
 import { asRecord, joinYearMonth, parseYearMonth, readMetaNumber } from '../../aiUtils.js';
 import { resolveDiplomacyMessageValidUntilTick, resolveNonAggressionMaxEndYear } from '@sammo-ts/logic';
@@ -190,10 +191,10 @@ export const do선전포고 = (ai: GeneralAI) => {
     }
 
     const lowTargetNations = new Set(
-        ai.worldRef
-            .listDiplomacy()
-            .filter((entry) => entry.fromNationId !== currentNationId && (entry.state === 0 || entry.state === 1))
-            .map((entry) => entry.fromNationId)
+        filterDiplomacy(
+            ai.worldRef,
+            (entry) => entry.fromNationId !== currentNationId && (entry.state === 0 || entry.state === 1)
+        ).map((entry) => entry.fromNationId)
     );
     const weight: Record<number, number> = {};
     const warWeight: Record<number, number> = {};

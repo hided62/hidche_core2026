@@ -1,8 +1,11 @@
 import { PassThrough } from 'node:stream';
+import { setImmediate } from 'node:timers/promises';
 import type { ServerResponse } from 'node:http';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { GameSessionTokenPayload } from '@sammo-ts/common/auth/gameToken';
 import { AuthenticatedRealtimeConnection } from '../src/realtime/authenticatedConnection.js';
+import { RedisFlushStore } from '../src/auth/flushStore.js';
+import { createSessionReader } from '../src/auth/sessionReader.js';
 
 const payload = (): GameSessionTokenPayload => ({
     version: 1,
@@ -29,6 +32,74 @@ const fixture = (resolve: () => Promise<GameSessionTokenPayload | null>, auth = 
 afterEach(() => vi.useRealTimers());
 
 describe('authenticated realtime connection', () => {
+    it('matches queued events against the new subscription and reauthorizes each matching frame twice', async () => {
+        const auth = payload();
+        const resolve = vi.fn(async () => auth);
+        const { connection, frames } = fixture(resolve, auth);
+        let nation = 1;
+        connection.enqueue(async () => {
+            nation = 2;
+            return 'move';
+        });
+        const oldNation = vi.fn(async () => 'old');
+        connection.enqueue(oldNation, () => nation === 1);
+        connection.enqueue(
+            async () => 'new',
+            () => nation === 2
+        );
+        await connection.whenIdle();
+        expect(oldNation).not.toHaveBeenCalled();
+        expect(frames).toEqual(['move', 'new']);
+        expect(resolve).toHaveBeenCalledTimes(4);
+        connection.close();
+    });
+
+    it('still closes before any matching work when a token is revoked between queued events', async () => {
+        const auth = payload();
+        const { connection, frames } = fixture(async () => null, auth);
+        const work = vi.fn(async () => 'private');
+        connection.enqueue(work, () => false);
+        connection.enqueue(work, () => true);
+        await connection.whenIdle();
+        expect(work).not.toHaveBeenCalled();
+        expect(connection.closed).toBe(true);
+        expect(frames).toEqual([]);
+    });
+
+    it('rejects a frame when a local flush arrives during the final token lookup', async () => {
+        const auth = payload();
+        const mGet = vi.fn(async () => ['0', null]);
+        const store = new RedisFlushStore({ mGet }, 'fixture:flush');
+        let release!: () => void;
+        const delayed = new Promise<GameSessionTokenPayload>((resolve) => {
+            release = () => resolve(auth);
+        });
+        const get = vi
+            .fn(async () => auth)
+            .mockResolvedValueOnce(auth)
+            .mockReturnValueOnce(delayed);
+        const read = createSessionReader(auth.profile, { get }, store.createBatchedReader());
+        const { connection, frames } = fixture(() => read('token', auth.user.id), auth);
+        const work = vi.fn(async () => 'private invalidation');
+        connection.enqueue(work);
+        try {
+            await vi.waitFor(() => expect(mGet).toHaveBeenCalledTimes(2));
+            await setImmediate();
+            expect(work).toHaveBeenCalledOnce();
+            expect(connection.closed).toBe(false);
+            // 구독자의 강제 종료 콜백 없이 인증 판정만으로 이미 준비된 프레임을 차단해야 한다.
+            store.applyFlush({ userId: auth.user.id, flushedAt: auth.issuedAt });
+            release();
+            await connection.whenIdle();
+            expect(connection.closed).toBe(true);
+            expect(frames).toEqual([]);
+            expect(mGet).toHaveBeenCalledTimes(2);
+        } finally {
+            release();
+            connection.close();
+        }
+    });
+
     it('does not forward an in-flight result after the token is revoked during its work', async () => {
         const auth = payload();
         let current: GameSessionTokenPayload | null = auth;

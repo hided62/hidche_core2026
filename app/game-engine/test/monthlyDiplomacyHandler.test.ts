@@ -31,46 +31,72 @@ const diplomacy: TurnDiplomacy[] = [
     { fromNationId: 6, toNationId: 5, state: 0, term: 3, dead: 0, meta: {} },
 ];
 
+const createWorld = () => {
+    const state: TurnWorldState = {
+        id: 1,
+        currentYear: 193,
+        currentMonth: 1,
+        tickSeconds: 600,
+        lastTurnTime: new Date('0193-01-01T00:00:00.000Z'),
+        meta: {},
+    };
+    const snapshot: TurnWorldSnapshot = {
+        scenarioConfig: {
+            stat: { total: 300, min: 10, max: 100, npcTotal: 150, npcMax: 50, npcMin: 10, chiefMin: 70 },
+            iconPath: '',
+            map: {},
+            const: {},
+            environment: { mapName: 'test', unitSet: 'default' },
+        },
+        map: { id: 'test', name: 'test', cities: [] },
+        diplomacy,
+        events: [],
+        initialEvents: [],
+        generals: [],
+        cities: [],
+        nations: [
+            buildNation(1, '갑국', 2),
+            buildNation(2, '을국', 1),
+            buildNation(3, '병국', 1),
+            buildNation(4, '정국', 1),
+            buildNation(5, '무국', 1),
+            buildNation(6, '기국', 1),
+        ],
+        troops: [],
+    };
+    let world: InMemoryTurnWorld | null = null;
+    world = new InMemoryTurnWorld(state, snapshot, {
+        schedule: { entries: [{ startMinute: 0, tickMinutes: 10 }] },
+        autoAdvanceDiplomacyMonth: false,
+        calendarHandler: createMonthlyDiplomacyHandler({ getWorld: () => world }),
+    });
+
+    return world;
+};
+
 describe('monthly diplomacy post-update', () => {
+    it('completes both directions after nation changes and a partial restore without reusing returned entries', () => {
+        const world = createWorld();
+        expect(world.listDiplomacy()).toHaveLength(6 * 5);
+        expect(world.removeNation(4)).toBe(true);
+        expect(world.listDiplomacy()).toHaveLength(5 * 4);
+        expect(world.addNation(buildNation(7, '신국', 1))).toBe(true);
+        const entries = world.listDiplomacy();
+        expect(entries).toHaveLength(6 * 5);
+        expect(entries.filter((row) => row.fromNationId === 7 || row.toNationId === 7)).toHaveLength(10);
+        expect(entries.some((row) => row.fromNationId === 4 || row.toNationId === 4)).toBe(false);
+
+        const checkpoint = world.captureState();
+        checkpoint.diplomacy = checkpoint.diplomacy.filter(([, row]) => row.fromNationId !== 7);
+        world.restoreState(checkpoint);
+        const restored = world.listDiplomacy();
+        expect(restored).toEqual(entries);
+        restored[0]!.meta.changed = true;
+        expect(world.listDiplomacy()).toEqual(entries);
+    });
+
     it('shares war terms across both directions and emits each transition log once', async () => {
-        const state: TurnWorldState = {
-            id: 1,
-            currentYear: 193,
-            currentMonth: 1,
-            tickSeconds: 600,
-            lastTurnTime: new Date('0193-01-01T00:00:00.000Z'),
-            meta: {},
-        };
-        const snapshot: TurnWorldSnapshot = {
-            scenarioConfig: {
-                stat: { total: 300, min: 10, max: 100, npcTotal: 150, npcMax: 50, npcMin: 10, chiefMin: 70 },
-                iconPath: '',
-                map: {},
-                const: {},
-                environment: { mapName: 'test', unitSet: 'default' },
-            },
-            map: { id: 'test', name: 'test', cities: [] },
-            diplomacy,
-            events: [],
-            initialEvents: [],
-            generals: [],
-            cities: [],
-            nations: [
-                buildNation(1, '갑국', 2),
-                buildNation(2, '을국', 1),
-                buildNation(3, '병국', 1),
-                buildNation(4, '정국', 1),
-                buildNation(5, '무국', 1),
-                buildNation(6, '기국', 1),
-            ],
-            troops: [],
-        };
-        let world: InMemoryTurnWorld | null = null;
-        world = new InMemoryTurnWorld(state, snapshot, {
-            schedule: { entries: [{ startMinute: 0, tickMinutes: 10 }] },
-            autoAdvanceDiplomacyMonth: false,
-            calendarHandler: createMonthlyDiplomacyHandler({ getWorld: () => world }),
-        });
+        const world = createWorld();
 
         await world.advanceMonth(new Date('0193-02-01T00:00:00.000Z'));
 

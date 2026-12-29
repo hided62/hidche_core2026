@@ -144,8 +144,8 @@ fixture/image/PostgreSQL/Redis metadata, phase별 metric을 포함한다. 이 �
 
 ### 3. E1 결정론적 engine capacity profile
 
-E1은 DB/Redis 없이 scenario 2601을 정확히 900 NPC + 300 synthetic 사용자 장수로 확장해 5분 턴 한 달을
-실행한다. report에는 정확한 초기 count, 전체 장수턴 처리량, 장수턴 및 월 wall-time p50/p95/p99/max,
+E1은 DB/Redis 없이 시나리오 2601을 NPC 900명과 사용자 역할 장수 300명으로 확장해 지정한 기간의
+5분 턴을 실행한다. report에는 정확한 초기 count, 전체 장수턴 처리량, 장수턴 및 월 wall-time p50/p95/p99/max,
 RSS/heap과 최종 상태 SHA-256이 들어간다. 같은 commit/Node/fixture에서 상태 hash가 같아야 한다.
 
 ```sh
@@ -154,15 +154,44 @@ NPC_UNIFICATION_BENCHMARK_REPORT_PATH=/dev/shm/npc-capacity-1200.json \
 pnpm --filter @sammo-ts/game-engine profile:npc-capacity-1200
 ```
 
-이 프로필은 자연 통일 소요시간 시험이 아니라 고정 1개월 engine 처리량 시험이다. 기존
-`profile:npc-unification-timing`의 무보정 자연 진행 의미는 바꾸지 않는다.
+기본값은 고정 1개월이다. `NPC_UNIFICATION_BENCHMARK_FIXED_MONTHS`로 기간을 늘릴 수 있다.
+통일까지 무보정으로 진행하는 시험은 `profile:npc-unification-timing`을 사용한다.
+
+두 프로필 모두 `NPC_UNIFICATION_BENCHMARK_TRACE_PATH`를 지정하면 월별 시뮬레이션 직후의
+세계·장수·도시·국가(`world`), 변경 행·로그·메시지·예약 변경 키(`changes`), 전체 장수·국가
+예약의 명령·인자·슬롯 순서(`reservations`)를 각각 정규화해 SHA-256으로 기록한다.
+같은 시나리오·seed로 양쪽 커밋에 같은 테스트를 적용해 JSON 파일을 비교한다. 상대 경로는
+game-engine 패키지를 기준으로 해석하므로 절대 경로를 권장한다. 추적할 때만 테스트 시간
+제한을 30분에서 3시간으로 늘린다. 해시는 월별 실행 시간 측정 뒤 계산하며 전체 경과 시간과
+메모리에는 반영된다. 처리량만 측정할 때는 추적 변수를 지정하지 않는다.
+
+```sh
+mkdir -p test-results
+NPC_UNIFICATION_BENCHMARK_FIXED_MONTHS=120 \
+NPC_UNIFICATION_BENCHMARK_TRACE_PATH="$PWD/test-results/months.json" \
+NPC_UNIFICATION_BENCHMARK_REPORT_PATH="$PWD/test-results/engine.json" \
+pnpm --filter @sammo-ts/game-engine profile:npc-capacity-1200
+```
 
 ### 4. E2 PostgreSQL flush와 profile 간 경합
 
 `measure-turn-flush`는 검증된 fixture를 production loader로 읽고 daemon lease/fencing, 장수 턴,
-dirty-state transaction, journal/outbox와 commit 이후 Redis 발행을 거쳐 정확히 한 월 경계를 실행한다.
+dirty-state transaction, journal/outbox와 commit 이후 Redis 발행을 거쳐 기본 한 달을 실행한다.
 정상 realtime daemon처럼 장수는 한 transaction에 하나씩 commit한다. 권위 순서는 `turn_tick`이며,
 JavaScript `Date`의 밀리초보다 세밀한 tick을 포함하도록 cutoff를 보정한다.
+
+`measure-turn-flush`와 `measure-turn-cycle`은 `LOAD_TEST_TURN_MONTHS`로 연속 실행할 월 수를
+지정할 수 있다. 같은 실행기와 lease, 마지막 checkpoint를 유지하며 월 경계마다 정확히 한 달이
+처리됐는지 검사한다. `measure-turn-cycle`의 시작 시각은 첫 달의 시작에만 적용한다.
+예를 들어 5분 턴 설정에서 `LOAD_TEST_TURN_MONTHS=6`을 붙이면 약 30분 동안 실행한다.
+실제로 처리한 장수 턴과 월 수는 결과 JSON의 `throughput`에 기록된다.
+
+`measure-turn-cycle`의 `scheduling.generalScheduleLagMs`는 예정 시각부터 실행 시작까지의
+지연이다. 인재탐색처럼 월중에 추가된 장수는 생성되기 전 시각이 첫 행동 시각으로 지정될 수 있다.
+기존 전체 통계와 함께 `newGeneralFirstTurnLagMs`에는 실행 도중 추가된 장수의 첫 턴을,
+`otherGeneralTurnLagMs`에는 시작할 때 있던 장수의 모든 턴과 신규 장수의 두 번째 이후 턴을
+집계한다. 월 시작보다 이른 턴은 기존과 같이 `backdatedGeneralTurns`에서만 센다.
+장수 번호와 개별 시각은 결과 파일에 기록하지 않는다. 이 값은 SSE 전달 시간과 따로 측정한다.
 
 ```sh
 pnpm --filter @sammo-ts/load-tests measure-turn-flush \
@@ -186,8 +215,8 @@ schema 간 row-lock 격리와 공유 CPU/I/O/connection 경합을 확인한다. 
 
 ### 5. 1분 턴과 10-user 실제 화면 동시 측정
 
-`measure-turn-cycle`은 fixture의 권위 `turn_time` 분포대로 장수 턴을 wall clock 1분에 pacing하고 월 경계를
-한 번 처리한다. `measure-page-navigation`은 실제 Chromium context 10개가 암행부, 사령부, 현재 도시,
+아래 예시의 `measure-turn-cycle`은 fixture의 장수 턴 시각 분포를 실제 1분에 맞춰 한 달을 처리한다.
+`measure-page-navigation`은 실제 Chromium context 10개가 암행부, 사령부, 현재 도시,
 감찰부, 내무부를 순환하며 페이지와 tRPC 지연을 기록한다. 화면 이동 중에도 사용자마다 별도 SSE 한 개를
 계속 유지한다. 이는 제품 UI가 메인 화면 밖에서 dashboard SSE를 닫는 동작과 “각 사용자가 실시간 알림을
 계속 받는다”는 부하 조건을 분리해 재현하기 위한 구성이다.
@@ -231,9 +260,11 @@ docker compose -f tools/load-tests/compose.capacity.yml down
 
 ## 아직 남은 측정 경계
 
-- `measure-turn-flush`는 한 달을 wall-clock보다 빠르게 replay하는 처리량 시험이다. 실제 1분 schedule lag는
-  `measure-turn-cycle`로 확인할 수 있지만 장시간 pool wait와 autovacuum/checkpoint는 더 긴 soak가 필요하다.
-- 월 경계 latency는 실행당 표본이 하나다. scenario 진행 시점과 월별 event 차이를 포괄하지 않는다.
+- `measure-turn-flush`는 다음 턴 시각까지 기다리지 않고 처리량을 측정한다. 실제 시간표에 따른
+  지연은 `measure-turn-cycle`로 확인한다. 장시간의 연결 풀 대기와 autovacuum·checkpoint 영향은
+  별도의 장기 관측이 필요하다.
+- 월 경계 처리 시간은 진행한 달마다 한 번씩 측정한다. 기본 설정은 표본이 하나뿐이다.
+  여러 달을 연속 실행해도 같은 시작 상태의 독립적인 반복 측정과는 의미가 다르다.
 - 두 1분 profile 동시 실행은 최악 turn-rate 조합의 국소 증거이며, 여섯 profile의 전체 PM2 RSS,
   Gateway·worker connection과 운영 container cgroup을 재현하지 않는다.
 - own/global phase의 mutation stimulus는 driver가 만들지 않는다. 격리 runtime의 실제 engine/API mutation과

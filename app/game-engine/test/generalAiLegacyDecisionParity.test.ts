@@ -1,5 +1,5 @@
 import type { AiDecisionTraceEvent } from '../src/turn/ai/generalAi/trace.js';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { loadItemModules, type City, type General, type Nation } from '@sammo-ts/logic';
 import { createRefOrderedActionStack } from '@sammo-ts/logic/actionModules/bundle.js';
 
@@ -1562,6 +1562,38 @@ describe('legacy NPC AI final-decision parity', () => {
             rng: makeRng(bools, [0]),
         });
         expect(do국가선택(ai)?.action ?? null).toBe(expected);
+    });
+
+    it('counts full, open and empty nations in one scan without changing the early enlistment draw', () => {
+        const rng = makeRng([true, false]);
+        const draw = vi.spyOn(rng, 'nextBool');
+        const ai = makeAi({
+            year: 181,
+            general: { nationId: 0 },
+            nations: [0, 1, 2, 3].map((id) => ({ ...baseNation(), id })),
+            generals: Array.from({ length: 19 }, (_, index) => ({
+                ...baseGeneral(),
+                id: index + 1,
+                nationId: index < 10 ? 1 : 2,
+            })),
+            rng,
+        });
+        const scan = vi.spyOn(ai.worldRef!, 'listGenerals');
+        expect(do국가선택(ai)?.action).toBe('che_랜덤임관');
+        expect(scan).toHaveBeenCalledTimes(1);
+        expect(draw.mock.calls).toEqual([[0.3], [Math.pow(1 / 4 / 8, 1 / 4)]]);
+    });
+
+    it('skips the rejection draw if all nations reached the admission limit', () => {
+        const rng = makeRng([true, false]);
+        const ai = makeAi({
+            year: 181,
+            general: { nationId: 0 },
+            generals: Array.from({ length: 10 }, (_, index) => ({ ...baseGeneral(), id: index + 1 })),
+            rng,
+        });
+        expect(do국가선택(ai)).toBeNull();
+        expect(rng.bools).toEqual([false]);
     });
 
     it('rejects early random enlistment when no nation exists', () => {

@@ -18,7 +18,7 @@ liveDescribe('read-model delta cache with live Redis', () => {
         const viewerId = `viewer-${randomUUID()}`;
         const slice = 'main-command-table:7';
         const initialValue = {
-            general: Array.from({ length: 48 }, (_, index) => ({
+            general: Array.from({ length: 800 }, (_, index) => ({
                 key: `command-${index}`,
                 name: `명령 ${index}`,
                 possible: true,
@@ -38,8 +38,13 @@ liveDescribe('read-model delta cache with live Redis', () => {
             });
             const initialKey = buildReadModelDeltaCacheKey(profile, viewerId, slice, initial.revision);
             keys.push(initialKey);
-            expect(await connector.client.get(initialKey)).not.toBeNull();
-            expect(await connector.client.ttl(initialKey)).toBeGreaterThan(0);
+            expect(await connector.client.get(initialKey)).toMatch(/^br1:/u);
+            expect(await connector.client.strLen(initialKey)).toBeLessThan(
+                Buffer.byteLength(JSON.stringify(initialValue)) / 2
+            );
+            const ttl = await connector.client.ttl(initialKey);
+            expect(ttl).toBeGreaterThan(0);
+            expect(ttl).toBeLessThanOrEqual(900);
 
             const nextValue = structuredClone(initialValue);
             const first = nextValue.general[0];

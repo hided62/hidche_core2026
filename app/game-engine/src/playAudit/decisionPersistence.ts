@@ -36,11 +36,21 @@ export const persistAuditDecisions = async (
                 hash: auditPolicyHash({ ...decision, steps }),
             };
         });
-        await tx.playAuditDecision.createMany({ data: headers, skipDuplicates: true });
-        const saved = await tx.playAuditDecision.findMany({
-            where: { id: { in: headers.map((row) => row.id) } },
-            select: { id: true, hash: true },
+        const select = { id: true, hash: true } as const;
+        const inserted = await tx.playAuditDecision.createManyAndReturn({
+            data: headers,
+            skipDuplicates: true,
+            select,
         });
+        // ON CONFLICT skips existing ids, including duplicates within the batch.
+        // Read those rows in a fresh statement before accepting a replay.
+        const saved =
+            inserted.length === headers.length
+                ? inserted
+                : await tx.playAuditDecision.findMany({
+                      where: { id: { in: headers.map((row) => row.id) } },
+                      select,
+                  });
         const hashes = new Map(saved.map((row) => [row.id, row.hash]));
         if (headers.some((row) => hashes.get(row.id) !== row.hash))
             throw new Error('Play audit decision replay conflict');

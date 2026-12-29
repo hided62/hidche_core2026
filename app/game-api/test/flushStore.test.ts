@@ -1,4 +1,5 @@
 import { createServer, type Socket } from 'node:net';
+import { setImmediate } from 'node:timers/promises';
 import { createClient } from 'redis';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -82,6 +83,75 @@ describe('RedisFlushStore authorization state', () => {
         expect((await store.getFlushedAt('user-1'))?.getTime()).toBe(300);
         expect(mGet).toHaveBeenCalledTimes(4);
     });
+    it('rechecks 512 live viewers with one MGET per boundary and honors a concurrent local flush', async () => {
+        const ids = Array.from({ length: 512 }, (_, index) => String(index));
+        const mGet = vi.fn(async (keys: string[]) => ['100', ...keys.slice(1).map((_, i) => (i === 1 ? '200' : null))]);
+        const store = new RedisFlushStore({ mGet }, 'fixture:flush');
+        const reader = store.createBatchedReader();
+        const first = await Promise.all(ids.map(reader.getFlushedAt));
+        expect(first.map((value) => value?.getTime())).toEqual(ids.map((_, i) => (i === 1 ? 200 : 100)));
+        expect(mGet).toHaveBeenCalledTimes(1);
+        expect(mGet.mock.calls[0]![0]).toEqual([
+            'fixture:flush:revocation:v1:baseline',
+            ...ids.map((id) => 'fixture:flush:revocation:v1:user:' + id),
+        ]);
+        const second = Promise.all(ids.map(reader.getFlushedAt));
+        store.applyFlush({ userId: '0', flushedAt: new Date(300).toISOString() });
+        expect((await second)[0]?.getTime()).toBe(300);
+        expect(mGet).toHaveBeenCalledTimes(2);
+    });
+
+    it('limits callers including duplicate users and keeps HTTP and live batches separate', async () => {
+        let rejectFirst!: (error: Error) => void;
+        const waiting = new Promise<(string | null)[]>((_resolve, reject) => {
+            rejectFirst = reject;
+        });
+        const mGet = vi.fn(async (_keys: string[]) => ['100', null]).mockReturnValueOnce(waiting);
+        const store = new RedisFlushStore({ mGet }, 'fixture:flush');
+        const http = store.createBatchedReader();
+        const live = store.createBatchedReader();
+        const first = Promise.allSettled(Array.from({ length: 512 }, () => http.getFlushedAt('same')));
+        await setImmediate();
+        await expect(http.getFlushedAt('other')).rejects.toThrow('unavailable');
+        expect(await live.getFlushedAt('same')).toEqual(new Date(100));
+        expect(mGet).toHaveBeenCalledTimes(2);
+        expect(mGet.mock.calls[0]![0]).toHaveLength(2);
+        await expect(http.getFlushedAt('same')).rejects.toThrow('unavailable');
+        rejectFirst(new Error('offline'));
+        expect((await first).every((result) => result.status === 'rejected')).toBe(true);
+        expect(await http.getFlushedAt('other')).toEqual(new Date(100));
+    });
+
+    it('coalesces separate heartbeat callbacks in the same event-loop turn before the command budget is spent', async () => {
+        const mGet = vi.fn(async (keys: string[]) => {
+            await setImmediate();
+            return ['100', ...keys.slice(1).map(() => null)];
+        });
+        const reader = new RedisFlushStore({ mGet }, 'fixture:flush').createBatchedReader();
+        // Each timer has its own microtask checkpoint, unlike synchronous pub/sub fan-out.
+        const callbacks = Array.from({ length: 300 }, (_, id) =>
+            setImmediate().then(() => reader.getFlushedAt(String(id)))
+        );
+        const results = await Promise.allSettled(callbacks);
+        expect(results.filter((result) => result.status === 'rejected')).toHaveLength(0);
+        expect(mGet).toHaveBeenCalledOnce();
+        expect(mGet.mock.calls[0]![0]).toHaveLength(301);
+    });
+
+    it('isolates a corrupt user watermark and rejects the entire batch on an invalid baseline or missing rows', async () => {
+        const mGet = vi
+            .fn()
+            .mockResolvedValueOnce(['100', 'bad', '200'])
+            .mockResolvedValueOnce([null, null, null])
+            .mockResolvedValueOnce(['100', null]);
+        const reader = new RedisFlushStore({ mGet }, 'fixture:flush').createBatchedReader();
+        const read = () => Promise.allSettled(['a', 'b'].map(reader.getFlushedAt));
+        expect(await read()).toMatchObject([{ status: 'rejected' }, { status: 'fulfilled', value: new Date(200) }]);
+        for (let i = 0; i < 2; i++) {
+            expect(await read()).toMatchObject([{ status: 'rejected' }, { status: 'rejected' }]);
+        }
+    });
+
     it('retains revocation after local cache eviction and a fresh store instance', async () => {
         const client = { mGet: async (keys: string[]) => (keys.length === 1 ? ['0'] : ['0', '200']) };
         const store = new RedisFlushStore(client, 'fixture:flush');

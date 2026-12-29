@@ -8,6 +8,12 @@ import {
     type MessageType,
 } from '@sammo-ts/logic/messages/message.js';
 import { applyReadModelDelta, cloneReadModelJson } from '@sammo-ts/common/realtime/delta';
+import {
+    prepareCommandTable,
+    commandPatchForTabs,
+    type CommandTable,
+    type DashboardCommandPatch,
+} from '../utils/dashboardCommandTable';
 import type { PublicRealtimeEvent, RealtimeReadModelInvalidation } from '@sammo-ts/common/realtime/types';
 import { trpc } from '../utils/trpc';
 import { useMapViewerStore } from './mapViewer';
@@ -45,7 +51,6 @@ export const useMainDashboardStore = defineStore('mainDashboard', () => {
     type LobbyInfo = Awaited<ReturnType<typeof trpc.lobby.info.query>>;
     type WorldMapResult = Awaited<ReturnType<typeof trpc.world.getMap.query>>;
     type MapLayout = Awaited<ReturnType<typeof trpc.world.getMapLayout.query>>;
-    type CommandTable = Awaited<ReturnType<typeof trpc.turns.getCommandTable.query>>;
     type MessageBundle = Awaited<ReturnType<typeof trpc.messages.getRecent.query>>;
     type PrivateMessageNotice = { messageId: number };
     type MessageContacts = Awaited<ReturnType<typeof trpc.messages.getContacts.query>>;
@@ -56,13 +61,11 @@ export const useMainDashboardStore = defineStore('mainDashboard', () => {
     type TournamentState = Awaited<ReturnType<typeof trpc.tournament.getState.query>>;
     type TournamentType = NonNullable<TournamentState>['type'];
     type ContextBundleDelta = Awaited<ReturnType<typeof trpc.dashboard.getContextBundleDelta.query>>;
-    type DashboardReadModelPatch = {
+    type DashboardReadModelPatch = DashboardCommandPatch & {
         contextSnapshot?: GeneralContext;
         contextRevision?: string | null;
-        commandTableRevision?: string | null;
         boardAccessRevision?: string | null;
         contextSourceRevision?: string | null;
-        commandTableSourceRevision?: string | null;
         boardAccessSourceRevision?: string | null;
         general?: PresentGeneralContext['general'] | null;
         city?: PresentGeneralContext['city'] | null;
@@ -70,7 +73,6 @@ export const useMainDashboardStore = defineStore('mainDashboard', () => {
         lobbyInfo?: LobbyInfo | null;
         worldMap?: WorldMapResult | null;
         mapLayout?: MapLayout | null;
-        commandTable?: CommandTable | null;
         messages?: MessageBundle | null;
         messageContacts?: MessageContacts | null;
         boardAccess?: BoardAccess | null;
@@ -482,8 +484,9 @@ export const useMainDashboardStore = defineStore('mainDashboard', () => {
         if (patch.worldMap !== undefined) worldMap.value = structurallyShare(worldMap.value, patch.worldMap);
         if (patch.mapLayout !== undefined) mapLayout.value = structurallyShare(mapLayout.value, patch.mapLayout);
         if (patch.commandTable !== undefined) {
-            commandTableSnapshot = patch.commandTable ?? undefined;
-            commandTable.value = structurallyShare(commandTable.value, patch.commandTable);
+            // 패치는 서버에서 받은 자료에만 적용한다. 메뉴에는 기존 명령별 목록을 제공한다.
+            commandTableSnapshot = patch.compactCommandTable ?? patch.commandTable ?? undefined;
+            commandTable.value = structurallyShare(toRaw(commandTable.value), patch.commandTable);
         }
         if (patch.messages !== undefined) {
             messages.value = structurallyShare(messages.value, patch.messages);
@@ -582,7 +585,7 @@ export const useMainDashboardStore = defineStore('mainDashboard', () => {
         patch.lobbyInfo = toRaw(lobbyInfo.value);
         patch.worldMap = toRaw(worldMap.value);
         patch.mapLayout = toRaw(mapLayout.value);
-        patch.commandTable = commandTableSnapshot ?? null;
+        patch.commandTable = toRaw(commandTable.value);
         patch.messages = toRaw(messages.value);
         patch.messageContacts = toRaw(messageContacts.value);
         patch.boardAccess = boardAccessSnapshot ?? null;
@@ -614,7 +617,7 @@ export const useMainDashboardStore = defineStore('mainDashboard', () => {
             patch.commandTableRevision = applied.revision;
             patch.commandTableSourceRevision = applied.sourceRevision ?? null;
             if (bundle.commandTable.kind !== 'unchanged') {
-                patch.commandTable = applied.data;
+                Object.assign(patch, prepareCommandTable(applied.data));
             }
         }
         if (bundle.boardAccess) {
@@ -639,6 +642,7 @@ export const useMainDashboardStore = defineStore('mainDashboard', () => {
             trpc.dashboard.getContextBundleDelta.query(
                 {
                     include,
+                    compactCommandTargets: true,
                     known: force
                         ? undefined
                         : {
@@ -777,7 +781,8 @@ export const useMainDashboardStore = defineStore('mainDashboard', () => {
         // BroadcastChannel uses the structured-clone algorithm. Normalize the
         // full payload so nested Vue proxies never reach that browser boundary.
         try {
-            realtimeCoordinator.postFromLeader({ kind: 'patch', patch: cloneReadModelJson(patch) });
+            const outgoing = commandPatchForTabs(patch, commandTableSnapshot);
+            realtimeCoordinator.postFromLeader({ kind: 'patch', patch: cloneReadModelJson(outgoing) });
         } catch {
             // Same-account fan-out is best effort; the leader's local refresh
             // and the next visibility/full-snapshot recovery remain valid.
@@ -1211,7 +1216,9 @@ export const useMainDashboardStore = defineStore('mainDashboard', () => {
         const account = session.user?.id ?? `general-${generalId.value}`;
         // Do not let a tab that survived a reset exchange stale read-model patches
         // with tabs belonging to the next season of the same profile.
-        const serverId = frontStatus.value?.serverId ?? profile;
+        // The initial context arrives before the other panels. Join the season's
+        // channel immediately even if getFrontStatus takes longer than the election.
+        const serverId = frontStatus.value?.serverId ?? contextSnapshot?.serverId ?? profile;
         const scope = `${encodeURIComponent(serverId)}:${encodeURIComponent(profile)}:${encodeURIComponent(account)}`;
         if (realtimeCoordinator && realtimeCoordinatorScope === scope) return;
 

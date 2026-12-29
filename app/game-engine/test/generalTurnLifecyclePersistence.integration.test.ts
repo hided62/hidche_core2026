@@ -15,7 +15,8 @@ import { loadTurnWorldFromDatabase } from '../src/turn/worldLoader.js';
 
 const databaseUrl = process.env.GENERAL_LIFECYCLE_DATABASE_URL;
 const integration = describe.skipIf(!databaseUrl);
-const generalIds = [990_001, 990_002, 990_003, 990_004, 990_005, 990_006, 990_007];
+const markerOnlyId = 990_008;
+const generalIds = [990_001, 990_002, 990_003, 990_004, 990_005, 990_006, 990_007, markerOnlyId];
 const userIds = [
     'integration-lifecycle-dead',
     'integration-lifecycle-retired',
@@ -1248,6 +1249,12 @@ integration('general turn lifecycle persistence', () => {
         world.executeGeneralTurn(world.getGeneralById(automaticGeneral.id)!);
         world.executeGeneralTurn(world.getGeneralById(general.id)!);
         world.executeGeneralTurn(world.getGeneralById(general.id)!);
+        // Two turns for one general share a reset. A marker without a lifecycle event still needs its own update.
+        const resetIds = [general.id, markerOnlyId];
+        await db.generalAccessLog.createMany({
+            data: resetIds.map((generalId) => ({ generalId, refreshScore: 77 })),
+        });
+        for (const id of resetIds) world.markGeneralAccessScoreReset(id);
         expect(world.peekDirtyState().lifecycleEvents.some((entry) => entry.outcome === 'retired')).toBe(true);
         expect(world.peekDirtyState().inheritancePointAdjustments).toContainEqual({
             userId: general.userId,
@@ -1270,6 +1277,13 @@ integration('general turn lifecycle persistence', () => {
                 durationMs: 0,
                 partial: false,
             });
+            const revisions = hooks.takeCommittedReadModelChangeReceipt()?.invalidation.revisions;
+            for (const entityId of resetIds) {
+                expect(revisions).toContainEqual(expect.objectContaining({ domain: 'access.general', entityId }));
+                await expect(
+                    db.generalAccessLog.findUniqueOrThrow({ where: { generalId: entityId } })
+                ).resolves.toMatchObject({ refreshScore: 0 });
+            }
         } finally {
             await hooks.close();
         }

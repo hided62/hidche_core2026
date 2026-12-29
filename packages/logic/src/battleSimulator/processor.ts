@@ -17,15 +17,12 @@ import {
     WAR_TRAIT_KEYS,
     type RefOrderedActionStack,
 } from '../actionModules/index.js';
-import { compileCrewTypeCatalog } from '../crewType/index.js';
 import type { City, General, Nation } from '../domain/entities.js';
 import { createInheritBuffModules } from '../inheritance/inheritBuff.js';
 import { createItemActionModules, createItemModuleRegistry, ITEM_KEYS, loadItemModules } from '../items/index.js';
 import { formatLogText, LogCategory, LogFormat, LogScope, type ActionLogger } from '../logging/index.js';
 import {
-    createCrewTypeWarTriggerRegistry,
-    resolveDefenderOrder,
-    resolveWarBattle,
+    createWarBattleResolver,
     simpleSerialize,
     type WarBattleOutcome,
     type WarActionModule,
@@ -44,7 +41,6 @@ const inheritBuffModules = createInheritBuffModules();
 const itemWarModules: WarActionModule[] = createItemActionModules(
     createItemModuleRegistry(await loadItemModules([...ITEM_KEYS]))
 ).war;
-const crewTypeWarTriggerRegistry = createCrewTypeWarTriggerRegistry();
 const traitCatalog = createTraitCatalog({
     domestic: [
         ...(await loadDomesticTraitModules([...DOMESTIC_TRAIT_KEYS])),
@@ -61,10 +57,9 @@ const warTraitModule = new TraitWarActionRouter('war', traitCatalog);
 const personalityWarModule = new TraitWarActionRouter('personality', traitCatalog);
 
 const buildWarActionModules = (
-    unitSet: UnitSetDefinition,
+    crewType: WarActionModule,
     scenarioEffect?: string | null
 ): RefOrderedActionStack<WarActionModule> => {
-    const crewTypeCatalog = compileCrewTypeCatalog(unitSet, crewTypeWarTriggerRegistry);
     const scenario = createScenarioEffectActionModules(scenarioEffect);
     return createRefOrderedActionStack<WarActionModule>({
         nation: nationWarModule,
@@ -72,7 +67,7 @@ const buildWarActionModules = (
         domestic: domesticWarModule,
         war: warTraitModule,
         personality: personalityWarModule,
-        crewType: crewTypeCatalog.warActionModule,
+        crewType,
         inheritance: inheritBuffModules.war,
         scenario: scenario.war,
         items: itemWarModules,
@@ -317,10 +312,10 @@ const resolveDefenderOrderPayload = (payload: BattleSimJobPayload): number[] => 
     const defenderCity = mapCityPayload(payload.defenderCity);
     const attacker = mapGeneralPayload(payload.attackerGeneral, attackerCity.id);
     const defenders = payload.defenderGenerals.map((general) => mapGeneralPayload(general, defenderCity.id));
-    const warActionModules = buildWarActionModules(payload.unitSet, payload.scenarioEffect);
+    const resolver = createWarBattleResolver(payload.unitSet);
+    const warActionModules = buildWarActionModules(resolver.warActionModule, payload.scenarioEffect);
 
-    return resolveDefenderOrder({
-        unitSet: payload.unitSet,
+    return resolver.resolveDefenderOrder({
         config: payload.config,
         time: payload.time,
         seed: 'order',
@@ -363,7 +358,8 @@ export const processBattleSimJob = (
     }
 
     let repeatCnt = payload.repeatCnt;
-    const warActionModules = buildWarActionModules(payload.unitSet, payload.scenarioEffect);
+    const resolver = createWarBattleResolver(payload.unitSet);
+    const warActionModules = buildWarActionModules(resolver.warActionModule, payload.scenarioEffect);
     const baseSeed = payload.seed ?? '';
     if (baseSeed) {
         repeatCnt = 1;
@@ -400,10 +396,9 @@ export const processBattleSimJob = (
             initialRice.set(defender.id, defender.rice);
         }
 
-        const outcome = resolveWarBattle({
+        const outcome = resolver.resolveBattle({
             seed,
             ...(options.rngFactory ? { rng: options.rngFactory(seed) } : {}),
-            unitSet: payload.unitSet,
             config: payload.config,
             time: payload.time,
             attacker: {

@@ -1,5 +1,6 @@
 import { searchDistance, searchDistanceEntries } from '@sammo-ts/logic/world/distance.js';
 
+import { filterGenerals } from '../../worldQueries.js';
 import type { GeneralAI } from '../core.js';
 import { asRecord, readMetaNumber, valueFit } from '../../aiUtils.js';
 import { ACTION_REST } from './helpers.js';
@@ -26,13 +27,17 @@ export const do국가선택 = (ai: GeneralAI) => {
             // Ref queries the nation table, which has no synthetic neutral row.
             const nations = ai.worldRef.listNations().filter((nation) => nation.id > 0);
             const nationCount = nations.length;
-            const notFullNationCount = nations.filter((nation) => {
-                const count = ai.worldRef!.listGenerals().filter((general) => general.nationId === nation.id).length;
-                return count < ai.commandEnv.initialNationGenLimit;
-            }).length;
-            if (nationCount === 0 || notFullNationCount === 0) {
-                return null;
+            if (nationCount === 0) return null;
+
+            // Ref nation.gennum과 같은 정원 판정에 이번 명령까지 반영한 장수 목록을 한 번만 읽는다.
+            const counts = new Map<number, number>();
+            for (const { nationId } of ai.worldRef.listGenerals()) {
+                counts.set(nationId, (counts.get(nationId) ?? 0) + 1);
             }
+            const notFullNationCount = nations.filter(
+                (nation) => (counts.get(nation.id) ?? 0) < ai.commandEnv.initialNationGenLimit
+            ).length;
+            if (notFullNationCount === 0) return null;
             const rejectProbability = Math.pow(1 / (nationCount + 1) / Math.pow(notFullNationCount, 3), 1 / 4);
             if (ai.rng.nextBool(rejectProbability)) {
                 return null;
@@ -104,10 +109,10 @@ export const do거병 = (ai: GeneralAI) => {
             .filter((c) => c.nationId !== 0)
             .map((c) => c.id)
     );
-    for (const general of ai.worldRef.listGenerals()) {
+    for (const general of filterGenerals(ai.worldRef, (row) => row.officerLevel === 12)) {
         // Ref joins through city and checks city.nation=0. A ruler of a newly
         // raised wandering nation therefore still occupies its neutral city.
-        if (general.officerLevel === 12 && ai.worldRef.getCityById(general.cityId)?.nationId === 0) {
+        if (ai.worldRef.getCityById(general.cityId)?.nationId === 0) {
             occupied.add(general.cityId);
         }
     }
@@ -186,9 +191,10 @@ export const do선양 = (ai: GeneralAI) => {
     if (!ai.worldRef) {
         return null;
     }
-    const candidates = ai.worldRef
-        .listGenerals()
-        .filter((general) => general.nationId === ai.general.nationId && general.npcState !== 5);
+    const candidates = filterGenerals(
+        ai.worldRef,
+        (general) => general.nationId === ai.general.nationId && general.npcState !== 5
+    );
     if (candidates.length === 0) {
         return null;
     }
@@ -200,7 +206,7 @@ export const do방랑군이동 = (ai: GeneralAI) => {
     if (!city || !ai.map || !ai.worldRef) {
         return null;
     }
-    const rulers = ai.worldRef.listGenerals().filter((general) => general.officerLevel === 12);
+    const rulers = filterGenerals(ai.worldRef, (general) => general.officerLevel === 12);
     if (rulers.filter((general) => general.cityId === city.id).length <= 1 && [5, 6].includes(city.level)) {
         return null;
     }

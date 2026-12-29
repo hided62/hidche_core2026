@@ -38,6 +38,43 @@ describe('createJsonPatch', () => {
         ).toEqual(next);
     });
 
+    it('honors undefined fields and removal order even when every key is identical', () => {
+        const current = { added: undefined, changed: 1, removed: true, skipped: undefined };
+        const next = { added: null, changed: 2, removed: undefined, skipped: undefined };
+        expect(createJsonPatch(current, next)).toEqual([
+            { op: 'remove', path: '/removed' },
+            { op: 'add', path: '/added', value: null },
+            { op: 'replace', path: '/changed', value: 2 },
+        ]);
+    });
+
+    it('keeps JSON field membership and operation order for missing, hidden and undefined values', () => {
+        const current = Object.assign(Object.create({ inherited: 1 }), {
+            removed: 1,
+            omitted: undefined,
+            nested: { 'a~/b': 2 },
+            gone: 5,
+        });
+        Object.defineProperty(current, 'hidden', { value: 9 });
+        const next = {
+            inherited: 1,
+            hidden: 9,
+            omitted: 2,
+            nested: { 'a~/b': 3 },
+            gone: undefined,
+            ['__proto__']: 'text',
+        };
+        expect(createJsonPatch(current, next)).toEqual([
+            { op: 'remove', path: '/removed' },
+            { op: 'remove', path: '/gone' },
+            { op: 'add', path: '/inherited', value: 1 },
+            { op: 'add', path: '/hidden', value: 9 },
+            { op: 'add', path: '/omitted', value: 2 },
+            { op: 'replace', path: '/nested/a~0~1b', value: 3 },
+            { op: 'add', path: '/__proto__', value: 'text' },
+        ]);
+    });
+
     it('resizes arrays linearly and escapes object keys as JSON Pointer tokens', () => {
         const current = { 'a/b~c': { values: [1, 2] }, removed: true };
         const next = { 'a/b~c': { values: [1, 2, 3] }, added: true };

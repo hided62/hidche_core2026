@@ -40,16 +40,7 @@ const buildContext = (
                     officerLevel: options.officerLevel ?? 1,
                     nationId: 2,
                 })),
-                findMany: vi.fn(async (input: { where?: { meta?: unknown } }) =>
-                    input.where?.meta
-                        ? (options.officeRows ?? [])
-                        : [
-                              { id: 7, name: '유비', nationId: 2 },
-                              { id: 8, name: '관우', nationId: 2 },
-                              { id: 9, name: '조조', nationId: 3 },
-                              { id: 10, name: '재야장수', nationId: 0 },
-                          ]
-                ),
+                findMany: vi.fn(async () => options.officeRows ?? []),
             },
             worldState: {
                 findFirst: vi.fn(async () => ({
@@ -68,19 +59,17 @@ const buildContext = (
                     },
                 })),
             },
-            generalAccessLog: {
-                findMany: vi.fn(async () => [{ generalId: 7 }, { generalId: 8 }, { generalId: 9 }, { generalId: 10 }]),
-            },
+            $queryRaw: vi.fn(async () => [
+                { nationId: 2, nationName: '촉', onlineCount: 2, ownNames: '유비, 관우' },
+                { nationId: 0, nationName: null, onlineCount: 1, ownNames: null },
+                { nationId: 3, nationName: '위', onlineCount: 1, ownNames: null },
+            ]),
             nation: {
                 findUnique: vi.fn(async () => ({
                     meta: {
                         notice: '<p>북벌 준비</p>',
                     },
                 })),
-                findMany: vi.fn(async () => [
-                    { id: 2, name: '촉' },
-                    { id: 3, name: '위' },
-                ]),
             },
             votePoll: {
                 findMany: vi.fn(async () => [
@@ -119,6 +108,10 @@ describe('general.getFrontStatus', () => {
 
         const result = await caller.general.getFrontStatus();
 
+        expect(context.db.worldState.findFirst).toHaveBeenCalledExactlyOnceWith({
+            orderBy: { id: 'asc' },
+            select: expect.objectContaining({ clockTick: true, clockRevision: true, meta: true }),
+        });
         expect(result).toEqual({
             serverId: 'che_260819_front',
             cityOfficeRequests: { generalId: 7, nationId: 2, ids: [] },
@@ -133,14 +126,11 @@ describe('general.getFrontStatus', () => {
                 hasVoted: false,
             },
         });
-        expect(context.db.generalAccessLog.findMany).toHaveBeenCalledWith({
-            where: {
-                lastActionAt: {
-                    gte: new Date('2026-07-26T10:00:00.000Z'),
-                },
-            },
-            select: { generalId: true },
-        });
+        expect(context.db.$queryRaw).toHaveBeenCalledExactlyOnceWith(
+            expect.any(Array),
+            2,
+            new Date('2026-07-26T10:00:00.000Z')
+        );
     });
 
     it('reports that the session-owned general already voted', async () => {
@@ -181,9 +171,11 @@ describe('general.getFrontStatus', () => {
     });
 
     it('requires a game session and does not expose names or policy publicly', async () => {
-        const caller = appRouter.createCaller(buildContext({ auth: null }));
+        const context = buildContext({ auth: null });
+        const caller = appRouter.createCaller(context);
 
         await expect(caller.general.getFrontStatus()).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+        expect(context.db.$queryRaw).not.toHaveBeenCalled();
     });
 });
 

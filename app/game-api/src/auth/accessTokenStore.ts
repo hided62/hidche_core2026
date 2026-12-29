@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import { parseGameSessionTokenPayload, type GameSessionTokenPayload } from '@sammo-ts/common/auth/gameToken';
 import { isValid, parseISO } from 'date-fns';
+import { createBatchLookup } from '../services/batchLookup.js';
 
 interface RedisClientLike {
     get(key: string): Promise<string | null>;
@@ -33,6 +34,16 @@ const resolveTtlSeconds = (expiresAt: string): number => {
     }
     const ttl = Math.floor((parsed.getTime() - Date.now()) / 1000);
     return ttl > 0 ? ttl : 0;
+};
+
+const readActiveSession = (raw: string | null): GameSessionTokenPayload | null => {
+    if (!raw) return null;
+    try {
+        const payload = parseGameSessionTokenPayload(JSON.parse(raw));
+        return payload && resolveTtlSeconds(payload.expiresAt) > 0 ? payload : null;
+    } catch {
+        return null;
+    }
 };
 
 export class RedisAccessTokenStore {
@@ -90,23 +101,7 @@ export class RedisAccessTokenStore {
             return null;
         }
         const key = buildAccessKey(this.profileName, accessToken);
-        const raw = await this.client.get(key);
-        if (!raw) {
-            return null;
-        }
-        try {
-            const payload = parseGameSessionTokenPayload(JSON.parse(raw));
-            if (!payload) {
-                return null;
-            }
-            const ttl = resolveTtlSeconds(payload.expiresAt);
-            if (ttl <= 0) {
-                return null;
-            }
-            return payload;
-        } catch {
-            return null;
-        }
+        return readActiveSession(await this.client.get(key));
     }
 
     async revoke(accessToken: string): Promise<boolean> {
@@ -120,3 +115,21 @@ export class RedisAccessTokenStore {
         return (await this.client.del(key)) > 0;
     }
 }
+
+// SSE의 동시 조회만 합친다. 같은 토큰을 쓰는 탭도 각자 파싱하고 남은 TTL을 검사한다.
+export const createRealtimeTokenReader = (
+    client: { mGet(keys: string[]): Promise<(string | null)[]> },
+    profileName: string
+): Pick<RedisAccessTokenStore, 'get'> => {
+    const lookup = createBatchLookup(async (keys) => {
+        const values = await client.mGet([...keys]);
+        if (values.length !== keys.length) throw new Error('Game access token storage is unavailable.');
+        return new Map(keys.map((key, index) => [key, values[index]!]));
+    });
+    return {
+        get: async (token) => {
+            if (!RedisAccessTokenStore.isAccessToken(token)) return null;
+            return readActiveSession((await lookup(buildAccessKey(profileName, token))) ?? null);
+        },
+    };
+};

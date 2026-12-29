@@ -55,6 +55,34 @@ const archivedGeneral = (): TurnGeneral => ({
 });
 
 describe('general lifecycle archive history', () => {
+    it('resets active and detached generals without querying the season settlement status', async () => {
+        const active = archivedGeneral();
+        const detached = { ...active, id: active.id + 1 };
+        const prisma = {
+            gameHistory: { findUnique: vi.fn() },
+            generalAccessLog: { updateMany: vi.fn(), deleteMany: vi.fn() },
+        } as unknown as GamePrisma.TransactionClient;
+        const reset = await persistGeneralLifecycleEvents(
+            prisma,
+            [
+                { generalId: active.id, outcome: 'active', before: active, year: 200, month: 1 },
+                { generalId: detached.id, outcome: 'detached', before: detached, year: 200, month: 1 },
+            ],
+            { serverId: 'archive-fixture' },
+            {}
+        );
+
+        expect(prisma.gameHistory.findUnique).not.toHaveBeenCalled();
+        expect(prisma.generalAccessLog.updateMany).toHaveBeenCalledExactlyOnceWith({
+            where: { generalId: { in: [active.id, detached.id] } },
+            data: { refreshScore: 0 },
+        });
+        expect(prisma.generalAccessLog.deleteMany).toHaveBeenCalledExactlyOnceWith({
+            where: { generalId: detached.id },
+        });
+        expect(reset).toEqual(new Set([active.id, detached.id]));
+    });
+
     it('stores the general history in descending log order when a general is deleted', async () => {
         const general = archivedGeneral();
         const upsert = vi.fn(async () => undefined);
@@ -91,6 +119,7 @@ describe('general lifecycle archive history', () => {
 
         await persistGeneralLifecycleEvents(prisma, [event], { serverId: 'archive-fixture' }, {});
 
+        expect(prisma.gameHistory.findUnique).toHaveBeenCalledOnce();
         expect(prisma.logEntry.findMany).toHaveBeenCalledWith({
             where: {
                 generalId: general.id,

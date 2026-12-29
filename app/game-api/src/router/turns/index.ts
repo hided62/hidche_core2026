@@ -1,11 +1,11 @@
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
-import { loadActionModuleBundle } from '@sammo-ts/logic';
 import { asRecord } from '@sammo-ts/common';
+import { expandCommandGeneralRoster, expandCommandNationRoster } from '@sammo-ts/common/game/commandRoster';
 import { GamePrisma } from '@sammo-ts/infra';
 
 import { accessAuthedInputProcedure, authedProcedure, router } from '../../trpc.js';
-import { buildBattleSimEnvironment } from '../../battleSim/environment.js';
+import { loadCommandTableResources } from '../../turns/commandTableResources.js';
 import { loadBattleSimTraitOptions } from '../../battleSim/simulatorOptions.js';
 import {
     buildRecruitmentCommandInfo,
@@ -13,12 +13,12 @@ import {
     evaluateReservedTurnPermission,
     resolveCommandJoinEnv,
 } from '../../turns/commandTable.js';
+import { formatCommandNumber, plainLegacyInfo } from '../../turns/commandFormat.js';
 import { loadMapDefinitionByName } from '../../maps/mapDefinition.js';
 import {
     assertReservedTurnActionAvailable,
     assertReservedTurnArgsPassLegacyBasicValidation,
     buildEquipmentTradeItemOptions,
-    loadEquipmentTradeItemOrder,
     parseReservedTurnArgs,
     TURN_COMMAND_NATION_COLORS,
     type TurnCommandInputOptions,
@@ -40,15 +40,22 @@ import {
     shiftGeneralTurns,
     shiftNationTurns,
 } from '../../turns/reservedTurns.js';
-import { getOwnedGeneral } from '../shared/general.js';
+import { loadCommandTableRows } from '../../turns/commandTargetRows.js';
+import {
+    assertGeneralMembership,
+    getOwnedCommandSource,
+    getOwnedGeneral,
+    retryMembershipChange,
+    type GeneralMembership,
+} from '../shared/general.js';
 import type { GameApiContext, GeneralRow, WorldStateRow } from '../../context.js';
 import {
     buildRefAmountPresets,
-    buildRefGeneralTargetOptions,
-    buildRefNationTargetOptions,
+    projectCommandNations,
     COUNTER_STRATEGY_COMMAND_KEYS,
 } from '../../turns/commandTargets.js';
 import { resolveImpossibleStrategicCommands } from '../../services/mainNationProjection.js';
+import { waitForAllReads } from '../../services/waitForAllReads.js';
 import { resolveNationBlockScout, resolveNationScoutMessage } from '../nation/shared.js';
 
 const zPushAmount = z
@@ -145,13 +152,6 @@ const resolveMapName = (worldState: WorldStateRow, fallback: string): string => 
     const mapName = environment.mapName;
     return typeof mapName === 'string' && mapName.trim().length > 0 ? mapName : fallback;
 };
-
-const plainLegacyInfo = (value: string): string =>
-    value
-        .replace(/<br\s*\/?>/giu, ' · ')
-        .replace(/<[^>]+>/gu, '')
-        .replace(/\s+/gu, ' ')
-        .trim();
 
 const readGeneralMetaNumber = (meta: unknown, key: string): number | null => {
     if (!meta || typeof meta !== 'object' || Array.isArray(meta)) return null;
@@ -250,8 +250,13 @@ const assertReservedTurnPermission = async (
     });
 };
 
-export const getTurnCommandTable = async (ctx: GameApiContext, generalId: number) => {
-    const [worldState, general] = await Promise.all([ctx.db.worldState.findFirst(), getOwnedGeneral(ctx, generalId)]);
+export const getTurnCommandTable = async (
+    ctx: GameApiContext,
+    generalId: number,
+    compactCommandTargets = false,
+    expected?: GeneralMembership
+) => {
+    const { worldState, scope } = await getOwnedCommandSource(ctx, generalId);
 
     if (!worldState) {
         throw new TRPCError({
@@ -260,102 +265,30 @@ export const getTurnCommandTable = async (ctx: GameApiContext, generalId: number
         });
     }
 
-    const environmentPromise = buildBattleSimEnvironment(worldState, ctx.profile.id);
-    const moduleBundlePromise = environmentPromise.then((environment) =>
-        loadActionModuleBundle(environment.unitSet, environment.scenarioEffect)
-    );
     const [
-        city,
-        nation,
-        nationGenerals,
-        cities,
-        nations,
-        generals,
-        diplomacy,
-        troops,
-        environment,
+        {
+            nation: { nation, nationGenerals, diplomacy },
+            targets: { cities, nations, nationNames, cityById, generalCountByNation, cityCountByNation },
+            candidates,
+        },
+        { unitSet, moduleBundle, itemOrder },
         traits,
-        moduleBundle,
         map,
-        itemOrder,
-    ] = await Promise.all([
-        general.cityId > 0
-            ? ctx.db.city.findUnique({
-                  where: { id: general.cityId },
-              })
-            : null,
-        general.nationId > 0
-            ? ctx.db.nation.findUnique({
-                  where: { id: general.nationId },
-              })
-            : null,
-        general.nationId > 0
-            ? ctx.db.general.findMany({
-                  where: { nationId: general.nationId },
-              })
-            : Promise.resolve(null),
-        ctx.db.city.findMany({ orderBy: { id: 'asc' } }),
-        ctx.db.nation.findMany({
-            select: {
-                id: true,
-                name: true,
-                color: true,
-                capitalCityId: true,
-                level: true,
-                meta: true,
-            },
-            orderBy: { id: 'asc' },
-        }),
-        ctx.db.general.findMany({
-            select: {
-                id: true,
-                name: true,
-                nationId: true,
-                cityId: true,
-                npcState: true,
-                officerLevel: true,
-                gold: true,
-                rice: true,
-                leadership: true,
-                strength: true,
-                intel: true,
-                crew: true,
-                train: true,
-                atmos: true,
-                troopId: true,
-            },
-            orderBy: [{ npcState: 'asc' }, { name: 'asc' }, { id: 'asc' }],
-        }),
-        general.nationId > 0
-            ? ctx.db.diplomacy.findMany({ where: { srcNationId: general.nationId } })
-            : Promise.resolve([]),
-        general.nationId > 0
-            ? ctx.db.troop.findMany({ where: { nationId: general.nationId }, orderBy: { troopLeaderId: 'asc' } })
-            : Promise.resolve([]),
-        environmentPromise,
+    ] = await waitForAllReads([
+        loadCommandTableRows(ctx, scope),
+        loadCommandTableResources(worldState, ctx.profile.id),
         loadBattleSimTraitOptions(),
-        moduleBundlePromise,
         loadMapDefinitionByName(resolveMapName(worldState, ctx.profile.id)),
-        loadEquipmentTradeItemOrder(worldState.scenarioCode),
     ]);
 
-    const nationById = new Map(nations.map((entry) => [entry.id, entry]));
-    const cityById = new Map(cities.map((entry) => [entry.id, entry]));
-    const generalCountByNation = new Map<number, number>();
-    for (const entry of generals) {
-        generalCountByNation.set(entry.nationId, (generalCountByNation.get(entry.nationId) ?? 0) + 1);
-    }
-    const cityCountByNation = new Map<number, number>();
-    for (const entry of cities) {
-        cityCountByNation.set(entry.nationId, (cityCountByNation.get(entry.nationId) ?? 0) + 1);
-    }
+    // 목록을 다 읽은 뒤 명령 계산에 필요한 장수 원본으로 소유권과 소속을 다시 확인한다.
+    const general = await getOwnedGeneral(ctx, generalId);
+    assertGeneralMembership(general, scope.nationId, expected);
+    const city = general.cityId > 0 ? (cityById.get(general.cityId) ?? null) : null;
     const diplomacyByNation = new Map(diplomacy.map((entry) => [entry.destNationId, entry]));
     const adjacentNationIds = new Set<number>();
-    const actorCityIds = new Set(
-        cities.filter((entry) => entry.nationId === general.nationId).map((entry) => entry.id)
-    );
     for (const mapCity of map.cities) {
-        if (!actorCityIds.has(mapCity.id)) continue;
+        if (cityById.get(mapCity.id)?.nationId !== general.nationId) continue;
         for (const adjacentId of mapCity.connections) {
             const adjacentNationId = cityById.get(adjacentId)?.nationId;
             if (adjacentNationId && adjacentNationId !== general.nationId) adjacentNationIds.add(adjacentNationId);
@@ -367,7 +300,7 @@ export const getTurnCommandTable = async (ctx: GameApiContext, generalId: number
             (entry) => [`che_${entry.name}`, entry.remainingTurns]
         )
     );
-    const nationTargetOptions = buildRefNationTargetOptions({
+    const nationTargetOptions = projectCommandNations({
         actorNationId: general.nationId,
         join: { actorNpcState: general.npcState, ...resolveCommandJoinEnv(worldState) },
         strategyAvailable: COUNTER_STRATEGY_COMMAND_KEYS.some((key) => strategyCooldowns[key] === undefined),
@@ -394,14 +327,7 @@ export const getTurnCommandTable = async (ctx: GameApiContext, generalId: number
             };
         }),
     });
-    const generalTargetOptions = buildRefGeneralTargetOptions({
-        actorId: general.id,
-        actorNationId: general.nationId,
-        generals,
-        nationNames: new Map(nations.map((entry) => [entry.id, entry.name])),
-        cityNames: new Map(cities.map((entry) => [entry.id, entry.name])),
-        troopNames: new Map(troops.map((entry) => [entry.troopLeaderId, entry.name])),
-    });
+    const generalRoster = { actorId: general.id, candidates };
     const items = buildEquipmentTradeItemOptions({
         itemOrder,
         configConst: asRecord(asRecord(worldState.config).const),
@@ -419,25 +345,26 @@ export const getTurnCommandTable = async (ctx: GameApiContext, generalId: number
     const inputOptions: TurnCommandInputOptions = {
         cities: cities.map((entry) => ({
             value: entry.id,
-            label: `${entry.name} (${nationById.get(entry.nationId)?.name ?? '무주'})`,
-            targetNames: { name: entry.name, nationName: nationById.get(entry.nationId)?.name ?? null },
+            label: `${entry.name} (${nationNames.get(entry.nationId) ?? '무주'})`,
+            targetNames: { name: entry.name, nationName: nationNames.get(entry.nationId) ?? null },
         })),
         nations: nationTargetOptions.nations,
-        nationTargets: nationTargetOptions.nationTargets,
+        ...(compactCommandTargets
+            ? { targetRoster: { generals: generalRoster, nations: nationTargetOptions.roster } }
+            : { nationTargets: expandCommandNationRoster(nationTargetOptions.nations, nationTargetOptions.roster) }),
         nationScoutMessages: nationTargetOptions.nationScoutMessages,
         strategyCooldowns,
-        generals: generalTargetOptions.generals,
-        generalTargets: generalTargetOptions.generalTargets,
-        crewTypes: (environment.unitSet.crewTypes ?? [])
+        ...(compactCommandTargets ? { generals: [] } : expandCommandGeneralRoster(generalRoster)),
+        crewTypes: (unitSet.crewTypes ?? [])
             .filter((entry) => !entry.requirements.some((requirement) => requirement.type === 'Impossible'))
             .map((entry) => ({ value: entry.id, label: entry.name })),
-        armTypes: Object.entries(environment.unitSet.armTypes ?? {}).map(([value, label]) => {
+        armTypes: Object.entries(unitSet.armTypes ?? {}).map(([value, label]) => {
             const dexterity = readGeneralMetaNumber(general.meta, `dex${value}`);
             if (dexterity !== null) dexterityByArmType[value] = dexterity;
             return {
                 value: Number(value),
                 label,
-                ...(dexterity === null ? {} : { description: `현재 숙련 ${dexterity.toLocaleString()}` }),
+                ...(dexterity === null ? {} : { description: `현재 숙련 ${formatCommandNumber(dexterity)}` }),
             };
         }),
         nationTypes: traits.nationTypes.map((entry) => ({
@@ -458,7 +385,7 @@ export const getTurnCommandTable = async (ctx: GameApiContext, generalId: number
             nation,
             cities,
             map,
-            unitSet: environment.unitSet,
+            unitSet,
             generalActionModules: moduleBundle.general,
         }),
         amountPresets: buildRefAmountPresets(
@@ -491,7 +418,7 @@ export const turnsRouter = router({
         z.object({
             generalId: z.number().int().positive(),
         })
-    ).query(({ ctx, input }) => getTurnCommandTable(ctx, input.generalId)),
+    ).query(({ ctx, input }) => retryMembershipChange(() => getTurnCommandTable(ctx, input.generalId))),
     reserved: router({
         getGeneral: authedProcedure
             .input(

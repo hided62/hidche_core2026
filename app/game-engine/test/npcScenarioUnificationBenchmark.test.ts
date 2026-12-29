@@ -17,6 +17,9 @@ import { NpcUnificationTimingProfiler } from './helpers/npcUnificationTimingProf
 
 const benchmarkEnabled = process.env.NPC_UNIFICATION_BENCHMARK === '1';
 const benchmarkDescribe = describe.runIf(benchmarkEnabled);
+const tracePath = process.env.NPC_UNIFICATION_BENCHMARK_TRACE_PATH;
+// Tracing also runs against earlier engines and hashes every reservation slot each month.
+const timeout = tracePath ? 3 * 60 * 60 * 1_000 : 30 * 60 * 1_000;
 const SCENARIO_ID = 2601;
 const HIDDEN_SEED = 'scenario-2601-npc-unification-benchmark-v1';
 const CAPACITY_PROFILE = '1200-generals-5m';
@@ -35,17 +38,15 @@ const canonicalize = (value: unknown): string => {
     return JSON.stringify(value);
 };
 
+const hashSnapshot = (value: unknown): string => createHash('sha256').update(canonicalize(value)).digest('hex');
+
 const hashWorldState = (world: InMemoryTurnWorld): string =>
-    createHash('sha256')
-        .update(
-            canonicalize({
-                state: world.getState(),
-                generals: world.listGenerals().sort((left, right) => left.id - right.id),
-                cities: world.listCities().sort((left, right) => left.id - right.id),
-                nations: world.listNations().sort((left, right) => left.id - right.id),
-            })
-        )
-        .digest('hex');
+    hashSnapshot({
+        state: world.getState(),
+        generals: world.listGenerals().sort((left, right) => left.id - right.id),
+        cities: world.listCities().sort((left, right) => left.id - right.id),
+        nations: world.listNations().sort((left, right) => left.id - right.id),
+    });
 
 const buildCapacityGenerals = (
     sourceGenerals: readonly TurnGeneral[],
@@ -169,7 +170,7 @@ const applyConvergenceAssist = (world: InMemoryTurnWorld, mode: string): void =>
 };
 
 benchmarkDescribe('scenario 2601 NPC 완전 인메모리 천통 벤치마크', () => {
-    it('DB와 Redis 없이 시작 상태부터 통일까지 자동 실행하고 상세 시간을 기록한다', async () => {
+    it('DB와 Redis 없이 시작 상태부터 통일까지 자동 실행하고 상세 시간을 기록한다', { timeout }, async () => {
         const startedAtNs = process.hrtime.bigint();
         const scenario = await loadScenarioDefinitionById(SCENARIO_ID);
         const map = await loadMapDefinitionByName(scenario.config.environment.mapName);
@@ -245,7 +246,10 @@ benchmarkDescribe('scenario 2601 NPC 완전 인메모리 천통 벤치마크', (
             lastTurnTime: startTime,
             clockBaseTime: startTime,
             clockTick: 0,
-            clockMode: 'manual',
+            // The processor receives an explicit target each tick. Natural unification must
+            // still start from RUNNING to enter the production clock's terminal phase.
+            clockMode: capacityMode ? 'manual' : 'realtime',
+            clockPhase: capacityMode ? 'MANUAL' : 'RUNNING',
             clockWallAnchor: startTime,
             lastTurnTick: 0,
             meta: {
@@ -309,6 +313,14 @@ benchmarkDescribe('scenario 2601 NPC 완전 인메모리 천통 벤치마크', (
 
         const maximumYear = Number(process.env.NPC_UNIFICATION_BENCHMARK_MAX_YEAR ?? 300);
         const fixedCapacityMonths = Number(process.env.NPC_UNIFICATION_BENCHMARK_FIXED_MONTHS ?? 1);
+        // 시간 측정과 분리해 실행한다. 최종 상태만으로는 중간 로그·결정·예약 변경의 차이를 잡지 못한다.
+        const monthlyHashes: Array<{
+            year: number;
+            month: number;
+            world: string;
+            changes: string;
+            reservations: string;
+        }> = [];
         let simulatedCapacityMonths = 0;
         while (true) {
             const before = harness.world.getState();
@@ -329,6 +341,16 @@ benchmarkDescribe('scenario 2601 NPC 완전 인메모리 천통 벤치마크', (
             discardedDrafts.messages += changes.messages.length;
             discardedDrafts.neutralAuctions += changes.pendingNeutralAuctions.length;
             const reservedChanges = harness.reservedTurnStore.peekDirtyState();
+            if (tracePath) {
+                // peekDirtyState only identifies changed queues. Also compare the commands, arguments and slot order.
+                monthlyHashes.push({
+                    year: before.currentYear,
+                    month: before.currentMonth,
+                    world: hashWorldState(harness.world),
+                    changes: hashSnapshot({ state: harness.world.getState(), changes, reservedChanges }),
+                    reservations: hashSnapshot(harness.reservedTurnStore.captureState()),
+                });
+            }
             harness.reservedTurnStore.acknowledgeDirtyState(reservedChanges);
 
             const current = harness.world.getState();
@@ -337,6 +359,11 @@ benchmarkDescribe('scenario 2601 NPC 완전 인메모리 천통 벤치마크', (
             if ((meta.isUnited ?? meta.isunited ?? 0) !== 0) break;
             if (capacityMode && simulatedCapacityMonths >= fixedCapacityMonths) break;
             if (current.currentYear >= maximumYear) break;
+        }
+
+        if (tracePath) {
+            mkdirSync(dirname(tracePath), { recursive: true });
+            writeFileSync(tracePath, JSON.stringify(monthlyHashes, null, 2) + '\n', 'utf8');
         }
 
         const finalState = harness.world.getState();
@@ -398,7 +425,9 @@ benchmarkDescribe('scenario 2601 NPC 완전 인메모리 천통 벤치마크', (
         } else {
             expect(generals.length).toBeGreaterThanOrEqual(600);
             expect(unificationReached).toBe(true);
+            expect(finalNationCount).toBe(1);
+            expect(finalState.clockPhase).toBe(cities.some((city) => city.level === 4) ? 'SUSPENDED' : 'COMPLETED');
         }
         expect(cities.length).toBeGreaterThanOrEqual(90);
-    }, 1_800_000);
+    });
 });

@@ -69,7 +69,7 @@ import { buildCommandEnv, buildReservedTurnDefinitions } from './reservedTurnCom
 import { buildFrontStatePatches } from './frontStateHandler.js';
 import { buildActionContext } from './reservedTurnActionContext.js';
 import { GeneralAI, shouldUseAi, shouldUseNationAi } from './ai/generalAi.js';
-import type { AiReservedTurnProvider } from './ai/types.js';
+import type { AiReservedTurnProvider, AiWorldView } from './ai/types.js';
 import { withCanonicalArgumentAliases } from './ai/aiUtils.js';
 import { rankMetaKey } from './rankData.js';
 import {
@@ -600,17 +600,7 @@ const buildUniqueLotteryRunner = (options: {
     };
 };
 
-type WorldView = {
-    getGeneralById(id: number): TurnGeneral | null;
-    getCityById(id: number): City | null;
-    getNationById(id: number): Nation | null;
-    getTroopById(id: number): Troop | null;
-    getDiplomacyEntry(srcNationId: number, destNationId: number): TurnDiplomacy | null;
-    listGenerals(): TurnGeneral[];
-    listCities(): City[];
-    listNations(): Nation[];
-    listTroops(): Troop[];
-    listDiplomacy(): TurnDiplomacy[];
+type WorldView = AiWorldView & {
     listGeneralPoolCandidates(claimedAt: Date): ReturnType<InMemoryTurnWorld['listGeneralPoolCandidates']>;
 };
 
@@ -662,34 +652,12 @@ const applyNationPatch = (base: Nation, patch: Partial<Nation>): Nation => ({
     meta: patch.meta ? { ...base.meta, ...patch.meta } : base.meta,
 });
 
-const mergeDiplomacyList = (base: TurnDiplomacy[], overrides: Map<string, TurnDiplomacy>): TurnDiplomacy[] => {
-    const merged = new Map<string, TurnDiplomacy>();
-    for (const entry of base) {
-        merged.set(buildDiplomacyKey(entry.fromNationId, entry.toNationId), entry);
-    }
-    for (const [key, entry] of overrides) {
-        merged.set(key, entry);
-    }
-    return Array.from(merged.values());
-};
-
 // 예약 턴 내에서 패치를 즉시 반영하기 위한 로컬 오버레이.
 const createWorldOverlay = (world: InMemoryTurnWorld) => {
     const generalOverrides = new Map<number, TurnGeneral>();
     const cityOverrides = new Map<number, City>();
     const nationOverrides = new Map<number, Nation>();
     const diplomacyOverrides = new Map<string, TurnDiplomacy>();
-
-    const mergeList = <T extends { id: number }>(base: T[], overrides: Map<number, T>): T[] => {
-        const merged = new Map<number, T>();
-        for (const entry of base) {
-            merged.set(entry.id, entry);
-        }
-        for (const [id, entry] of overrides) {
-            merged.set(id, entry);
-        }
-        return Array.from(merged.values());
-    };
 
     const view: WorldView = {
         getGeneralById: (id) => generalOverrides.get(id) ?? world.getGeneralById(id),
@@ -699,24 +667,13 @@ const createWorldOverlay = (world: InMemoryTurnWorld) => {
         getDiplomacyEntry: (srcNationId, destNationId) =>
             diplomacyOverrides.get(buildDiplomacyKey(srcNationId, destNationId)) ??
             world.getDiplomacyEntry(srcNationId, destNationId),
-        listGenerals: () =>
-            mergeList(world.listGenerals(), generalOverrides).map((general) => ({
-                ...general,
-            })),
-        listCities: () =>
-            mergeList(world.listCities(), cityOverrides).map((city) => ({
-                ...city,
-            })),
-        listNations: () =>
-            mergeList(world.listNations(), nationOverrides).map((nation) => ({
-                ...nation,
-            })),
-        listTroops: () => world.listTroops().map((troop) => ({ ...troop })),
-        listDiplomacy: () =>
-            mergeDiplomacyList(world.listDiplomacy(), diplomacyOverrides).map((entry) => ({
-                ...entry,
-                meta: { ...entry.meta },
-            })),
+        listGenerals: () => world.listGenerals(generalOverrides),
+        filterGenerals: (matches) => world.listGenerals(generalOverrides, matches),
+        listCities: () => world.listCities(cityOverrides),
+        listNations: () => world.listNations(nationOverrides),
+        listTroops: () => world.listTroops(),
+        listDiplomacy: () => world.listDiplomacy(diplomacyOverrides),
+        filterDiplomacy: (matches) => world.listDiplomacy(diplomacyOverrides, matches),
         listGeneralPoolCandidates: (claimedAt) => {
             const candidates = world.listGeneralPoolCandidates(claimedAt);
             if (!candidates) {

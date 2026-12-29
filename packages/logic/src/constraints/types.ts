@@ -1,3 +1,11 @@
+import type { General } from '@sammo-ts/logic/domain/entities.js';
+
+// generalList는 모반의 군주 판정과 집합의 부대원 검사에 사용한다.
+// 명령표도 같은 계약을 따르므로 동료 장수의 장비·개인 정보는 필요 없다.
+export type ConstraintGeneralListEntry = Pick<General, 'id' | 'nationId' | 'troopId' | 'officerLevel' | 'npcState'> & {
+    meta: Pick<General['meta'], 'killturn'>;
+};
+
 export type ConstraintResult =
     | { kind: 'allow' }
     | { kind: 'deny'; reason: string; code?: string; constraintName?: string }

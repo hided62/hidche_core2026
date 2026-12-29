@@ -9,7 +9,7 @@ import type {
     TriggerValue,
 } from '@sammo-ts/logic/domain/entities.js';
 
-const ITEM_SLOTS: GeneralItemSlot[] = ['horse', 'weapon', 'book', 'item'];
+const ITEM_SLOTS: readonly GeneralItemSlot[] = ['horse', 'weapon', 'book', 'item'];
 const INVENTORY_META_KEY = 'itemInventory';
 
 export interface LegacyBattleItemIdentity {
@@ -32,6 +32,21 @@ export const registerLegacyBattleItemIdentity = <TriggerState extends GeneralTri
 export const getLegacyBattleItemIdentity = <TriggerState extends GeneralTriggerState>(
     general: General<TriggerState>
 ): LegacyBattleItemIdentity => legacyBattleItemIdentities.get(general) ?? { name: '-', rawName: '-' };
+
+export const listEquippedItemKeys = <TriggerState extends GeneralTriggerState>(
+    general: General<TriggerState>
+): string[] => {
+    // 매 스탯 계산에서 임시 인벤토리를 만들지 않는다. 소모·해제 후에는 현재 장착 상태를 다시 읽는다.
+    const inventory = general.itemInventory;
+    const result: string[] = [];
+    for (const slot of ITEM_SLOTS) {
+        const instanceId = inventory?.equipped[slot];
+        const key = inventory ? instanceId && inventory.instances[instanceId]?.itemKey : general.role.items[slot];
+        if (!key || (!inventory && key === 'None') || result.includes(key)) continue;
+        result.push(key);
+    }
+    return result;
+};
 
 const emptyState = (): GeneralItemInstanceState => ({ values: {} });
 

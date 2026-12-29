@@ -127,6 +127,25 @@ integration('decision persistence and bounded retention', () => {
         await expect(db.playAuditDecision.delete({ where: { id: decision.id } })).rejects.toThrow();
         expect(await db.playAuditDecision.count()).toBe(1);
     });
+    it('checks every repeated id and rolls back new rows on a mixed replay conflict', async () => {
+        const first = draft('decision-mixed', 'decision-current');
+        const conflicting = { ...first, summary: { ...first.summary, codeVersion: 'c'.repeat(40) } };
+        await expect(db.$transaction((tx) => persistAuditDecisions(tx, [first, conflicting]))).rejects.toThrow(
+            'replay conflict'
+        );
+        expect(await db.playAuditDecision.findUnique({ where: { id: first.id } })).toBeNull();
+
+        const existing = draft('decision-replay', 'decision-current');
+        const changed = { ...existing, summary: { ...existing.summary, codeVersion: 'd'.repeat(40) } };
+        await expect(
+            db.$transaction(async (tx) => {
+                await persistAuditDecisions(tx, [existing]);
+                await persistAuditDecisions(tx, [first, changed]);
+            })
+        ).rejects.toThrow('replay conflict');
+        expect(await db.playAuditDecision.findUnique({ where: { id: first.id } })).toBeNull();
+        expect(await db.playAuditDecision.findUnique({ where: { id: existing.id } })).toBeNull();
+    });
     it('deletes at most 200 chunks before a header and preserves current season', async () => {
         const active = draft('decision-active', 'decision-current');
         await db.$transaction((tx) => persistAuditDecisions(tx, [active]));

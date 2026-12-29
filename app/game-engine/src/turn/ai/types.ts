@@ -23,6 +23,8 @@ export interface AiWorldView {
     listNations(): Nation[];
     listTroops(): Troop[];
     listDiplomacy(): TurnDiplomacy[];
+    filterGenerals?(matches: (row: Readonly<TurnGeneral>) => boolean): TurnGeneral[];
+    filterDiplomacy?(matches: (row: Readonly<TurnDiplomacy>) => boolean): TurnDiplomacy[];
 }
 
 export interface AiStaticContext {

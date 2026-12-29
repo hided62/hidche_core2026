@@ -70,6 +70,19 @@ describe('GeneralItemInventory', () => {
         expect(frozen.itemInventory).toBeUndefined();
     });
 
+    it('keeps slot order and deduplication while switching from legacy columns to live instances', () => {
+        const general = makeGeneral();
+        general.role.items = { horse: 'A', weapon: 'None', book: 'A', item: 'B' };
+        expect(listEquippedItemKeys(general)).toEqual(['A', 'B']);
+        expect(general.itemInventory).toBeUndefined();
+
+        equipNewItem(general, 'item', 'C', { charges: 1 });
+        general.role.items.weapon = 'stale';
+        expect(listEquippedItemKeys(general)).toEqual(['A', 'C']);
+        expect(consumeEquippedItemCharge(general, 'item', 'C')).toBe(true);
+        expect(listEquippedItemKeys(general)).toEqual(['A']);
+    });
+
     it('keeps consumable charges in the equipped item instance', () => {
         const general = makeGeneral();
         equipNewItem(general, 'item', 'che_치료_환약', { charges: 3 });

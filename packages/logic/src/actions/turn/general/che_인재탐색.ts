@@ -20,7 +20,7 @@ import { createGeneralAddEffect } from '@sammo-ts/logic/actions/engine.js';
 import { LogCategory, LogFormat, LogScope } from '@sammo-ts/logic/logging/types.js';
 import { buildRecruitmentGeneral } from './recruitment.js';
 import type { ActionContextBuilder } from '@sammo-ts/logic/actions/turn/actionContext.js';
-import { buildWorldSummary, resolveStartYear } from '@sammo-ts/logic/actions/turn/actionContextHelpers.js';
+import { summarizeGenerals, resolveStartYear } from '@sammo-ts/logic/actions/turn/actionContextHelpers.js';
 import type { TurnCommandEnv } from '@sammo-ts/logic/actions/turn/commandEnv.js';
 import { tryApplyUniqueLottery } from '@sammo-ts/logic/rewards/uniqueLottery.js';
 import type { GeneralTurnCommandSpec } from './index.js';
@@ -634,54 +634,56 @@ export class ActionDefinition<
     }
 }
 
+const averageDex = (generals: readonly General[]): [number, number, number, number, number] => {
+    const counted = generals.filter((general) => general.npcState < 4);
+    if (counted.length === 0) return [0, 0, 0, 0, 0];
+    const average = (key: string): number =>
+        counted.reduce((sum, general) => {
+            const value = general.meta[key];
+            return sum + (typeof value === 'number' ? value : 0);
+        }, 0) / counted.length;
+    return [average('dex1'), average('dex2'), average('dex3'), average('dex4'), average('dex5')];
+};
+
 // 예약 턴 실행에 필요한 월드 요약/생성기를 주입한다.
-export const actionContextBuilder: ActionContextBuilder = (base, options) => ({
-    ...base,
-    currentYear: options.world.currentYear,
-    currentMonth: options.world.currentMonth,
-    startYear: resolveStartYear(options.world, options.scenarioMeta),
-    retirementYear:
-        typeof options.scenarioConfig.const.retirementYear === 'number'
-            ? options.scenarioConfig.const.retirementYear
-            : 80,
-    centennialRules: resolveCentennialAllStarRules(options.scenarioConfig),
-    centennialNpcDexTargetRatio: resolveCentennialNpcDexTargetRatio(options.scenarioConfig),
-    worldSummary: {
-        ...buildWorldSummary(options.worldRef),
-        averageDex: (() => {
-            const generals = options.worldRef?.listGenerals().filter((general) => general.npcState < 4) ?? [];
-            if (generals.length === 0) {
-                return [0, 0, 0, 0, 0] as [number, number, number, number, number];
-            }
-            return [1, 2, 3, 4, 5].map(
-                (armType) =>
-                    generals.reduce((sum, general) => {
-                        const value = general.meta[`dex${armType}`];
-                        return sum + (typeof value === 'number' ? value : 0);
-                    }, 0) / generals.length
-            ) as [number, number, number, number, number];
+export const actionContextBuilder: ActionContextBuilder = (base, options) => {
+    const generals = options.worldRef?.listGenerals() ?? [];
+    return {
+        ...base,
+        currentYear: options.world.currentYear,
+        currentMonth: options.world.currentMonth,
+        startYear: resolveStartYear(options.world, options.scenarioMeta),
+        retirementYear:
+            typeof options.scenarioConfig.const.retirementYear === 'number'
+                ? options.scenarioConfig.const.retirementYear
+                : 80,
+        centennialRules: resolveCentennialAllStarRules(options.scenarioConfig),
+        centennialNpcDexTargetRatio: resolveCentennialNpcDexTargetRatio(options.scenarioConfig),
+        worldSummary: {
+            ...summarizeGenerals(generals),
+            averageDex: averageDex(generals),
+        },
+        // Legacy CityHelper::getAllCities() is consumed in primary-key order.
+        cityPool: [...(options.worldRef?.listCities() ?? [])].sort((left, right) => left.id - right.id),
+        // Core keeps the initial scenario's display prefix separate from `name`,
+        // while Ref persists it in `general.name`. Reconstruct it before executing
+        // AbsGeneralPool::checkDuplicatedCnt semantics; the duplicated ⓝ prefix in
+        // GeneralBuilder::$prefixList intentionally counts NPC matches twice.
+        existingGeneralNames: generals.map(restoreLegacyStoredName),
+        ...(() => {
+            const claimedAt = options.world.lastTurnTime ?? base.general.turnTime;
+            const generalPool = options.worldRef?.listGeneralPoolCandidates?.(claimedAt);
+            return generalPool === undefined ? {} : { generalPool };
         })(),
-    },
-    // Legacy CityHelper::getAllCities() is consumed in primary-key order.
-    cityPool: [...(options.worldRef?.listCities() ?? [])].sort((left, right) => left.id - right.id),
-    // Core keeps the initial scenario's display prefix separate from `name`,
-    // while Ref persists it in `general.name`. Reconstruct it before executing
-    // AbsGeneralPool::checkDuplicatedCnt semantics; the duplicated ⓝ prefix in
-    // GeneralBuilder::$prefixList intentionally counts NPC matches twice.
-    existingGeneralNames: options.worldRef?.listGenerals().map(restoreLegacyStoredName) ?? [],
-    ...(() => {
-        const claimedAt = options.world.lastTurnTime ?? base.general.turnTime;
-        const generalPool = options.worldRef?.listGeneralPoolCandidates?.(claimedAt);
-        return generalPool === undefined ? {} : { generalPool };
-    })(),
-    createGeneralId: options.createGeneralId,
-    turnTermMinutes: Math.max(1, Math.round(options.world.tickSeconds / 60)),
-    // GeneralBuilder::build() derives a new NPC turn from gameStor.turntime,
-    // not from the scout's own reserved-turn timestamp.
-    turnTimeBase: options.world.lastTurnTime ?? base.general.turnTime,
-    turnTimeBaseTick: options.world.lastTurnTick,
-    ticksPerSecond: GAME_TICKS_PER_TURN / options.world.tickSeconds,
-});
+        createGeneralId: options.createGeneralId,
+        turnTermMinutes: Math.max(1, Math.round(options.world.tickSeconds / 60)),
+        // GeneralBuilder::build() derives a new NPC turn from gameStor.turntime,
+        // not from the scout's own reserved-turn timestamp.
+        turnTimeBase: options.world.lastTurnTime ?? base.general.turnTime,
+        turnTimeBaseTick: options.world.lastTurnTick,
+        ticksPerSecond: GAME_TICKS_PER_TURN / options.world.tickSeconds,
+    };
+};
 
 export const commandSpec: GeneralTurnCommandSpec = {
     key: 'che_인재탐색',

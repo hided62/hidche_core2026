@@ -202,6 +202,12 @@ and changes `RECONCILING -> RUNNING` only when target revision and generation
 still match. If the process dies after the Lua commit, retry observes the
 already-active target revision and performs only the DB finalizer.
 
+On graceful shutdown the daemon stops scheduling clock projections and waits for
+the current attempt, including its final phase read, before disconnecting from
+PostgreSQL and Redis. This covers both the one-second poll and an immediate
+attempt after a command. A failed attempt leaves the existing durable retry
+path intact. Forced process termination still relies on outbox recovery.
+
 An active legacy tournament containing only `nextAt`/`bettingCloseAt` is a
 fail-closed migration boundary. Reconciliation remains incomplete until its
 authoritative `nextTick`/`bettingCloseTick` dual-write exists.

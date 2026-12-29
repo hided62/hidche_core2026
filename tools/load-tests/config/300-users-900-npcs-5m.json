@@ -50,6 +50,7 @@
                     "weight": 1,
                     "input": {
                         "include": { "context": true, "commandTable": true, "boardAccess": true },
+                        "compactCommandTargets": true,
                         "forceSnapshot": false
                     }
                 }
@@ -87,6 +88,7 @@
                     "weight": 5,
                     "input": {
                         "include": { "context": true, "commandTable": true, "boardAccess": true },
+                        "compactCommandTargets": true,
                         "forceSnapshot": false
                     }
                 },

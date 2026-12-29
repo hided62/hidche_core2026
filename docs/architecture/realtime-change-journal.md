@@ -203,9 +203,10 @@ statement 수와 row lock 시간을 제한한다. 없는 key의 revision은 0으
 
 projection 세부 ID 목록은 Redis wake-up의 viewer filtering에 사용하고, DB revision
 row는 API가 작은 dependency vector를 읽는 authoritative 경계로 사용한다.
-`access.general`은 제한 gate와 현재 context의 접속 점수에만 포함하고 public SSE를
-발행하지 않는다. 모든 access 기록마다 다른 viewer를 깨우지 않으면서 본인 다음 조회의
-source revision은 정확히 바뀐다.
+접속 제한 검사는 매 요청에 적용한다. `dashboard-private-slices-v3`부터 접속 점수만
+바뀔 때 화면 전체를 다시 계산하는 일을 피하려고 `access.general`을 source vector에서
+제외한다. 점수만 바뀌면 기존 화면이 유지된다. 다음 실제 context 계산이나 강제 새로고침에서
+DB에 반영된 점수를 읽는다. 점수 자체로는 public SSE를 발행하지 않는다.
 
 ### outbox와 coverage gate
 
@@ -214,6 +215,11 @@ shared projector 실행의 내구성 경계다. non-empty journal transaction마
 payload 한 건만 넣는다. dispatcher는 `FOR UPDATE SKIP LOCKED`와 bounded lease로 row를
 claim하고 Redis publish/cache 작업을 at-least-once 수행한다. revision-keyed cache와
 boolean invalidation은 중복 전달에 idempotent해야 한다.
+
+API는 자체 트랜잭션의 commit과 엔진이 보내는 revision이 있는 `turnCompleted`를
+계기로 전송 대기열을 조회한다. 조회 중 도착한 신호는 다음 한 번의 실행으로 합친다.
+시계만 바뀐 턴이나 dispatcher가 발행하는 `readModelChanged`에는 반응하지 않는다.
+신호가 없어도 1초마다 재확인한다. 실제 발행 대상과 재시도 시각은 DB에서 정한다.
 
 - commit 뒤 publish 전 crash: pending outbox가 재시도한다.
 - publish 뒤 acknowledge 전 crash: 중복 publish될 수 있으나 현재 state를 다시 읽으므로
@@ -336,6 +342,8 @@ manual mutation/명시적 제한 endpoint는 기존 server-side gate를 계속 �
 
 ```ts
 type DashboardDeltaInput = {
+    // opt-in. 기존 요청에는 여전히 완성된 명령별 목록을 보낸다.
+    compactCommandTargets?: boolean;
     // 기존 client가 보내는 content revision 계약을 유지한다.
     known?: Partial<Record<'context' | 'commandTable' | 'boardAccess', string>>;
     // revision-first를 이해하는 client만 별도로 보낸다.
@@ -357,8 +365,94 @@ API는 access gate에서 얻은 현재 general/city/nation identity로 slice dep
 - general의 소속·위치가 바뀌면 `general.content`가 먼저 mismatch되므로 새 identity로
   projection과 source revision을 다시 만든다.
 
+동시에 많은 장수가 갱신할 때에도 인증과 전송 순서를 보존한다.
+
+- SSE 구독은 앞선 이벤트 처리가 끝난 다음 현재 장수·도시·국가에 표시할 변경이 있거나
+  장수·권한을 다시 조회할 필요가 있는지 판정한다. 둘 다 없는 변경 신호만 제외한다.
+  이동 관련 변경은 기존처럼 이전·현재 범위의 합집합으로 전달한다. 메시지·대회와
+  변경 자료가 없는 구버전 신호는 각 전용 변환기를 거친다.
+- 최초 연결은 토큰에서 사용자 ID를 확인한다. 프레임 작업 전과 전송 직전에는 연결을
+  열 때 인증한 ID로 토큰과 회수 정보를 동시에 새로 조회하고 소유자·세션·프로필·제재를
+  확인한다. 두 조회가 끝난 직후, Redis에서 확인한 회수 시각과 해당 사용자에게
+  새로 도착한 로컬 회수 시각 중 더 늦은 값을 적용한다. 발급 시각을 해석할 수 없거나
+  회수 시각과 같거나 앞서면 거부한다. 추가 Redis 조회는 하지 않는다.
+  같은 알림의 세션과 회수 정보는 Redis MGET, 장수·국가·권한은 한 SQL 문으로
+  읽는다. 개별 heartbeat 타이머도 한꺼번에 실행될 수 있으므로 `setImmediate`까지 모은 뒤
+  조회 시작 시 묶음을 닫고 이후 요청에는 새 값을 읽는다. 회수 확인은 HTTP와 SSE별로
+  최대 512개 요청을 대기시킨다. 기존 Redis 명령 상한 64개와 2초 제한은 공유한다. 개별 회수 값 오류는
+  해당 사용자에게만 적용한다. 공통 기준 시각이나 저장소에 오류가 있으면 접근을 거부한다.
+- 접근 검사와 source revision 확인 후 화면을 다시 계산할 때만 프로세스당 4건씩
+  처리한다. 한 항목이 실패해도 함께 시작한 나머지 조회와 Redis 저장이 모두 끝날 때까지
+  실행 자리를 유지하고, 처음 발생한 오류를 호출자에게 전달한다.
+  장수 정보와 명령표 내부에서도 병렬로 시작한 SQL을 모두 기다린다. 공유한 목록
+  조회가 일부 실패한 경우에도 해당 묶음의 SQL이 끝난 다음에 후속 묶음을 시작한다.
+  DB·프로필별 명령 대상 목록과 소속별 국가 목록은 SQL 시작 전에 최대 8건씩 묶는다.
+  coverage가 활성화된 경우 아래의 버전 확인을 거쳐 같은 목록을 재사용한다.
+  변경 트랜잭션, 장수별 제약 검사와 최종 응답은 공유하지 않는다.
+- Redis의 사용자별 기준 데이터는 기존 키와 15분 TTL을 유지한다. 64KiB~8MiB JSON은
+  비동기 Brotli 압축과 base64 변환 후 더 작을 때만 `br1:` 접두어를 붙여 저장한다.
+  버전과 패치 크기는 원본 JSON으로 계산한다. 기존 JSON도 읽고, 압축 해제 상한을
+  넘거나 내용이 요청한 버전과 다르면 전체 snapshot을 보낸다. 이전 서버는 새 형식을
+  읽지 못하면 기존 JSON 파싱 실패 경로에서 전체 snapshot으로 복구한다. 롤백 시
+  캐시 삭제나 DB 변환은 필요 없다.
+
+#### 명령표의 공통 목록과 탭별 기준 데이터
+
+실행 자리를 기다리는 동안 상태가 달라질 수 있다. 명령표는 실행을 시작한 뒤
+세션 사용자가 소유한 장수의 소속, `dashboard.global`과 명령 계산에 필요한
+월드 정보를 같은 SQL로 읽는다. 결과가 없거나 SQL이 실패하면 월드와 장수 행을
+개별 조회한다. 이때도 소유권을 검사하고 완료된 목록을 재사용하지 않는다.
+같은 DB·프로필에서 `coverage_version = 1`, 양수인 전역 revision과 coverage 행의
+`xmin`이 모두 일치할 때만 해당 세대의 원본 목록을 재사용한다. 소속별 자료와 후보
+설명은 국가별로 구분한다. 진행 중인 같은 목록 조회에는 최대 8건만 참여한다.
+이전 세대의 조회가 나중에 끝나도 새 세대에 쓰지 않는다. 기준 행 누락, 잘못된 값,
+버전 조회 실패 또는 coverage 비활성 시 완료된 목록을 버리고 새 SQL을 실행한다.
+원본 조회 자체가 실패하면 예전 결과를 대신 주지 않고 오류를 반환한다.
+
+목록의 버전은 장수의 현재 소속을 보장하지 않는다. 명령표는 목록 조회가 끝난 뒤
+명령 계산에 필요한 장수 원본을 읽어 소유자와 소속을 다시 확인한다. 장수 정보와
+게시판 권한은 소속별 자료를 읽은 뒤 이 두 필드를 확인한다. 검증을 통과해야 각
+항목을 반환하거나 Redis에 저장한다. 소유권을 잃거나 장수가 삭제되면 요청을 거절한다.
+소속이 바뀌면 한 번만 다시 읽고, 재시도 중에도 달라지면 `CONFLICT`를 반환한다.
+대시보드는 대기 전 조회한 장수와 소속도 대조한다. 재시도는 같은 실행 자리에서
+source revision을 새로 읽고 요청한 모든 항목을 전체 snapshot으로 재구성한다.
+접속 가점과 갱신 증표 처리는 반복하지 않는다. 모든 항목의 revision이 일치하는 요청은
+추가 조회 없이 기존처럼 `unchanged`를 반환한다.
+
+전체 장수는 PostgreSQL에서 기존 `npc_state, name, id` 순서대로 필요한 값만 모아
+한 번에 읽는다. 도시 ID 색인, 국가 이름과 국가별 장수·도시 수는 공통 목록을
+만들 때 한 번 계산한다. 자국 장수의 메타에서는 삭턴만 읽는다. 군주가 둘 이상이거나
+군주의 삭턴이 유효한 수치가 아니면 기존 Prisma 조회로 돌아간다. 이 경우 군주
+선택과 삭턴의 대체 값이 원래 행의 순서에 좌우되기 때문이다.
+
+Redis 기준 데이터를 만들 때 중첩 배열에서도 원래 키와 순서가 일치하는 객체에
+한해 정렬된 키 목록을 재사용한다. 각 객체의 값은 따로 읽고 복사한다.
+
+`compactCommandTargets: true`를 요청하면 서버는 명령별 중복 목록 대신
+`inputOptions.targetRoster`를 보낸다. `generals`에는 본인 ID와 표시용 후보만 포함한다.
+공개 설명은 공통 목록에서 만들고 같은 국가 장수에 한해 새 행에 위치, 부대와
+자원 상세를 추가한다. 재야끼리는 같은 국가로
+취급하지 않는다. `nations`에는 외교 관계와 각 명령의 대상 순서, 가능 여부와 사유를
+담는다. 대상 번호는 동일 응답의 `inputOptions.nations`를 참조하는 인덱스다.
+숫자 표기는 서버가 결정하고, 명령별 필터와 표시 순서는
+`@sammo-ts/common/game/commandRoster`가 기존 응답과 새 화면 양쪽에 적용한다.
+장수별 예약 권한과 실행 조건은 계속 서버에서 판정한다.
+
+메인 화면은 최초 대시보드 context의 `serverId`로 시즌별 탭 채널에 참여한다.
+첫 `general.getFrontStatus` 응답이 리더 선출보다 늦어도 임시 채널에서 SSE를
+한 번 더 열지 않는다. 이후에는 기존처럼 상태 응답의 서버 ID를 우선하며,
+구버전 API에서 두 값이 모두 없을 때는 프로필 이름을 쓴다. `general.me`의
+응답에는 필드를 추가하지 않는다. 장수 정보, 로비, 접속 현황은 각 요청의
+월드 행에서 시각을 계산하고 매번 해당 시계 버전의 데몬 준비 상태를 확인한다.
+
+기존 명령표의 Redis 범위는 `main-command-table`, 축약 명령표는
+`main-command-roster`다. 둘 다 프로필·사용자·장수와 내용 해시로 격리한다.
+메인 화면은 수신 원본에만 델타를 적용하며, 탭 간에는 완성된 표시 목록을 전달하고
+축약본의 기준 버전은 비운다. 리더 교체, 서버 롤백, 기준 데이터 복원 실패 시
+전체 목록으로 복구할 수 있다. 미지원 서버가 옵션을 무시하고 보낸 기존 응답도 읽는다.
+
 현재 dashboard private-slice 구현은 context에
-`dashboard.global/general.content/city.content/nation.content/world.content/access.general`과
+`dashboard.global/general.content/city.content/nation.content/world.content`와
 인증 token의 icon projection hash를 사용한다. command table은
 `dashboard.global/general.content/city.content/nation.content/world.content`, board access는
 `general.content/nation.content`를 사용한다. `dashboard.global`은 troop/leader turn,
@@ -366,8 +460,10 @@ API는 access gate에서 얻은 현재 general/city/nation identity로 slice dep
 보수적으로 포괄한다. 인증 hash는 icon 목록/권한만 포함하며 session ID나 token 만료처럼
 payload를 바꾸지 않는 값은 제외한다.
 
-source hash에는 dependency-vector code version을 포함하고 browser에는 22자 base64url hash만
-반환한다. access gate가 확보한 general ID를 기준으로 actor city/nation, coverage와 여섯 DB
+source hash는 `dashboard-private-slices-v4`와 coverage 버전 및 활성화 세대를 포함한다.
+coverage 비활성 기간에 revision이 증가하지 않아도 재활성화 이전 요청을 구별한다.
+명령표는 요청 형식까지 구분한다. browser에는 22자 base64url hash만
+반환한다. access gate가 확보한 general ID를 기준으로 actor city/nation, coverage와 다섯 DB
 head를 payload loader보다 먼저 한 SQL로 읽는다. coverage가 낮거나 meta/actor row가 없거나
 query/result가 잘못되면 source hash를 authority로 사용하지 않고 기존 content 계산으로 복구한다.
 Migration/runtime 기본은 0이지만 writer reconciliation과 activation v1 PostgreSQL rollback

@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import { expandCommandGeneralRoster } from '@sammo-ts/common/game/commandRoster';
 
 import {
     buildRefAmountPresets,
     buildRefGeneralTargetOptions,
     buildRefNationTargetOptions,
+    createCommandGeneralProjection,
     type GeneralTargetSource,
     type NationTargetSource,
 } from '../src/turns/commandTargets.js';
@@ -156,8 +158,7 @@ describe('Ref command general targets', () => {
             intel: 45,
         });
         const wanderer = general({ id: 8, name: '재야장수', nationId: 0, cityId: 30, gold: 500, rice: 400 });
-        const options = buildRefGeneralTargetOptions({
-            actorId: 1,
+        const query = {
             actorNationId: 1,
             generals: [general({}), foreign, wanderer],
             nationNames: new Map([
@@ -170,7 +171,20 @@ describe('Ref command general targets', () => {
                 [30, '단양'],
             ]),
             troopNames: new Map([[7, '비밀부대']]),
-        });
+        };
+        const forNation = createCommandGeneralProjection(query);
+        const candidates = forNation(1, query.troopNames);
+        expect(candidates[0]).toHaveLength(8);
+        expect(candidates[1]).toEqual([7, '타국장수', 2, '타국', 0, '통솔 75 · 무력 60 · 지력 45', true]);
+        expect(candidates[2]).toHaveLength(7);
+        const other = forNation(2, query.troopNames);
+        const neutral = forNation(0);
+        expect(other[1]?.[7]).toMatchObject({ cityName: '허창', troopName: '비밀부대', gold: 9000 });
+        expect(other[0]).toBe(neutral[0]);
+        expect(candidates[1]).toBe(neutral[1]);
+        expect(neutral.every((row) => row.length === 7)).toBe(true);
+        const options = buildRefGeneralTargetOptions({ ...query, actorId: 1 });
+        expect(expandCommandGeneralRoster({ actorId: 1, candidates })).toEqual(options);
         for (const list of [
             options.generalTargets.che_등용,
             options.generalTargets.che_장수대상임관,
@@ -196,6 +210,24 @@ describe('Ref command general targets', () => {
                 nationId: 0,
             });
         }
+    });
+
+    it('applies the current actor to the shared roster without changing its order or exclusions', () => {
+        const candidates = createCommandGeneralProjection({
+            generals: sources.map((row) => ({ ...row, troopId: 3 })),
+            nationNames: new Map(),
+            cityNames: new Map(),
+        })(1);
+        const before = JSON.stringify(candidates);
+        const first = expandCommandGeneralRoster({ actorId: 1, candidates }).generalTargets;
+        const second = expandCommandGeneralRoster({ actorId: 2, candidates }).generalTargets;
+        expect(first.che_부대탈퇴지시.map((row) => row.value)).toEqual([2, 1, 3]);
+        expect(second.che_부대탈퇴지시.map((row) => row.value)).toEqual([1, 2, 3]);
+        expect(first.che_선양.map((row) => row.value)).toEqual([2, 3]);
+        expect(second.che_선양.map((row) => row.value)).toEqual([1, 3]);
+        expect(first.che_장수대상임관.map((row) => row.value)).toEqual([2, 3, 4, 5]);
+        expect(second.che_장수대상임관.map((row) => row.value)).toEqual([1, 3, 4, 5]);
+        expect(JSON.stringify(candidates)).toBe(before);
     });
 
     it('gives a wandering actor no same-nation general candidates', () => {
@@ -312,6 +344,19 @@ describe('Ref nation target guidance', () => {
             name: nations[0]!.name,
             capitalName: nations[0]!.capitalName,
         });
+    });
+
+    it('orders tied powers by id within each availability group but leaves appointment in table order', () => {
+        const result = buildRefNationTargetOptions({
+            actorNationId: 1,
+            nations: [...nations].reverse().map((entry) => ({ ...entry, power: 1000 })),
+            join: { actorNpcState: 0, relYear: 3, openingPartYear: 3, initialNationGenLimit: 0 },
+        });
+        expect(result.nationTargets.che_물자원조?.map((row) => row.value)).toEqual([3, 4, 1, 2]);
+        expect(result.nationTargets.che_임관?.map((row) => row.value)).toEqual([4, 3, 2, 1]);
+        expect(result.nationTargets.che_물자원조?.[0]?.description).toBe(
+            '현재 원조 대상 · 불가침 12턴 · 수도 건업 · 국력 1,000 · 도시 1 · 장수 3'
+        );
     });
 
     it('sorts the currently relevant relation first for each diplomacy command', () => {

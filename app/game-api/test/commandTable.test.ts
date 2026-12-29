@@ -129,6 +129,16 @@ describe('buildTurnCommandTable', () => {
     const findCommand = (table: Awaited<ReturnType<typeof buildTurnCommandTable>>, key: string) =>
         [...table.general, ...table.nation].flatMap(({ values }) => values).find((command) => command.key === key);
 
+    it('uses the selected troop fields to distinguish a lone leader from one with members', async () => {
+        const general = { ...buildGeneral(), troopId: 1 };
+        const member = { id: 2, nationId: 1, troopId: 1, officerLevel: 1, npcState: 2, meta: { killturn: 24 } };
+        const options = { worldState: buildWorldState(), general, city: buildCity(), nation: buildNation() };
+        const alone = await buildTurnCommandTable({ ...options, nationGenerals: [general, { ...member, troopId: 0 }] });
+        const full = await buildTurnCommandTable({ ...options, nationGenerals: [general, member] });
+        expect(findCommand(alone, 'che_집합')?.status).toBe('blocked');
+        expect(findCommand(full, 'che_집합')?.status).toBe('available');
+    });
+
     it('projects the general and chief reserved-turn categories and command order from Ref', async () => {
         const table = await buildTurnCommandTable({
             worldState: buildWorldState(),

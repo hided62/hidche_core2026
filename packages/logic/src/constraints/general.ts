@@ -8,7 +8,7 @@ import {
     unknownOrDeny,
     type CompareOperator,
 } from './helpers.js';
-import type { Constraint, ConstraintContext, RequirementKey, StateView } from './types.js';
+import type { Constraint, ConstraintGeneralListEntry, ConstraintContext, RequirementKey, StateView } from './types.js';
 
 const readNumericField = (source: Record<string, unknown>, key: string): number | null => {
     const value = source[key];
@@ -291,7 +291,7 @@ export const allowRebellion = (): Constraint => ({
         if (!view.has(generalListReq)) {
             return unknownOrDeny(ctx, [generalListReq], '장수 정보가 없습니다.');
         }
-        const generals = view.get(generalListReq) as General[] | null;
+        const generals = view.get(generalListReq) as ConstraintGeneralListEntry[] | null;
         if (!generals) {
             return unknownOrDeny(ctx, [generalListReq], '장수 정보가 없습니다.');
         }

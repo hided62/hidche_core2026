@@ -284,6 +284,46 @@ describe('battle sim processor', () => {
         expect(observedSeeds).toEqual(['server-repeat-0', 'server-repeat-1']);
     });
 
+    it('isolates item effects, full outcomes and traces between repeat battles', () => {
+        const payload = buildPayload('battle');
+        delete payload.seed;
+        // 옥벽이 발동하는 전투 사이에 미발동 전투를 끼워 양쪽 장수의 자원과 트리거 상태를 검사한다.
+        payload.attackerGeneral.item = 'che_약탈_옥벽';
+        payload.seeds = ['loot-replay-6', 'loot-replay-0', 'loot-replay-6'];
+        payload.repeatCnt = payload.seeds.length;
+        const original = structuredClone(payload);
+        const collect = (jobs: BattleSimJobPayload[]) => {
+            const outcomes: unknown[] = [];
+            const traces: unknown[] = [];
+            for (const job of jobs) {
+                processBattleSimJob(job, {
+                    trace: (event) => traces.push(event),
+                    onBattleResolved: (outcome) => outcomes.push(outcome),
+                });
+            }
+            return { outcomes, traces };
+        };
+
+        const repeated = collect([payload]);
+        const individual = collect(payload.seeds.map((seed) => ({ ...payload, seed, repeatCnt: 1 })));
+        expect(repeated).toEqual(individual);
+        expect(repeated.outcomes).toMatchObject([
+            { attacker: { gold: 1100 }, defenders: [{ gold: 900 }] },
+            { attacker: { gold: 1000 }, defenders: [{ gold: 1000 }] },
+            { attacker: { gold: 1100 }, defenders: [{ gold: 900 }] },
+        ]);
+        expect(repeated.outcomes[0]).toEqual(repeated.outcomes[2]);
+        expect(repeated.outcomes[0]).not.toBe(repeated.outcomes[2]);
+        expect(payload).toEqual(original);
+    });
+
+    it('validates a changed unit set again at the start of the next job', () => {
+        const payload = buildPayload('battle');
+        expect(processBattleSimJob(payload).result).toBe(true);
+        payload.unitSet.crewTypes![0]!.iActionList = ['unknown-action'];
+        expect(() => processBattleSimJob(payload)).toThrow('Unknown crew type action');
+    });
+
     it('expands one seed base deterministically without a repeated seed array', () => {
         const firstPayload = buildPayload('battle');
         delete firstPayload.seed;

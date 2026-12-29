@@ -13,6 +13,7 @@ import {
     type RedisConnector,
 } from '@sammo-ts/infra';
 
+import type { RedisRealtimeEventHub } from './eventHub.js';
 import { publishRealtimeMessageChanges, publishRealtimeReadModelChanges } from './publisher.js';
 
 // Source-only/access keys and separately owned tournament/betting state must
@@ -51,6 +52,7 @@ const normalizePositiveInteger = (value: number | undefined, fallback: number): 
  */
 export class ReadModelOutboxWorker implements ReadModelOutboxWakeup {
     private timer: NodeJS.Timeout | null = null;
+    private unsubscribeTurns?: () => void;
     private inFlight: Promise<void> | null = null;
     private rerunRequested = false;
     private running = false;
@@ -148,10 +150,15 @@ export class ReadModelOutboxWorker implements ReadModelOutboxWakeup {
             });
     }
 
-    start(): void {
+    start(events?: Pick<RedisRealtimeEventHub, 'subscribe'>): void {
         if (this.running) {
             return;
         }
+        // 엔진의 커밋 후 신호로 대기를 단축한다. 직접 발행한 readModelChanged는
+        // 다시 깨우지 않으며, 신호 누락과 실패 재시도는 기존 주기 조회로 복구한다.
+        this.unsubscribeTurns = events?.subscribe((event) => {
+            if (event.type === 'turnCompleted' && event.revision !== undefined) this.wake();
+        });
         this.running = true;
         this.timer = setInterval(() => this.wake(), this.intervalMs);
         this.timer.unref?.();
@@ -169,6 +176,8 @@ export class ReadModelOutboxWorker implements ReadModelOutboxWakeup {
     async stop(): Promise<void> {
         this.running = false;
         this.rerunRequested = false;
+        this.unsubscribeTurns?.();
+        this.unsubscribeTurns = undefined;
         if (this.timer) {
             clearInterval(this.timer);
             this.timer = null;

@@ -1,3 +1,6 @@
+import { deserialize, serialize } from 'node:v8';
+import type { EngineStateParticipant } from './engineStateManager.js';
+import { snapshotWithOverrides } from './overlaySnapshot.js';
 import { collectPlayAudit } from '../playAudit/bestEffort.js';
 import type { PendingAuditDecision } from '../playAudit/decision.js';
 import {
@@ -237,6 +240,7 @@ export interface InMemoryTurnWorldStateSnapshot {
     dirtyTroopIds: number[];
     dirtyDiplomacyKeys: string[];
     accessScoreResetGeneralIds: number[];
+    nextLegacyGeneralScanOrder: number;
     createdGeneralIds: number[];
     createdNationIds: number[];
     createdTroopIds: number[];
@@ -533,6 +537,7 @@ export class InMemoryTurnWorld {
     private readonly nations = new Map<number, Nation>();
     private readonly troops = new Map<number, Troop>();
     private readonly diplomacy = new Map<string, TurnDiplomacy>();
+    private diplomacyMatrixComplete = false;
     private readonly events = new Map<number, TurnEvent>();
     private readonly dirtyGeneralIds = new Set<number>();
     private readonly dirtyCityIds = new Set<number>();
@@ -661,7 +666,7 @@ export class InMemoryTurnWorld {
             this.cities.set(city.id, { ...city });
         }
         for (const nation of snapshot.nations) {
-            this.nations.set(nation.id, { ...nation });
+            this.storeNation({ ...nation });
         }
         for (const troop of snapshot.troops) {
             this.troops.set(troop.id, { ...troop });
@@ -1080,8 +1085,9 @@ export class InMemoryTurnWorld {
         };
     }
 
-    captureState(): InMemoryTurnWorldStateSnapshot {
-        return structuredClone({
+    // 내부 참조를 포함하므로 호출 즉시 복제 또는 직렬화한다.
+    private snapshotFields(): InMemoryTurnWorldStateSnapshot {
+        return {
             schedule: this.schedule,
             state: this.state,
             worldConfig: this.worldConfig,
@@ -1099,6 +1105,7 @@ export class InMemoryTurnWorld {
             dirtyTroopIds: Array.from(this.dirtyTroopIds),
             dirtyDiplomacyKeys: Array.from(this.dirtyDiplomacyKeys),
             accessScoreResetGeneralIds: Array.from(this.accessScoreResetGeneralIds),
+            nextLegacyGeneralScanOrder: this.nextLegacyGeneralScanOrder,
             createdGeneralIds: Array.from(this.createdGeneralIds),
             createdNationIds: Array.from(this.createdNationIds),
             createdTroopIds: Array.from(this.createdTroopIds),
@@ -1124,11 +1131,28 @@ export class InMemoryTurnWorld {
             pendingAuditDecisions: this.pendingAuditDecisions,
             pendingUnificationFinalizations: this.pendingUnificationFinalizations,
             pendingRealtimeBacklogShiftTicks: this.pendingRealtimeBacklogShiftTicks,
-        } satisfies InMemoryTurnWorldStateSnapshot);
+        };
+    }
+
+    captureState(): InMemoryTurnWorldStateSnapshot {
+        return structuredClone(this.snapshotFields());
     }
 
     restoreState(snapshot: InMemoryTurnWorldStateSnapshot): void {
-        const restored = structuredClone(snapshot);
+        this.applyRestoredState(structuredClone(snapshot));
+    }
+
+    // 트랜잭션 시작 시 중첩 객체와 Date까지 격리한다. 성공 경로에서는 객체 그래프를
+    // 다시 할당하지 않는다. 이 버퍼는 같은 프로세스의 savepoint 안에서만 사용한다.
+    createTransactionParticipant(): EngineStateParticipant<Buffer> {
+        return {
+            capture: () => serialize(this.snapshotFields()),
+            restore: (bytes) => this.applyRestoredState(deserialize(bytes) as InMemoryTurnWorldStateSnapshot),
+            inspect: () => this.inspectState(),
+        };
+    }
+
+    private applyRestoredState(restored: InMemoryTurnWorldStateSnapshot): void {
         this.schedule = restored.schedule;
         this.state = restored.state;
         for (const key of Object.keys(this.worldConfig)) {
@@ -1142,6 +1166,7 @@ export class InMemoryTurnWorld {
         this.replaceMap(this.nations, restored.nations);
         this.replaceMap(this.troops, restored.troops);
         this.replaceMap(this.diplomacy, restored.diplomacy);
+        this.diplomacyMatrixComplete = false;
         this.replaceMap(this.events, restored.events);
         this.replaceSet(this.dirtyGeneralIds, restored.dirtyGeneralIds);
         this.replaceSet(this.dirtyCityIds, restored.dirtyCityIds);
@@ -1149,6 +1174,7 @@ export class InMemoryTurnWorld {
         this.replaceSet(this.dirtyTroopIds, restored.dirtyTroopIds);
         this.replaceSet(this.dirtyDiplomacyKeys, restored.dirtyDiplomacyKeys);
         this.replaceSet(this.accessScoreResetGeneralIds, restored.accessScoreResetGeneralIds ?? []);
+        this.nextLegacyGeneralScanOrder = restored.nextLegacyGeneralScanOrder;
         this.replaceSet(this.createdGeneralIds, restored.createdGeneralIds);
         this.replaceSet(this.createdNationIds, restored.createdNationIds);
         this.replaceSet(this.createdTroopIds, restored.createdTroopIds);
@@ -1485,10 +1511,11 @@ export class InMemoryTurnWorld {
         return this.troops.get(id) ?? null;
     }
 
-    listGenerals(): TurnGeneral[] {
-        return Array.from(this.generals.values()).map((general) => ({
-            ...general,
-        }));
+    listGenerals(
+        overrides?: ReadonlyMap<number, TurnGeneral>,
+        matches?: (general: Readonly<TurnGeneral>) => boolean
+    ): TurnGeneral[] {
+        return snapshotWithOverrides(this.generals, overrides, (entry) => ({ ...entry }), matches);
     }
 
     listGeneralPoolEntries(): TurnGeneralPoolEntry[] | undefined {
@@ -1565,14 +1592,12 @@ export class InMemoryTurnWorld {
             .map((entry) => structuredClone(entry.candidate));
     }
 
-    listCities(): City[] {
-        return Array.from(this.cities.values()).map((city) => ({ ...city }));
+    listCities(overrides?: ReadonlyMap<number, City>): City[] {
+        return snapshotWithOverrides(this.cities, overrides, (entry) => ({ ...entry }));
     }
 
-    listNations(): Nation[] {
-        return Array.from(this.nations.values()).map((nation) => ({
-            ...nation,
-        }));
+    listNations(overrides?: ReadonlyMap<number, Nation>): Nation[] {
+        return snapshotWithOverrides(this.nations, overrides, (entry) => ({ ...entry }));
     }
 
     listTroops(): Troop[] {
@@ -1626,12 +1651,17 @@ export class InMemoryTurnWorld {
         };
     }
 
-    listDiplomacy(): TurnDiplomacy[] {
+    listDiplomacy(
+        overrides?: ReadonlyMap<string, TurnDiplomacy>,
+        matches?: (entry: Readonly<TurnDiplomacy>) => boolean
+    ): TurnDiplomacy[] {
         this.ensureDiplomacyMatrix();
-        return Array.from(this.diplomacy.values()).map((entry) => ({
-            ...entry,
-            meta: { ...entry.meta },
-        }));
+        return snapshotWithOverrides(
+            this.diplomacy,
+            overrides,
+            (entry) => ({ ...entry, meta: { ...entry.meta } }),
+            matches
+        );
     }
 
     updateGeneral(id: number, patch: Partial<TurnGeneral>): TurnGeneral | null {
@@ -1674,11 +1704,16 @@ export class InMemoryTurnWorld {
         return true;
     }
 
+    private storeNation(nation: Nation): void {
+        if (!this.nations.has(nation.id)) this.diplomacyMatrixComplete = false;
+        this.nations.set(nation.id, nation);
+    }
+
     addNation(nation: Nation): boolean {
         if (this.nations.has(nation.id)) {
             return false;
         }
-        this.nations.set(nation.id, { ...nation, meta: { ...nation.meta } });
+        this.storeNation({ ...nation, meta: { ...nation.meta } });
         this.dirtyNationIds.add(nation.id);
         this.createdNationIds.add(nation.id);
         this.ensureDiplomacyMatrix();
@@ -1776,6 +1811,7 @@ export class InMemoryTurnWorld {
         if (!this.nations.has(id)) {
             return false;
         }
+        this.diplomacyMatrixComplete = false;
         this.nations.delete(id);
         this.dirtyNationIds.delete(id);
         this.createdNationIds.delete(id);
@@ -2055,7 +2091,7 @@ export class InMemoryTurnWorld {
             this.dirtyCityIds.add(result.city.id);
         }
         if (result.nation) {
-            this.nations.set(result.nation.id, result.nation);
+            this.storeNation(result.nation);
             this.dirtyNationIds.add(result.nation.id);
         }
         if (result.logs && result.logs.length > 0) {
@@ -2159,7 +2195,7 @@ export class InMemoryTurnWorld {
                     if (this.nations.has(createdNation.id)) {
                         continue;
                     }
-                    this.nations.set(createdNation.id, { ...createdNation });
+                    this.storeNation({ ...createdNation });
                     this.dirtyNationIds.add(createdNation.id);
                     this.createdNationIds.add(createdNation.id);
                     addedNationIds.push(createdNation.id);
@@ -2588,6 +2624,8 @@ export class InMemoryTurnWorld {
     }
 
     private ensureDiplomacyMatrix(): void {
+        // 국가 집합이 같으면 기존 방향별 관계의 값만 바뀐다. 목록 자체와 meta는 계속 새로 복사한다.
+        if (this.diplomacyMatrixComplete) return;
         const nationIds = Array.from(this.nations.keys());
         for (const srcNationId of nationIds) {
             for (const destNationId of nationIds) {
@@ -2604,6 +2642,7 @@ export class InMemoryTurnWorld {
                 this.createdDiplomacyKeys.add(key);
             }
         }
+        this.diplomacyMatrixComplete = true;
     }
 
     advanceDiplomacyMonth(generalCounts?: Map<number, number>): void {

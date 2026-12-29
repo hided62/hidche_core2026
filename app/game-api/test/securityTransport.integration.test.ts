@@ -1,16 +1,23 @@
 import sharp from 'sharp';
-import { buildGameEventChannel } from '@sammo-ts/common';
+import {
+    asRecord,
+    buildGameEventChannel,
+    createEmptyRealtimeReadModelChanges,
+    type PublicRealtimeEvent,
+    type RealtimeEvent,
+} from '@sammo-ts/common';
+import { MESSAGE_MAILBOX_NATIONAL_BASE } from '@sammo-ts/logic';
 import { createHash } from 'node:crypto';
 import { projectCurrentGeneral } from '../src/router/playAudit/projection.js';
-import { asRecord } from '@sammo-ts/common';
 import fs from 'node:fs/promises';
 import { createServer, type Server as HttpServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { encryptGameSessionToken, type GameSessionTokenPayload } from '@sammo-ts/common/auth/gameToken';
+import { expandCommandTargets } from '@sammo-ts/common/game/commandRoster';
 import {
     createGamePostgresConnector,
     encodeAuditDecisionSteps,
@@ -28,6 +35,8 @@ import { createApiInputPayloadIdentity } from '../src/inputEventBoundary.js';
 import { scopeHttpIdempotencyKey } from '../src/requestId.js';
 import { createGameApiServer } from '../src/server.js';
 import { WebPushOutboxWorker } from '../src/services/webPushOutboxWorker.js';
+import type { TurnCommandInputOptions } from '../src/turns/commandInput.js';
+import * as commandRows from '../src/turns/commandTargetRows.js';
 
 const databaseUrl = process.env.SECURITY_TRANSPORT_DATABASE_URL;
 const integration = describe.skipIf(!databaseUrl || !process.env.REDIS_URL);
@@ -172,11 +181,13 @@ const closeGatewayStatusStub = async (): Promise<void> => {
     await new Promise<void>((resolve, reject) => current.close((error) => (error ? reject(error) : resolve())));
 };
 
-const deleteProfileRedisKeys = async (): Promise<void> => {
+const deleteProfileRedisKeys = async (
+    patterns = [`sammo:game:*:${profileName}:*`, `sammo:${profileName}:*`, `${redisPrefix}:*`]
+): Promise<void> => {
     if (!redis) {
         return;
     }
-    for (const pattern of [`sammo:game:*:${profileName}:*`, `sammo:${profileName}:*`, `${redisPrefix}:*`]) {
+    for (const pattern of patterns) {
         for await (const keys of redis.client.scanIterator({
             MATCH: pattern,
             COUNT: 100,
@@ -846,6 +857,128 @@ integration('game API security over HTTP transport', () => {
         expect(oversized.response.status).toBe(400);
         expect(oversized.body).toMatchObject({ error: { data: { code: 'BAD_REQUEST' } } });
     });
+
+    it('requires an authenticated owner and a positive general ID before reading the command table', async () => {
+        const accessToken = await createAccessToken('command-scope', {});
+        const request = (id: number, credential?: string) =>
+            requestTrpc('turns.getCommandTable', {
+                method: 'POST',
+                input: { generalId: id },
+                accessToken: credential,
+            });
+        expect((await request(generalId)).response.status).toBe(401);
+        expect((await request(0, accessToken)).response.status).toBe(400);
+        expect((await request(sameNationGeneralId, accessToken)).response.status).toBe(403);
+        expect((await request(foreignGeneralId, accessToken)).response.status).toBe(403);
+        expect((await request(2147483647, accessToken)).response.status).toBe(404);
+    });
+
+    it.each(['standalone', 'legacy', 'compact'])(
+        'rechecks membership after a concurrent nation change before sending the %s command table',
+        async (format) => {
+            const accessToken = await createAccessToken(`command-move-${format}`, {});
+            const standalone = format === 'standalone';
+            const compact = format === 'compact';
+            const previous = await db.readModelRevisionMeta.findUniqueOrThrow({ where: { id: 1 } });
+            const peer = await db.general.findUniqueOrThrow({
+                where: { id: sameNationGeneralId },
+                select: { gold: true, crew: true, troopId: true },
+            });
+            const oldGold = 826499;
+            const oldCrew = 69785;
+            const oldTroop = 87102;
+            const oldTreasury = 718392;
+            await db.$transaction([
+                db.nation.createMany({
+                    data: [
+                        { id: ownerNationId, name: '이전 국가', level: 3, color: '#123123' },
+                        { id: foreignNationId, name: '새 국가', level: 4, color: '#234234', gold: 34567 },
+                    ],
+                }),
+                db.worldState.update({
+                    where: { id: fixtureWorldId },
+                    data: { config: { environment: { mapName: 'che', unitSet: 'che' } } },
+                }),
+                db.general.update({ where: { id: generalId }, data: { meta: { killturn: 21 } } }),
+                db.readModelRevisionMeta.update({ where: { id: 1 }, data: { coverageVersion: compact ? 1 : 0 } }),
+            ]);
+            // 실제 HTTP 요청의 소유권 조회가 끝난 시점에 별도 연결로 이동과 이전 국가의 변경을 커밋한다.
+            const load = commandRows.loadCommandTableRows;
+            const lists = vi.spyOn(commandRows, 'loadCommandTableRows').mockImplementationOnce(async (ctx, scope) => {
+                await db.$transaction([
+                    db.general.update({ where: { id: generalId }, data: { nationId: foreignNationId } }),
+                    db.general.update({
+                        where: { id: sameNationGeneralId },
+                        data: { gold: oldGold, crew: oldCrew, troopId: oldTroop },
+                    }),
+                    db.nation.update({ where: { id: ownerNationId }, data: { gold: oldTreasury } }),
+                    db.readModelRevision.create({
+                        data: { domain: 'dashboard.global', entityId: 0, revision: 1n },
+                    }),
+                ]);
+                return load(ctx, scope);
+            });
+            try {
+                const result = await requestTrpc(
+                    standalone ? 'turns.getCommandTable' : 'dashboard.getContextBundleDelta',
+                    {
+                        method: 'POST',
+                        accessToken,
+                        input: standalone
+                            ? { generalId }
+                            : {
+                                  include: { context: true, commandTable: true, boardAccess: true },
+                                  compactCommandTargets: compact,
+                              },
+                    }
+                );
+                expect(result.response.status).toBe(200);
+                const data = asRecord(asRecord(asRecord(result.body).result).data);
+                if (!standalone) {
+                    expect(data.context).toMatchObject({ kind: 'snapshot', data: { nation: { id: foreignNationId } } });
+                }
+                const table = standalone ? data : asRecord(asRecord(data.commandTable).data);
+                const options = table.inputOptions as TurnCommandInputOptions;
+                const roster = options.targetRoster;
+                expect(Boolean(roster)).toBe(compact);
+                const targets = roster
+                    ? expandCommandTargets(options.nations, roster).generalTargets
+                    : options.generalTargets;
+                for (const action of ['che_발령', 'che_증여']) {
+                    const members = targets?.[action]?.map(({ value }) => value);
+                    expect(members).toHaveLength(2);
+                    expect(members).toEqual(expect.arrayContaining([foreignGeneralId, generalId]));
+                }
+                const former = targets?.che_장수대상임관?.find(({ value }) => value === sameNationGeneralId);
+                expect(former?.targetNames).toEqual({ name: '동일국타인', nationName: '이전 국가' });
+                expect(options.context?.nationGold).toBe(34567);
+                if (roster) {
+                    expect(roster.generals.candidates.find(([id]) => id === sameNationGeneralId)).toHaveLength(7);
+                }
+                const response = JSON.stringify(data);
+                expect(response).not.toContain(`"gold":${oldGold}`);
+                expect(response).not.toContain(`"crew":${oldCrew}`);
+                expect(response).not.toContain(`"troopId":${oldTroop}`);
+                expect(response).not.toContain(`"gold":${oldTreasury}`);
+                expect(response).not.toContain(`"nationGold":${oldTreasury}`);
+                expect(lists.mock.calls.map(([, scope]) => scope.nationId)).toEqual([ownerNationId, foreignNationId]);
+                expect(lists.mock.calls[1]?.[1].revision).toEqual(compact ? expect.stringMatching(/:1$/u) : undefined);
+            } finally {
+                lists.mockRestore();
+                await deleteProfileRedisKeys([`sammo:${profileName}:private-read-model:*`]);
+                await db.$transaction([
+                    db.general.update({ where: { id: generalId }, data: { nationId: ownerNationId, meta: {} } }),
+                    db.general.update({ where: { id: sameNationGeneralId }, data: peer }),
+                    db.nation.deleteMany({ where: { id: { in: fixtureNationIds } } }),
+                    db.worldState.update({ where: { id: fixtureWorldId }, data: { config: {} } }),
+                    db.readModelRevisionMeta.update({
+                        where: { id: 1 },
+                        data: { coverageVersion: previous.coverageVersion },
+                    }),
+                ]);
+            }
+        }
+    );
 
     it('accepts an authenticated query from a POST JSON body', async () => {
         const accessToken = await createAccessToken('json-query-body', {});
@@ -3631,6 +3764,146 @@ integration('game API security over HTTP transport', () => {
         return { abort, reader };
     };
 
+    it('SSE keeps each viewer’s old and new scope, then uses the new permission for the next queued frame', async () => {
+        const oldNation = 99221;
+        const newNation = 99222;
+        const actorToken = await createAccessToken('scope-move', {});
+        const peerToken = await createAccessToken('scope-peer', {}, sameNationUserId);
+        const channel = buildGameEventChannel(server!.config.profileName);
+        const publish = (event: RealtimeEvent) => redis!.client.publish(channel, JSON.stringify(event));
+        const streams: Awaited<ReturnType<typeof openRealtime>>[] = [];
+        const readEvents = async (stream: (typeof streams)[number], count: number) => {
+            const decoder = new TextDecoder();
+            let buffer = '';
+            const events: PublicRealtimeEvent[] = [];
+            while (events.length < count) {
+                const { done, value } = await stream.reader.read();
+                if (done) throw new Error('SSE disconnected before all expected frames arrived');
+                buffer += decoder.decode(value, { stream: true });
+                const frames = buffer.split('\n\n');
+                buffer = frames.pop()!;
+                for (const frame of frames) {
+                    if (frame.startsWith('event: ping')) continue;
+                    const data = frame.split('\n').find((line) => line.startsWith('data: '));
+                    if (!data) throw new Error('Missing SSE data');
+                    events.push(JSON.parse(data.slice(6)) as PublicRealtimeEvent);
+                }
+            }
+            return events;
+        };
+        try {
+            await db.nation.createMany({
+                data: [oldNation, newNation].map((id) => ({ id, name: '갱신 확인', color: '#112233' })),
+            });
+            await db.general.updateMany({
+                where: { id: { in: [generalId, sameNationGeneralId] } },
+                data: { nationId: oldNation },
+            });
+            const actor = await openRealtime(actorToken);
+            streams.push(actor);
+            const peer = await openRealtime(peerToken);
+            streams.push(peer);
+            await db.general.update({ where: { id: generalId }, data: { nationId: newNation } });
+            await db.general.update({
+                where: { id: sameNationGeneralId },
+                data: { nationId: newNation, officerLevel: 12, penalty: { noChief: true } },
+            });
+            await publish({
+                type: 'readModelChanged',
+                at: '2026-01-01T00:00:00Z',
+                revision: 1,
+                changes: {
+                    ...createEmptyRealtimeReadModelChanges(),
+                    generalIds: [generalId, sameNationGeneralId],
+                    frontStatusNationIds: [oldNation],
+                    recordGeneralIds: [sameNationGeneralId],
+                },
+            });
+            // The two updates surround a marker. Only the new nation's front may be
+            // delivered, even if both arrived before the first identity query completed.
+            const publishFront = (nationId: number, revision: number) =>
+                publish({
+                    type: 'readModelChanged',
+                    at: '2026-01-01T00:00:00Z',
+                    revision,
+                    changes: { ...createEmptyRealtimeReadModelChanges(), frontStatusNationIds: [nationId] },
+                });
+            await publishFront(oldNation, 2);
+            await publish({ type: 'tournamentChanged' });
+            await publishFront(newNation, 3);
+            await publish({
+                type: 'messagesChanged',
+                mailboxes: [],
+                diplomacyMailboxes: [MESSAGE_MAILBOX_NATIONAL_BASE + newNation],
+            });
+            await publish({ type: 'tournamentChanged' });
+            const [ownerEvents, peerEvents] = await Promise.all([readEvents(actor, 5), readEvents(peer, 4)]);
+            expect(ownerEvents.map(({ type }) => type)).toEqual([
+                'readModelInvalidated',
+                'readModelInvalidated',
+                'readModelInvalidated',
+                'messagesInvalidated',
+                'readModelInvalidated',
+            ]);
+            expect(peerEvents.map(({ type }) => type)).toEqual(Array(4).fill('readModelInvalidated'));
+            for (const events of [ownerEvents, peerEvents]) {
+                const first = events[0]!;
+                expect(first.type === 'readModelInvalidated' && first.invalidation.frontStatus).toBe(true);
+                expect(first.type === 'readModelInvalidated' && first.invalidation.records).toBe(events === peerEvents);
+                const marker = events[1]!;
+                expect(marker.type === 'readModelInvalidated' && marker.invalidation.tournament).toBe(true);
+                const front = events[2]!;
+                expect(front.type === 'readModelInvalidated' && front.invalidation.frontStatus).toBe(true);
+                const last = events[events.length - 1]!;
+                expect(last.type === 'readModelInvalidated' && last.invalidation.tournament).toBe(true);
+            }
+            const grants = [...ownerEvents, ...peerEvents].map(({ refreshGrant }) => refreshGrant);
+            expect(grants.every(Boolean)).toBe(true);
+            expect(new Set(grants).size).toBe(9);
+        } finally {
+            for (const stream of streams) stream.abort.abort();
+            await Promise.all([accessTokenStore.revoke(actorToken), accessTokenStore.revoke(peerToken)]);
+            await db.general.updateMany({
+                where: { id: { in: [generalId, sameNationGeneralId] } },
+                data: { nationId: ownerNationId, penalty: {} },
+            });
+            await db.general.update({ where: { id: sameNationGeneralId }, data: { officerLevel: 5 } });
+            await db.nation.deleteMany({ where: { id: { in: [oldNation, newNation] } } });
+        }
+    });
+
+    it('SSE revalidates more viewers than the Redis command budget and closes only the revoked viewer', async () => {
+        const users = Array.from({ length: 72 }, (_, index) => `fanout-${process.pid}-${index}`);
+        const tokens = await Promise.all(users.map((user) => createAccessToken(user, {}, user)));
+        const streams: Awaited<ReturnType<typeof openRealtime>>[] = [];
+        const revokedIndex = 17;
+        const key = `${redisPrefix}:flush:revocation:v1:user:${users[revokedIndex]}`;
+        try {
+            // Stay below the separate opening limit. All live streams receive the same event at once.
+            for (let index = 0; index < tokens.length; index += 12) {
+                streams.push(...(await Promise.all(tokens.slice(index, index + 12).map(openRealtime))));
+            }
+            await redis!.client.set(key, String(Date.now()));
+            await redis!.client.publish(
+                buildGameEventChannel(profileName),
+                JSON.stringify({ type: 'tournamentChanged' })
+            );
+            const results = await Promise.all(streams.map(({ reader }) => reader.read()));
+            for (const [index, result] of results.entries()) {
+                if (index === revokedIndex) {
+                    expect(result.done).toBe(true);
+                    continue;
+                }
+                expect(result.done).toBe(false);
+                expect(new TextDecoder().decode(result.value)).toContain('event: readModelInvalidated');
+            }
+        } finally {
+            for (const stream of streams) stream.abort.abort();
+            await redis!.client.del(key);
+            await Promise.all(tokens.map((token) => accessTokenStore.revoke(token)));
+        }
+    }, 30_000);
+
     it('SSE limits simultaneous openings for one authenticated user', async () => {
         const actor = `security-http-sse-concurrent-${process.pid}`;
         const token = await createAccessToken('sse-concurrent', {}, actor);
@@ -3932,6 +4205,31 @@ integration('game API security over HTTP transport', () => {
             await accessTokenStore.revoke(created.accessToken);
         }
     });
+
+    it('keeps concurrent HTTP refreshes isolated when one user was revoked and another watermark is corrupt', async () => {
+        const users = Array.from({ length: 300 }, (_, index) => `refresh-${process.pid}-${index}`);
+        const tokens = await Promise.all(users.map((id) => createAccessToken(id, {}, id)));
+        const key = (index: number) => `${redisPrefix}:flush:revocation:v1:user:${users[index]}`;
+        try {
+            const refresh = () => Promise.all(tokens.map((accessToken) => requestTrpc('auth.status', { accessToken })));
+            const initial = await refresh();
+            expect(initial.map(({ response }) => response.status).filter((status) => status !== 200)).toEqual([]);
+            await redis!.client.set(key(3), String(Date.now()));
+            await redis!.client.set(key(11), 'invalid');
+            const results = await refresh();
+            for (const [index, { response, body }] of results.entries()) {
+                if (index === 3 || index === 11) {
+                    expect(response.status).toBe(index === 3 ? 401 : 503);
+                    continue;
+                }
+                expect(response.status).toBe(200);
+                expect(body).toMatchObject({ result: { data: { userId: users[index] } } });
+            }
+        } finally {
+            await redis!.client.del([key(3), key(11)]);
+            await Promise.all(tokens.map((token) => accessTokenStore.revoke(token)));
+        }
+    }, 30_000);
 
     it('rejects access using persisted revocation state without any pubsub delivery', async () => {
         const actor = `security-http-durable-missed-${process.pid}`;

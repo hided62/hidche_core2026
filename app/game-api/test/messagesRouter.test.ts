@@ -79,6 +79,21 @@ const buildContext = (overrides: Record<string, unknown> = {}, contextOverrides:
 };
 
 describe('messages router missing-flow compatibility', () => {
+    it('only loads contacts after validating the session and owned general', async () => {
+        const queryRaw = vi.fn(async () => [{ nations: [], generals: '[]' }]);
+        const anonymous = buildContext({ $queryRaw: queryRaw }, { auth: null });
+        const { caller } = buildContext({ $queryRaw: queryRaw });
+        await expect(anonymous.caller.messages.getContacts({ generalId: general.id })).rejects.toMatchObject({
+            code: 'UNAUTHORIZED',
+        });
+        await expect(caller.messages.getContacts({ generalId: 0 })).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+        expect(queryRaw).not.toHaveBeenCalled();
+        await expect(caller.messages.getContacts({ generalId: general.id })).resolves.toEqual({
+            nation: [{ nationId: 0, mailbox: 9000, name: '재야', color: '#000000', general: [] }],
+        });
+        expect(queryRaw).toHaveBeenCalledOnce();
+    });
+
     it('returns persisted latest-read positions with recent messages', async () => {
         const { caller } = buildContext();
         const result = await caller.messages.getRecent({ generalId: general.id });
@@ -594,7 +609,7 @@ describe('messages router missing-flow compatibility', () => {
 
     it('rejects every remaining general-scoped message mutation for another user general', async () => {
         const foreignGeneral = { ...general, userId: 'user-8' } as GeneralRow;
-        const { caller } = buildContext({
+        const { caller, db } = buildContext({
             general: {
                 findUnique: vi.fn(async () => foreignGeneral),
                 findMany: vi.fn(async () => []),
@@ -604,6 +619,7 @@ describe('messages router missing-flow compatibility', () => {
         await expect(caller.messages.getContacts({ generalId: foreignGeneral.id })).rejects.toMatchObject({
             code: 'FORBIDDEN',
         });
+        expect(db.$queryRaw).not.toHaveBeenCalled();
         await expect(
             caller.messages.readLatest({
                 generalId: foreignGeneral.id,

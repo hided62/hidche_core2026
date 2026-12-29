@@ -7,7 +7,7 @@ import { asRecord, formatServerDateTime, isRecord } from '@sammo-ts/common';
 import { loadWorldMap } from '../../maps/worldMap.js';
 import { loadMapLayout } from '../../maps/mapLayout.js';
 import { loadUnitSetDefinitionByName } from '@sammo-ts/game-engine/scenario/unitSetLoader.js';
-import { getMyGeneral, getOwnedGeneral } from '../shared/general.js';
+import { assertGeneralOwner, getMyGeneral } from '../shared/general.js';
 import { getGeneralDirectory, getNationDirectory } from './directory.js';
 
 const isWorldAdmin = (roles: readonly string[]): boolean =>
@@ -328,7 +328,7 @@ export const worldRouter = router({
         )
         .query(async ({ ctx, input }) => {
             if (input.generalId !== undefined) {
-                await getOwnedGeneral(ctx, input.generalId);
+                await assertGeneralOwner(ctx, input.generalId);
             }
             const map = await loadWorldMap(ctx, input);
             if (!map) {
