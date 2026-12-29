@@ -55,6 +55,38 @@ it('starts a fresh read for requests arriving while an earlier SQL query is in f
     expect(city).toHaveBeenCalledTimes(3);
 });
 
+it('does not execute a lazy Prisma read again when a sibling fails', async () => {
+    const { ctx, city } = fixture();
+    const start = vi.fn((resolve: (rows: never[]) => void) => resolve([]));
+    Object.assign(ctx.db.general, { findMany: () => ({ then: start }) });
+    city.mockRejectedValueOnce(new Error('city offline'));
+    await expect(loadCommandTargetRows(ctx)).rejects.toThrow('city offline');
+    expect(start).toHaveBeenCalledOnce();
+});
+
+it('holds the next nation batch until all pending reads settle and keeps the first error', async () => {
+    const { ctx, nation, generals } = fixture();
+    let fail!: (error: Error) => void;
+    const pending = new Promise<never>((_, reject) => {
+        fail = reject;
+    });
+    nation.mockRejectedValueOnce(new Error('nation offline'));
+    generals.mockReturnValueOnce(pending);
+    const first = expect(loadCommandNationRows(ctx, 1)).rejects.toThrow('nation offline');
+    await setImmediate();
+    const next = loadCommandNationRows(ctx, 1);
+    await setImmediate();
+    try {
+        expect(nation).toHaveBeenCalledOnce();
+        expect(generals).toHaveBeenCalledOnce();
+    } finally {
+        fail(new Error('later general failure'));
+        await first;
+    }
+    await expect(next).resolves.toMatchObject({ nation: { id: 1 } });
+    expect(nation).toHaveBeenCalledTimes(2);
+});
+
 it('keeps the next group runnable when the first query fails and bounds fan-out on a large burst', async () => {
     const { ctx, city } = fixture();
     city.mockRejectedValueOnce(new Error('offline'));

@@ -19,7 +19,11 @@ describe('session authorization', () => {
     it('only uses the token owner of this profile for an initial HTTP or SSE check', async () => {
         const get = vi.fn(async () => session).mockResolvedValueOnce({ ...session, profile: 'other' });
         const getFlushedAt = vi.fn(async () => null);
-        const read = createSessionReader(session.profile, { get }, { getFlushedAt });
+        const read = createSessionReader(
+            session.profile,
+            { get },
+            { getFlushedAt, getLocalFlushedAtMs: () => undefined }
+        );
         expect(await read(null)).toBeNull();
         expect(await read('foreign')).toBeNull();
         expect(getFlushedAt).not.toHaveBeenCalled();
@@ -64,10 +68,36 @@ describe('session authorization', () => {
         expect(mGetFlush).toHaveBeenCalledTimes(2);
     });
 
+    it('applies a local revocation after the Redis watermark arrives but before the token returns', async () => {
+        const mGet = vi.fn(async () => ['0', null]);
+        const store = new RedisFlushStore({ mGet }, 'fixture:flush');
+        const reader = store.createBatchedReader();
+        let finish!: (value: GameSessionTokenPayload) => void;
+        const pending = new Promise<GameSessionTokenPayload>((resolve) => {
+            finish = resolve;
+        });
+        const read = createSessionReader(session.profile, { get: () => pending }, reader);
+        const check = read('token', session.user.id);
+        await setImmediate();
+        expect(mGet).toHaveBeenCalledOnce();
+        store.applyFlush({ userId: session.user.id, flushedAt: session.issuedAt });
+        finish(session);
+        expect(await check).toBeNull();
+        expect(mGet).toHaveBeenCalledOnce();
+
+        const newer = { ...session, issuedAt: new Date(Date.parse(session.issuedAt) + 1).toISOString() };
+        const fresh = createSessionReader(session.profile, { get: async () => newer }, reader);
+        expect(await fresh('new', session.user.id)).toBe(newer);
+    });
+
     it('keeps the revocation error contract and rejects invalid or changed sessions', async () => {
         const get = vi.fn(async (): Promise<GameSessionTokenPayload | null> => session);
         const getFlushedAt = vi.fn(async () => new Date(session.issuedAt));
-        const read = createSessionReader(session.profile, { get }, { getFlushedAt });
+        const read = createSessionReader(
+            session.profile,
+            { get },
+            { getFlushedAt, getLocalFlushedAtMs: () => undefined }
+        );
         for (const id of [undefined, session.user.id]) {
             expect(await read('token', id)).toBeNull();
             getFlushedAt.mockRejectedValueOnce(new Error('offline'));
@@ -75,6 +105,8 @@ describe('session authorization', () => {
         }
         get.mockResolvedValueOnce(null);
         getFlushedAt.mockResolvedValueOnce(new Date(0));
+        expect(await read('token', session.user.id)).toBeNull();
+        get.mockResolvedValueOnce({ ...session, issuedAt: 'invalid' });
         expect(await read('token', session.user.id)).toBeNull();
     });
 
@@ -84,7 +116,11 @@ describe('session authorization', () => {
             finish = () => resolve(null);
         });
         const getFlushedAt = vi.fn().mockRejectedValue(new Error('offline'));
-        const read = createSessionReader(session.profile, { get: () => token }, { getFlushedAt });
+        const read = createSessionReader(
+            session.profile,
+            { get: () => token },
+            { getFlushedAt, getLocalFlushedAtMs: () => undefined }
+        );
         const released = vi.fn();
         const check = read('token', session.user.id).finally(released);
         await setImmediate();

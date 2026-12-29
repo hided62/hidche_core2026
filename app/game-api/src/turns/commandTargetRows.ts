@@ -1,4 +1,5 @@
 import type { DatabaseClient, GameApiContext } from '../context.js';
+import { waitForAllReads } from '../services/waitForAllReads.js';
 
 type QueryContext = Pick<GameApiContext, 'db' | 'profile' | 'auditInput' | 'changeJournal'>;
 
@@ -44,7 +45,7 @@ const createCommandRead = <T>(read: (db: DatabaseClient, nationId: number) => Pr
 };
 
 const readCommandTargetRows = async (db: DatabaseClient) => {
-    const [cities, nations, generals] = await Promise.all([
+    const [cities, nations, generals] = await waitForAllReads([
         db.city.findMany({ orderBy: { id: 'asc' } }),
         db.nation.findMany({
             select: {
@@ -86,7 +87,7 @@ export const loadCommandTargetRows = (ctx: QueryContext) => loadGlobalRows(ctx, 
 
 export const loadCommandNationRows = createCommandRead(async (db, nationId) => {
     if (nationId <= 0) return { nation: null, nationGenerals: null, diplomacy: [], troops: [] };
-    const [nation, nationGenerals, diplomacy, troops] = await Promise.all([
+    const [nation, nationGenerals, diplomacy, troops] = await waitForAllReads([
         db.nation.findUnique({ where: { id: nationId } }),
         db.general.findMany({
             where: { nationId },

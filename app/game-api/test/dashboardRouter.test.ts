@@ -64,10 +64,11 @@ const buildContext = (authenticated: boolean, generalAccessTracking = false) => 
     const findCity = vi.fn(async () => null);
     const findNation = vi.fn(async () => null);
     const findWorld = vi.fn(async () => ({
+        scenarioCode: 'fixture',
         currentYear: 185,
         currentMonth: 1,
         tickSeconds: 600,
-        config: { const: {} },
+        config: { const: {}, environment: { mapName: 'che', unitSet: 'che' } },
         meta: { lastTurnTime: '2026-08-11T00:00:00.000Z' },
     }));
     const context = {
@@ -378,6 +379,118 @@ describe('dashboardRouter.getContextBundleDelta', () => {
             loadCommands.mockRestore();
             loadBoard.mockRestore();
         }
+    });
+
+    it('keeps the slot until the world read finishes when ownership is denied', async () => {
+        const { context, findWorld } = buildContext(true);
+        installSourceRevisionState(context);
+        const caller = dashboardRouter.createCaller(context);
+        const foreign = vi.fn(async () => ({ id: 7, userId: 'other' }));
+        Object.assign(context.db.general, { findUnique: foreign });
+        const row = await findWorld();
+        let release!: () => void;
+        const world = new Promise<typeof row>((resolve) => {
+            release = () => resolve(row);
+        });
+        findWorld.mockClear().mockReturnValue(world);
+        const settled = vi.fn();
+        const burst = Promise.allSettled(
+            Array.from({ length: 5 }, () =>
+                caller
+                    .getContextBundleDelta({ include: { context: false, commandTable: true, boardAccess: false } })
+                    .finally(settled)
+            )
+        );
+        try {
+            await setImmediate();
+            expect(foreign).toHaveBeenCalledTimes(4);
+            expect(findWorld).toHaveBeenCalledTimes(4);
+            expect(settled).not.toHaveBeenCalled();
+        } finally {
+            release();
+            await burst;
+        }
+        for (const result of await burst) {
+            expect(result).toMatchObject({ status: 'rejected', reason: { code: 'FORBIDDEN' } });
+        }
+    });
+
+    it.each(['global', 'nation'])(
+        'drains the real command table after a city error with a slow %s list',
+        async (scope) => {
+            const { context, findWorld } = buildContext(true);
+            const { queryRaw } = installSourceRevisionState(context);
+            const caller = dashboardRouter.createCaller(context);
+            let release!: () => void;
+            const held = new Promise<never[]>((resolve) => {
+                release = () => resolve([]);
+            });
+            const owner = vi.fn(async () => ({ id: 7, userId: auth.user.id, nationId: scope === 'nation' ? 1 : 0 }));
+            const cities = vi.fn().mockRejectedValue(new Error('city offline'));
+            const slow = vi.fn(() => held);
+            Object.assign(context.db.city, { findMany: cities });
+            Object.assign(context.db.general, {
+                findUnique: owner,
+                findMany: scope === 'global' ? slow : async () => [],
+            });
+            Object.assign(context.db.nation, { findMany: async () => [] });
+            Object.assign(context.db, { diplomacy: { findMany: async () => [] }, troop: { findMany: slow } });
+            const settled = vi.fn();
+            const burst = Promise.allSettled(
+                Array.from({ length: 12 }, () =>
+                    caller
+                        .getContextBundleDelta({ include: { context: false, commandTable: true, boardAccess: false } })
+                        .finally(settled)
+                )
+            );
+            try {
+                await setImmediate();
+                expect(queryRaw).toHaveBeenCalledTimes(12);
+                expect(owner).toHaveBeenCalledTimes(4);
+                expect(findWorld).toHaveBeenCalledTimes(4);
+                expect(cities).toHaveBeenCalledOnce();
+                expect(slow).toHaveBeenCalledOnce();
+                expect(settled).not.toHaveBeenCalled();
+            } finally {
+                release();
+                await burst;
+            }
+            for (const result of await burst) {
+                expect(result).toMatchObject({ status: 'rejected', reason: { message: 'city offline' } });
+            }
+            expect(owner).toHaveBeenCalledTimes(12);
+            expect(cities.mock.calls.length).toBeGreaterThan(1);
+        }
+    );
+
+    it('drains general context reads after a sibling access log query fails', async () => {
+        const { context, findGeneral } = buildContext(true);
+        installSourceRevisionState(context);
+        const caller = dashboardRouter.createCaller(context);
+        let release!: () => void;
+        const held = new Promise<never[]>((resolve) => {
+            release = () => resolve([]);
+        });
+        const ranks = vi.fn(() => held);
+        Object.assign(context.db.rankData, { findMany: ranks });
+        Object.assign(context.db.generalAccessLog, { findUnique: vi.fn().mockRejectedValue(new Error('log offline')) });
+        const settled = vi.fn();
+        const burst = Promise.allSettled(
+            Array.from({ length: 8 }, () => caller.getContextBundleDelta(contextOnly).finally(settled))
+        );
+        try {
+            await setImmediate();
+            expect(findGeneral).toHaveBeenCalledTimes(4);
+            expect(ranks).toHaveBeenCalledTimes(4);
+            expect(settled).not.toHaveBeenCalled();
+        } finally {
+            release();
+            await burst;
+        }
+        for (const result of await burst) {
+            expect(result).toMatchObject({ status: 'rejected', reason: { message: 'log offline' } });
+        }
+        expect(ranks).toHaveBeenCalledTimes(8);
     });
 
     it('falls back to full computation while coverage is zero', async () => {

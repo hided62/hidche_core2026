@@ -51,6 +51,7 @@ import {
     COUNTER_STRATEGY_COMMAND_KEYS,
 } from '../../turns/commandTargets.js';
 import { resolveImpossibleStrategicCommands } from '../../services/mainNationProjection.js';
+import { waitForAllReads } from '../../services/waitForAllReads.js';
 import { resolveNationBlockScout, resolveNationScoutMessage } from '../nation/shared.js';
 
 const zPushAmount = z
@@ -246,7 +247,10 @@ const assertReservedTurnPermission = async (
 };
 
 export const getTurnCommandTable = async (ctx: GameApiContext, generalId: number) => {
-    const [worldState, general] = await Promise.all([ctx.db.worldState.findFirst(), getOwnedGeneral(ctx, generalId)]);
+    const [worldState, general] = await waitForAllReads([
+        ctx.db.worldState.findFirst(),
+        getOwnedGeneral(ctx, generalId),
+    ]);
 
     if (!worldState) {
         throw new TRPCError({
@@ -267,7 +271,7 @@ export const getTurnCommandTable = async (ctx: GameApiContext, generalId: number
         moduleBundle,
         map,
         itemOrder,
-    ] = await Promise.all([
+    ] = await waitForAllReads([
         loadCommandNationRows(ctx, general.nationId),
         loadCommandTargetRows(ctx),
         environmentPromise,

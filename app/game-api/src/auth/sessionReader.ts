@@ -1,12 +1,12 @@
 import { TRPCError } from '@trpc/server';
 import type { GameSessionTokenPayload } from '@sammo-ts/common/auth/gameToken';
 import type { RedisAccessTokenStore } from './accessTokenStore.js';
-import type { FlushStore } from './flushStore.js';
+import type { SessionRevocationReader } from './flushStore.js';
 
 export const createSessionReader = (
     profileName: string,
     tokens: Pick<RedisAccessTokenStore, 'get'>,
-    revocations: Pick<FlushStore, 'getFlushedAt'>
+    revocations: SessionRevocationReader
 ) => {
     const readFlush = async (userId: string) => {
         try {
@@ -40,7 +40,11 @@ export const createSessionReader = (
             flushedAt = flushResult.value;
             if (!session || session.profile !== profileName || session.user.id !== connectedUserId) return null;
         }
-        if (flushedAt && new Date(session.issuedAt) <= flushedAt) return null;
+        // Redis 조회 후 토큰 응답을 기다리는 동안에도 회수 이벤트가 도착할 수 있다.
+        // 최종 판정 직전에 로컬 시각을 다시 읽되 Redis에서 확인한 시각도 유지한다.
+        const issuedAt = Date.parse(session.issuedAt);
+        const local = revocations.getLocalFlushedAtMs(session.user.id);
+        if (!Number.isFinite(issuedAt) || issuedAt <= Math.max(flushedAt?.getTime() ?? 0, local ?? 0)) return null;
         return session;
     };
 };

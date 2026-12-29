@@ -11,6 +11,7 @@ import {
     type DashboardSourceSlice,
 } from '../../services/dashboardSourceRevision.js';
 import { createReadModelDelta } from '../../services/readModelDeltaCache.js';
+import { waitForAllReads } from '../../services/waitForAllReads.js';
 import { DASHBOARD_PROJECTION_ACCESS_WEIGHT, recordGeneralAccessWeight } from '../../services/generalAccess.js';
 import { enqueueDeferredGeneralAccess } from '../../services/deferredGeneralAccess.js';
 import { getBoardAccess } from '../board/index.js';
@@ -161,7 +162,7 @@ export const dashboardRouter = router({
 
         const project = () => {
             signal?.throwIfAborted();
-            const slices = [
+            return waitForAllReads([
                 createDashboardSliceDelta({
                     ...context,
                     load: () => getGeneralContext(ctx),
@@ -204,12 +205,7 @@ export const dashboardRouter = router({
                             forceSnapshot: input.forceSnapshot,
                         }),
                 }),
-            ] as const;
-            return Promise.all(slices).catch(async (error: unknown) => {
-                // 한 항목이 실패해도 나머지 계산과 Redis 저장이 끝나야 실행 자리를 반환한다.
-                await Promise.allSettled(slices);
-                throw error;
-            });
+            ]);
         };
 
         const [contextDelta, commandTableDelta, boardAccessDelta] = await (rebuildsPostgresProjection

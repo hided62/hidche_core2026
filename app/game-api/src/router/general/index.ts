@@ -22,6 +22,7 @@ import {
 } from '../../trpc.js';
 import { ConflictingTurnDaemonCommandError } from '../../daemon/databaseTransport.js';
 import { resolveAccessWindows } from '../../services/generalAccess.js';
+import { waitForAllReads } from '../../services/waitForAllReads.js';
 import { loadCurrentGameTime, type CurrentGameTime } from '../../services/gameClock.js';
 import { adjustAccountIconForUser } from '../../services/accountIconSync.js';
 import {
@@ -342,7 +343,7 @@ export const getGeneralContext = async (ctx: GameApiContext) => {
         accessLog,
         rankRows,
         gameTime,
-    ] = await Promise.all([
+    ] = await waitForAllReads([
         general.cityId > 0
             ? ctx.db.city.findUnique({
                   where: { id: general.cityId },
@@ -427,7 +428,7 @@ export const getGeneralContext = async (ctx: GameApiContext) => {
     const nation = queriedNation ?? NEUTRAL_NATION_CONTEXT;
 
     const [capitalCity, cityNation, troopLeaderCity, nationPopulation, nationCrew, chiefAndCityOfficerRows] =
-        await Promise.all([
+        await waitForAllReads([
             nation.capitalCityId
                 ? ctx.db.city.findUnique({ where: { id: nation.capitalCityId }, select: { name: true } })
                 : Promise.resolve(null),
@@ -494,7 +495,7 @@ export const getGeneralContext = async (ctx: GameApiContext) => {
         }
     }
     const [personalityNames, domesticNames, warNames, nationTypeNames, crewTypeDetails, itemDetails] =
-        await Promise.all([
+        await waitForAllReads([
             loadTraitNames([general.personalCode], 'personality'),
             loadTraitNames([general.specialCode], 'domestic'),
             loadTraitNames([general.special2Code], 'war'),

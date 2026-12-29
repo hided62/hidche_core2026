@@ -20,6 +20,10 @@ export interface FlushStore {
     applyFlush(event: GatewayUserFlushEvent): void;
 }
 
+export interface SessionRevocationReader extends Pick<FlushStore, 'getFlushedAt'> {
+    getLocalFlushedAtMs(userId: string): number | undefined;
+}
+
 export class InMemoryFlushStore implements FlushStore {
     private readonly flushedAtByUser = new Map<string, Date>();
 
@@ -96,13 +100,14 @@ export class RedisFlushStore implements FlushStore {
 
     // 각 reader의 MGET도 공통 명령 예산과 timeout을 거친다. 응답을 받은 뒤
     // 사용자별로 값을 검증하고 그 사이 도착한 로컬 회수 시각까지 반영한다.
-    createBatchedReader(): Pick<FlushStore, 'getFlushedAt'> {
+    createBatchedReader(): SessionRevocationReader {
         let waiting = 0;
         const lookup = createBatchLookup(async (ids) => {
             const { baseline, values } = await this.readWatermarks(ids);
             return new Map(ids.map((id, index) => [id, { baseline, raw: values[index + 1]! }]));
         });
         return {
+            getLocalFlushedAtMs: (id) => this.local.get(id)?.getTime(),
             getFlushedAt: async (id) => {
                 if (waiting >= MAX_PENDING_PER_READER) throw new Error('Session revocation storage is unavailable.');
                 waiting++;
