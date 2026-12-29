@@ -106,6 +106,7 @@ const verifyDialog = async (page: Page, artifactName: string) => {
     await expect(dialog).toBeVisible();
     await expect(dialog).toContainText("카카오톡의 '나와의 채팅'란을 확인해 주세요.");
     await expect(input).toBeFocused();
+    await expect(dialog.locator('footer button')).toHaveText(['제출', '취소']);
 
     const geometry = await dialog.evaluate((element) => {
         const rect = element.getBoundingClientRect();
@@ -129,12 +130,8 @@ const verifyDialog = async (page: Page, artifactName: string) => {
     await page.waitForTimeout(200);
     expect(await submit.evaluate((element) => getComputedStyle(element).backgroundColor)).toBe('rgb(55, 90, 127)');
     await input.press('Tab');
-    await page.keyboard.press('Tab');
     await expect(submit).toBeFocused();
-    await page.waitForTimeout(200);
-    expect(await submit.evaluate((element) => getComputedStyle(element).boxShadow)).toMatch(
-        /^rgba\(85, 115, 146, 0\.(?:49\d|5)\) 0px 0px 0px 4px$/
-    );
+    await expect(submit).toHaveCSS('box-shadow', /^rgba\(85, 115, 146, 0\.(?:49\d|5)\) 0px 0px 0px 4px$/);
 
     if (artifactRoot) {
         await mkdir(artifactRoot, { recursive: true });

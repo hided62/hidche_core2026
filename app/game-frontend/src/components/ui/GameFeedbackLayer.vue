@@ -121,6 +121,9 @@ onBeforeUnmount(() => {
                     </header>
                     <p id="game-dialog-message">{{ dialog.message }}</p>
                     <footer>
+                        <button ref="acknowledgeButton" type="button" @click="acknowledgeDialog">
+                            {{ dialog.acknowledgeLabel }}
+                        </button>
                         <button
                             v-if="dialog.cancelLabel"
                             ref="cancelButton"
@@ -129,9 +132,6 @@ onBeforeUnmount(() => {
                             @click="cancelDialog"
                         >
                             {{ dialog.cancelLabel }}
-                        </button>
-                        <button ref="acknowledgeButton" type="button" @click="acknowledgeDialog">
-                            {{ dialog.acknowledgeLabel }}
                         </button>
                     </footer>
                 </section>

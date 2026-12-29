@@ -4,6 +4,7 @@ import { basename, resolve } from 'node:path';
 import { expect, test, type Locator, type Page, type Route } from '@playwright/test';
 import { gameBasePath, gameProfile, gameTrpcRoute } from './gameTestPaths.js';
 import { expectLumenButtonStates } from './lumenButton.js';
+import { expectActionBeforeCancel } from './appConfirmation.js';
 import { touchDrag } from './touchDrag.js';
 
 const response = (data: unknown) => ({ result: { data } });
@@ -1922,6 +1923,7 @@ test('환경 설정에서 모바일 메인 패널을 드래그하거나 버튼�
     await page.getByRole('button', { name: '순서 바꾸기', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: '모바일 레이아웃 순서 바꾸기' });
     await expect(dialog).toBeVisible();
+    await expectActionBeforeCancel(dialog.getByRole('button', { name: /^(적용|취소)$/ }), '적용');
     const readOrder = () =>
         dialog
             .locator('[data-mobile-layout-id]')

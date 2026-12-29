@@ -92,10 +92,10 @@ const submit = async (): Promise<void> => {
                     </label>
                     <p v-if="errorMessage" class="otp-error" role="alert">{{ errorMessage }}</p>
                     <footer>
-                        <button class="cancel-button" type="button" @click="emit('cancel')">취소</button>
                         <button class="submit-button" type="submit" :disabled="submitting">
                             {{ submitting ? '확인 중…' : '제출' }}
                         </button>
+                        <button class="cancel-button" type="button" @click="emit('cancel')">취소</button>
                     </footer>
                 </form>
             </section>

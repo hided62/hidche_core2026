@@ -288,13 +288,13 @@ onMounted(() => {
                         <div class="subForm">
                             <input v-model.trim="editName" class="formControl" type="text" aria-label="새 부대명" />
                         </div>
-                        <div class="subBtnCancel">
-                            <button class="legacy-button legacy-button--secondary" @click="closeDialog">취소</button>
-                        </div>
                         <div class="subBtnOK">
                             <button class="legacy-button legacy-button--primary" @click="renameTroop(troop)">
                                 변경
                             </button>
+                        </div>
+                        <div class="subBtnCancel">
+                            <button class="legacy-button legacy-button--secondary" @click="closeDialog">취소</button>
                         </div>
                     </div>
                     <div v-else class="subDialog kickDialog">
@@ -310,13 +310,13 @@ onMounted(() => {
                                 </option>
                             </select>
                         </div>
-                        <div class="subBtnCancel">
-                            <button class="legacy-button legacy-button--secondary" @click="closeDialog">취소</button>
-                        </div>
                         <div class="subBtnOK">
                             <button class="legacy-button legacy-button--primary" @click="kickMember(troop)">
                                 추방
                             </button>
+                        </div>
+                        <div class="subBtnCancel">
+                            <button class="legacy-button legacy-button--secondary" @click="closeDialog">취소</button>
                         </div>
                     </div>
                 </div>

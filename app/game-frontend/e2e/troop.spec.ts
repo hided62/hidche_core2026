@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gameProfile, gameTrpcRoute } from './gameTestPaths.js';
-import { acceptAppConfirmation } from './appConfirmation.js';
+import { acceptAppConfirmation, expectActionBeforeCancel } from './appConfirmation.js';
 
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const imageRoots = [
@@ -639,8 +639,22 @@ test('renames and kicks through app confirmation dialogs, then refreshes state',
     await gotoTroop(page);
 
     await page.getByRole('button', { name: '부대명 변경...' }).first().click();
+    await expectActionBeforeCancel(page.locator('.renameDialog button'), '변경');
     await page.getByRole('textbox', { name: '새 부대명' }).fill('백마의종');
-    await page.getByRole('button', { name: '변경', exact: true }).click();
+    const change = page.getByRole('button', { name: '변경', exact: true });
+    await change.click();
+    const dialog = page.getByRole('alertdialog');
+    const cancel = dialog.getByRole('button', { name: '취소' });
+    await expect(cancel).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(dialog.getByRole('button', { name: '확인' })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(cancel).toBeFocused();
+    await cancel.click();
+    await expect(dialog).toBeHidden();
+    await expect(change).toBeFocused();
+    expect(state.troops[0]?.name).toBe('백마대');
+    await change.click();
     await acceptAppConfirmation(page, '백마대 부대의 이름을 백마의종으로 바꾸시겠습니까?');
     await expect(page.locator('[data-testid="game-toast"][data-feedback-kind="success"]')).toContainText(
         '부대명을 변경했습니다.'
@@ -648,6 +662,7 @@ test('renames and kicks through app confirmation dialogs, then refreshes state',
     await expect(page.locator('.troopInfo').filter({ hasText: '백마의종' })).toBeVisible();
 
     await page.getByRole('button', { name: '부대원 추방...' }).click();
+    await expectActionBeforeCancel(page.locator('.kickDialog button'), '추방');
     await page.getByRole('combobox', { name: '추방할 부대원' }).selectOption('3');
     await page.getByRole('button', { name: '추방', exact: true }).click();
     await acceptAppConfirmation(page, '백마의종 부대에서 조운을 추방하시겠습니까?');

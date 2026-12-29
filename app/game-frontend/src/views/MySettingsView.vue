@@ -299,9 +299,6 @@ onBeforeUnmount(() => {
             <button class="legacy-button legacy-button--secondary" type="button" @click="resetMobileLayoutOrder">
                 기본값
             </button>
-            <form method="dialog">
-                <button class="legacy-button legacy-button--secondary" type="submit">취소</button>
-            </form>
             <button
                 class="legacy-button legacy-button--primary mobile-layout-apply"
                 type="button"
@@ -309,6 +306,9 @@ onBeforeUnmount(() => {
             >
                 적용
             </button>
+            <form method="dialog">
+                <button class="legacy-button legacy-button--secondary" type="submit">취소</button>
+            </form>
         </div>
     </dialog>
 </template>
