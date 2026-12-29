@@ -44,33 +44,33 @@ const canonicalKeys = (record: Record<string, unknown>, previous?: RowKeys): str
 };
 
 const canonicalize = (value: unknown, previous?: RowKeys): unknown => {
+    if (value === null || typeof value !== 'object') return value;
     if (value instanceof Date) {
         return value.toISOString();
     }
     if (Array.isArray(value)) {
-        const rowKeys: RowKeys = { original: [], sorted: [] };
+        // 명령표처럼 각 행이 배열인 경우에도 같은 순서의 키만 재사용한다.
+        // 값은 매번 복사하고 다음 요청으로 넘기지 않는다.
+        const rowKeys: RowKeys = previous ?? { original: [], sorted: [] };
         return value.map((row) => canonicalize(row, rowKeys));
     }
-    if (value && typeof value === 'object') {
-        const record = value as Record<string, unknown>;
-        const sorted: Record<string, unknown> = {};
-        for (const key of canonicalKeys(record, previous)) {
-            const item = canonicalize(record[key]);
-            if (key === '__proto__') {
-                // Object.fromEntries와 같이 일반 데이터 키로만 취급한다.
-                Object.defineProperty(sorted, key, {
-                    value: item,
-                    enumerable: true,
-                    writable: true,
-                    configurable: true,
-                });
-            } else {
-                sorted[key] = item;
-            }
+    const record = value as Record<string, unknown>;
+    const sorted: Record<string, unknown> = {};
+    for (const key of canonicalKeys(record, previous)) {
+        const item = canonicalize(record[key]);
+        if (key === '__proto__') {
+            // Object.fromEntries와 같이 일반 데이터 키로만 취급한다.
+            Object.defineProperty(sorted, key, {
+                value: item,
+                enumerable: true,
+                writable: true,
+                configurable: true,
+            });
+        } else {
+            sorted[key] = item;
         }
-        return sorted;
     }
-    return value;
+    return sorted;
 };
 
 const digest = (value: string | Buffer): string =>

@@ -103,27 +103,34 @@ describe('createReadModelDelta', () => {
         expect(next).toEqual({ kind: 'unchanged', revision: initial.revision });
     });
 
-    it('preserves locale ties and changing keys between command rows', async () => {
-        const value = [
-            { z: 0, é: 1, ['e\u0301']: 2 },
-            { z: 3, é: 4, ['e\u0301']: 5 },
-            { z: 6, ['e\u0301']: 7, é: 8 },
-            { z: 9, ['__proto__']: 10, other: 11 },
-            {},
-        ];
-        const initial = await createReadModelDelta({
-            store: new MemoryStore(),
-            profile: 'che',
-            viewerId: 'viewer',
-            slice: 'commands',
-            value,
-        });
-        if (initial.kind !== 'snapshot') throw new Error('initial snapshot missing');
-        const expected = value.map((row) =>
-            Object.fromEntries(Object.entries(row).sort(([a], [b]) => a.localeCompare(b)))
-        );
-        expect(JSON.stringify(initial.data)).toBe(JSON.stringify(expected));
-    });
+    it.each([false, true])(
+        'preserves locale ties and changing keys between command rows (nested %s)',
+        async (nested) => {
+            const rows = [
+                { z: 0, é: 1, ['e\u0301']: 2 },
+                { z: 3, é: 4, ['e\u0301']: 5 },
+                { z: 6, ['e\u0301']: 7, é: 8 },
+                { z: 9, ['__proto__']: 10, other: 11 },
+                {},
+            ];
+            const pack = (values: unknown[]) =>
+                nested ? values.map((row, id) => [id, null, '장수', true, row]) : values;
+            const initial = await createReadModelDelta({
+                store: new MemoryStore(),
+                profile: 'che',
+                viewerId: 'viewer',
+                slice: 'commands',
+                value: pack(rows),
+            });
+            if (initial.kind !== 'snapshot') throw new Error('initial snapshot missing');
+            const expected = rows.map((row) =>
+                Object.fromEntries(Object.entries(row).sort(([a], [b]) => a.localeCompare(b)))
+            );
+            const json = JSON.stringify(pack(expected));
+            expect(JSON.stringify(initial.data)).toBe(json);
+            expect(initial.revision).toBe(createHash('sha256').update(json).digest('base64url').slice(0, 22));
+        }
+    );
 
     it('reads compressed and pre-upgrade JSON baselines with the same revision and patch', async () => {
         const store = new MemoryStore();

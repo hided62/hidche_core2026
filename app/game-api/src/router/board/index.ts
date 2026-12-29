@@ -10,7 +10,12 @@ import { randomBytes } from 'crypto';
 import sharp, { type WebpOptions } from 'sharp';
 
 import { accessAuthedInputProcedure, authedProcedure, router } from '../../trpc.js';
-import { getMyGeneral } from '../shared/general.js';
+import {
+    getMyGeneral,
+    retryMembershipChange,
+    verifyGeneralMembership,
+    type GeneralMembership,
+} from '../shared/general.js';
 import { resolveSecretPermission } from '../shared/secretPermission.js';
 
 const boardImageBudget = new ImageWorkBudget();
@@ -43,8 +48,9 @@ const getBoardActor = async (ctx: Parameters<typeof getMyGeneral>[0]) => {
     return { general, permission };
 };
 
-export const getBoardAccess = async (ctx: Parameters<typeof getMyGeneral>[0]) => {
-    const { permission } = await getBoardActor(ctx);
+export const getBoardAccess = async (ctx: Parameters<typeof getMyGeneral>[0], expected?: GeneralMembership) => {
+    const { general, permission } = await getBoardActor(ctx);
+    await verifyGeneralMembership(ctx, general, expected);
     return {
         permission,
         canMeeting: permission >= 0,
@@ -110,7 +116,7 @@ const buildAvifBuffer = async (buffer: Buffer, resize: boolean): Promise<Buffer>
 };
 
 export const boardRouter = router({
-    getAccess: authedProcedure.query(({ ctx }) => getBoardAccess(ctx)),
+    getAccess: authedProcedure.query(({ ctx }) => retryMembershipChange(() => getBoardAccess(ctx))),
     getArticles: accessAuthedInputProcedure(z.object({ isSecret: z.boolean() })).query(async ({ ctx, input }) => {
         const { general, permission } = await getBoardActor(ctx);
         assertBoardAccess(permission, input.isSecret);

@@ -6,6 +6,7 @@ import { loadOnlineStatus } from '../src/router/general/online.js';
 import { loadLobbyCounts } from '../src/router/lobby/index.js';
 import { loadMessageContacts } from '../src/router/messages/contacts.js';
 import { loadCommandTableRows } from '../src/turns/commandTargetRows.js';
+import { readCommandTableSource } from '../src/services/dashboardSourceRevision.js';
 import { readCommandGenerals, readCommandNationGenerals } from '../src/turns/commandGeneralRows.js';
 
 const databaseUrl = process.env.INPUT_EVENT_DATABASE_URL;
@@ -69,7 +70,33 @@ describe.skipIf(!databaseUrl)('main screen directories on PostgreSQL', () => {
             await tx.$executeRaw`CREATE TEMP TABLE read_model_revision_meta (id integer, coverage_version integer) ON COMMIT DROP`;
             await tx.$executeRaw`CREATE TEMP TABLE read_model_revision (domain text, entity_id integer, revision bigint) ON COMMIT DROP`;
             const ctx = { db: tx, profile: { name: 'che:test', id: 'che', scenario: 'test' } };
-            const read = () => loadCommandTableRows(ctx, 0);
+            await tx.$executeRaw`CREATE TEMP TABLE general (LIKE general INCLUDING DEFAULTS) ON COMMIT DROP`;
+            await tx.$executeRaw`INSERT INTO general (id, user_id, name, turn_time) VALUES (7, 'viewer', '시험 장수', now())`;
+            await tx.$executeRaw`CREATE TEMP TABLE world_state (LIKE world_state INCLUDING DEFAULTS) ON COMMIT DROP`;
+            const read = async () => {
+                const source = await readCommandTableSource(tx, 7, 'viewer');
+                if (!source) throw new Error('missing command source');
+                return loadCommandTableRows(ctx, source.scope);
+            };
+            expect(await readCommandTableSource(tx, 7, 'viewer')).toBeUndefined();
+            await tx.$executeRaw`
+                INSERT INTO world_state (id, scenario_code, current_year, current_month, tick_seconds, updated_at, config, meta)
+                VALUES (1, 'che', 185, 1, 600, now(), '{"environment":{"mapName":"che"}}', '{"develcost":13}')
+            `;
+            expect(await readCommandTableSource(tx, 7, 'other')).toBeUndefined();
+            expect(await readCommandTableSource(tx, 8, 'viewer')).toBeUndefined();
+            const source = await readCommandTableSource(tx, 7, 'viewer');
+            expect(source?.scope).toEqual({ nationId: 0 });
+            expect(source?.worldState).toEqual({
+                id: 1,
+                scenarioCode: 'che',
+                currentYear: 185,
+                currentMonth: 1,
+                tickSeconds: 600,
+                updatedAt: expect.any(Date),
+                config: { environment: { mapName: 'che' } },
+                meta: { develcost: 13 },
+            });
             await tx.$executeRaw`INSERT INTO read_model_revision_meta VALUES (1,1)`;
             await tx.$executeRaw`INSERT INTO read_model_revision VALUES ('dashboard.global',1,2),('map.world',0,3)`;
             expect(await read()).not.toBe(await read());

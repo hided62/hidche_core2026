@@ -14,9 +14,10 @@ import { createServer, type Server as HttpServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { encryptGameSessionToken, type GameSessionTokenPayload } from '@sammo-ts/common/auth/gameToken';
+import { expandCommandTargets } from '@sammo-ts/common/game/commandRoster';
 import {
     createGamePostgresConnector,
     encodeAuditDecisionSteps,
@@ -34,6 +35,8 @@ import { createApiInputPayloadIdentity } from '../src/inputEventBoundary.js';
 import { scopeHttpIdempotencyKey } from '../src/requestId.js';
 import { createGameApiServer } from '../src/server.js';
 import { WebPushOutboxWorker } from '../src/services/webPushOutboxWorker.js';
+import type { TurnCommandInputOptions } from '../src/turns/commandInput.js';
+import * as commandRows from '../src/turns/commandTargetRows.js';
 
 const databaseUrl = process.env.SECURITY_TRANSPORT_DATABASE_URL;
 const integration = describe.skipIf(!databaseUrl || !process.env.REDIS_URL);
@@ -178,11 +181,13 @@ const closeGatewayStatusStub = async (): Promise<void> => {
     await new Promise<void>((resolve, reject) => current.close((error) => (error ? reject(error) : resolve())));
 };
 
-const deleteProfileRedisKeys = async (): Promise<void> => {
+const deleteProfileRedisKeys = async (
+    patterns = [`sammo:game:*:${profileName}:*`, `sammo:${profileName}:*`, `${redisPrefix}:*`]
+): Promise<void> => {
     if (!redis) {
         return;
     }
-    for (const pattern of [`sammo:game:*:${profileName}:*`, `sammo:${profileName}:*`, `${redisPrefix}:*`]) {
+    for (const pattern of patterns) {
         for await (const keys of redis.client.scanIterator({
             MATCH: pattern,
             COUNT: 100,
@@ -852,6 +857,128 @@ integration('game API security over HTTP transport', () => {
         expect(oversized.response.status).toBe(400);
         expect(oversized.body).toMatchObject({ error: { data: { code: 'BAD_REQUEST' } } });
     });
+
+    it('requires an authenticated owner and a positive general ID before reading the command table', async () => {
+        const accessToken = await createAccessToken('command-scope', {});
+        const request = (id: number, credential?: string) =>
+            requestTrpc('turns.getCommandTable', {
+                method: 'POST',
+                input: { generalId: id },
+                accessToken: credential,
+            });
+        expect((await request(generalId)).response.status).toBe(401);
+        expect((await request(0, accessToken)).response.status).toBe(400);
+        expect((await request(sameNationGeneralId, accessToken)).response.status).toBe(403);
+        expect((await request(foreignGeneralId, accessToken)).response.status).toBe(403);
+        expect((await request(2147483647, accessToken)).response.status).toBe(404);
+    });
+
+    it.each(['standalone', 'legacy', 'compact'])(
+        'rechecks membership after a concurrent nation change before sending the %s command table',
+        async (format) => {
+            const accessToken = await createAccessToken(`command-move-${format}`, {});
+            const standalone = format === 'standalone';
+            const compact = format === 'compact';
+            const previous = await db.readModelRevisionMeta.findUniqueOrThrow({ where: { id: 1 } });
+            const peer = await db.general.findUniqueOrThrow({
+                where: { id: sameNationGeneralId },
+                select: { gold: true, crew: true, troopId: true },
+            });
+            const oldGold = 826499;
+            const oldCrew = 69785;
+            const oldTroop = 87102;
+            const oldTreasury = 718392;
+            await db.$transaction([
+                db.nation.createMany({
+                    data: [
+                        { id: ownerNationId, name: '이전 국가', level: 3, color: '#123123' },
+                        { id: foreignNationId, name: '새 국가', level: 4, color: '#234234', gold: 34567 },
+                    ],
+                }),
+                db.worldState.update({
+                    where: { id: fixtureWorldId },
+                    data: { config: { environment: { mapName: 'che', unitSet: 'che' } } },
+                }),
+                db.general.update({ where: { id: generalId }, data: { meta: { killturn: 21 } } }),
+                db.readModelRevisionMeta.update({ where: { id: 1 }, data: { coverageVersion: compact ? 1 : 0 } }),
+            ]);
+            // 실제 HTTP 요청의 소유권 조회가 끝난 시점에 별도 연결로 이동과 이전 국가의 변경을 커밋한다.
+            const load = commandRows.loadCommandTableRows;
+            const lists = vi.spyOn(commandRows, 'loadCommandTableRows').mockImplementationOnce(async (ctx, scope) => {
+                await db.$transaction([
+                    db.general.update({ where: { id: generalId }, data: { nationId: foreignNationId } }),
+                    db.general.update({
+                        where: { id: sameNationGeneralId },
+                        data: { gold: oldGold, crew: oldCrew, troopId: oldTroop },
+                    }),
+                    db.nation.update({ where: { id: ownerNationId }, data: { gold: oldTreasury } }),
+                    db.readModelRevision.create({
+                        data: { domain: 'dashboard.global', entityId: 0, revision: 1n },
+                    }),
+                ]);
+                return load(ctx, scope);
+            });
+            try {
+                const result = await requestTrpc(
+                    standalone ? 'turns.getCommandTable' : 'dashboard.getContextBundleDelta',
+                    {
+                        method: 'POST',
+                        accessToken,
+                        input: standalone
+                            ? { generalId }
+                            : {
+                                  include: { context: true, commandTable: true, boardAccess: true },
+                                  compactCommandTargets: compact,
+                              },
+                    }
+                );
+                expect(result.response.status).toBe(200);
+                const data = asRecord(asRecord(asRecord(result.body).result).data);
+                if (!standalone) {
+                    expect(data.context).toMatchObject({ kind: 'snapshot', data: { nation: { id: foreignNationId } } });
+                }
+                const table = standalone ? data : asRecord(asRecord(data.commandTable).data);
+                const options = table.inputOptions as TurnCommandInputOptions;
+                const roster = options.targetRoster;
+                expect(Boolean(roster)).toBe(compact);
+                const targets = roster
+                    ? expandCommandTargets(options.nations, roster).generalTargets
+                    : options.generalTargets;
+                for (const action of ['che_발령', 'che_증여']) {
+                    const members = targets?.[action]?.map(({ value }) => value);
+                    expect(members).toHaveLength(2);
+                    expect(members).toEqual(expect.arrayContaining([foreignGeneralId, generalId]));
+                }
+                const former = targets?.che_장수대상임관?.find(({ value }) => value === sameNationGeneralId);
+                expect(former?.targetNames).toEqual({ name: '동일국타인', nationName: '이전 국가' });
+                expect(options.context?.nationGold).toBe(34567);
+                if (roster) {
+                    expect(roster.generals.candidates.find(([id]) => id === sameNationGeneralId)).toHaveLength(7);
+                }
+                const response = JSON.stringify(data);
+                expect(response).not.toContain(`"gold":${oldGold}`);
+                expect(response).not.toContain(`"crew":${oldCrew}`);
+                expect(response).not.toContain(`"troopId":${oldTroop}`);
+                expect(response).not.toContain(`"gold":${oldTreasury}`);
+                expect(response).not.toContain(`"nationGold":${oldTreasury}`);
+                expect(lists.mock.calls.map(([, scope]) => scope.nationId)).toEqual([ownerNationId, foreignNationId]);
+                expect(lists.mock.calls[1]?.[1].revision).toEqual(compact ? expect.stringMatching(/:1$/u) : undefined);
+            } finally {
+                lists.mockRestore();
+                await deleteProfileRedisKeys([`sammo:${profileName}:private-read-model:*`]);
+                await db.$transaction([
+                    db.general.update({ where: { id: generalId }, data: { nationId: ownerNationId, meta: {} } }),
+                    db.general.update({ where: { id: sameNationGeneralId }, data: peer }),
+                    db.nation.deleteMany({ where: { id: { in: fixtureNationIds } } }),
+                    db.worldState.update({ where: { id: fixtureWorldId }, data: { config: {} } }),
+                    db.readModelRevisionMeta.update({
+                        where: { id: 1 },
+                        data: { coverageVersion: previous.coverageVersion },
+                    }),
+                ]);
+            }
+        }
+    );
 
     it('accepts an authenticated query from a POST JSON body', async () => {
         const accessToken = await createAccessToken('json-query-body', {});

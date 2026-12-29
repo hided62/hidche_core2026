@@ -63,6 +63,10 @@ const buildContext = (authenticated: boolean, generalAccessTracking = false) => 
         penalty: {},
     }));
     const findCity = vi.fn(async () => null);
+    const findMembership = vi.fn(async (): Promise<{ userId: string; nationId: number } | null> => ({
+        userId: auth.user.id,
+        nationId: 0,
+    }));
     const findNation = vi.fn(async () => null);
     const findWorld = vi.fn(async () => ({
         scenarioCode: 'fixture',
@@ -87,6 +91,7 @@ const buildContext = (authenticated: boolean, generalAccessTracking = false) => 
         db: {
             general: {
                 findFirst: findGeneral,
+                findUnique: findMembership,
             },
             rankData: { findMany: async () => [] },
             city: { findUnique: findCity },
@@ -102,6 +107,7 @@ const buildContext = (authenticated: boolean, generalAccessTracking = false) => 
             generalName = name;
         },
         findGeneral,
+        findMembership,
         findCity,
         findNation,
         findWorld,
@@ -325,6 +331,7 @@ describe('dashboardRouter.getContextBundleDelta', () => {
         }
 
         fixture.findGeneral.mockClear();
+        fixture.findMembership.mockClear();
         fixture.findCity.mockClear();
         fixture.findNation.mockClear();
         fixture.findWorld.mockClear();
@@ -341,9 +348,82 @@ describe('dashboardRouter.getContextBundleDelta', () => {
         });
         expect(source.queryRaw).toHaveBeenCalledTimes(2);
         expect(fixture.findGeneral).not.toHaveBeenCalled();
+        expect(fixture.findMembership).not.toHaveBeenCalled();
         expect(fixture.findCity).not.toHaveBeenCalled();
         expect(fixture.findNation).not.toHaveBeenCalled();
         expect(fixture.findWorld).not.toHaveBeenCalled();
+    });
+
+    it.each([true, false])(
+        'rebuilds even initially unchanged slices after a move with refresh grant %s',
+        async (granted) => {
+            const { context, findGeneral, findMembership } = buildContext(true, true);
+            const source = installSourceRevisionState(context);
+            const caller = dashboardRouter.createCaller(context);
+            const include = { context: true, commandTable: false, boardAccess: true };
+            const first = await caller.getContextBundleDelta({ include });
+            if (!first.boardAccess?.sourceRevision) throw new Error('expected initial board revision');
+            const general = await findGeneral();
+            const score = vi.fn(async () => 1);
+            Object.assign(context.redis, { eval: score });
+            Object.assign(context, { realtimeAccessGranted: granted });
+            source.queryRaw.mockClear();
+            findMembership.mockImplementationOnce(async () => {
+                source.update({ nationId: 2, generalRevision: 2n });
+                findGeneral.mockResolvedValue({ ...general, nationId: 2, officerLevel: 1 });
+                const member = { userId: auth.user.id, nationId: 2 };
+                findMembership.mockResolvedValue(member);
+                return member;
+            });
+            const moved = await caller.getContextBundleDelta({
+                include,
+                known: { boardAccess: first.boardAccess.revision },
+                knownSource: { boardAccess: first.boardAccess.sourceRevision },
+            });
+            expect(moved.context).toMatchObject({ kind: 'snapshot', data: { general: { nationId: 2 } } });
+            expect(moved.boardAccess).toMatchObject({ kind: 'snapshot', data: { canMeeting: true } });
+            expect(moved.boardAccess?.sourceRevision).not.toBe(first.boardAccess.sourceRevision);
+            expect(source.queryRaw).toHaveBeenCalledTimes(2);
+            expect(score).toHaveBeenCalledTimes(granted ? 0 : 1);
+            const fresh = await caller.getContextBundleDelta({ include, forceSnapshot: true });
+            expect(moved.context?.sourceRevision).toBe(fresh.context?.sourceRevision);
+            expect(moved.boardAccess?.sourceRevision).toBe(fresh.boardAccess?.sourceRevision);
+        }
+    );
+
+    it('does not stamp a new membership with the source revision read before queueing', async () => {
+        const { context, findGeneral, findMembership } = buildContext(true);
+        const source = installSourceRevisionState(context);
+        const general = await findGeneral();
+        findGeneral.mockResolvedValue({ ...general, nationId: 3 });
+        findMembership.mockImplementation(async () => {
+            source.update({ nationId: 3 });
+            return { userId: auth.user.id, nationId: 3 };
+        });
+        const caller = dashboardRouter.createCaller(context);
+        const moved = await caller.getContextBundleDelta(contextOnly);
+        expect(source.queryRaw).toHaveBeenCalledTimes(2);
+        expect(moved.context).toMatchObject({ kind: 'snapshot', data: { general: { nationId: 3 } } });
+        const fresh = await caller.getContextBundleDelta(contextOnly);
+        expect(moved.context?.sourceRevision).toBe(fresh.context?.sourceRevision);
+    });
+
+    it.each([
+        { member: { userId: 'other', nationId: 0 }, code: 'FORBIDDEN', attempts: 1 },
+        { member: null, code: 'NOT_FOUND', attempts: 1 },
+        { member: { userId: auth.user.id, nationId: 2 }, code: 'CONFLICT', attempts: 2 },
+    ])('fails closed on $code without caching rejected data', async ({ member, code, attempts }) => {
+        const { context, findMembership } = buildContext(true);
+        const source = installSourceRevisionState(context);
+        const save = vi.fn();
+        Object.assign(context.redis, { set: save });
+        findMembership.mockResolvedValue(member);
+        await expect(dashboardRouter.createCaller(context).getContextBundleDelta(contextOnly)).rejects.toMatchObject({
+            code,
+        });
+        expect(source.queryRaw).toHaveBeenCalledTimes(attempts);
+        expect(findMembership).toHaveBeenCalledTimes(attempts);
+        expect(save).not.toHaveBeenCalled();
     });
 
     it('bounds rebuilds, skips cancelled work, and allows a matching revision through the queue', async () => {

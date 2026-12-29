@@ -10,12 +10,13 @@ import {
     type DashboardSourceRevisionState,
     type DashboardSourceSlice,
 } from '../../services/dashboardSourceRevision.js';
-import { createReadModelDelta } from '../../services/readModelDeltaCache.js';
+import { createReadModelDelta, type ReadModelDeltaRequest } from '../../services/readModelDeltaCache.js';
 import { waitForAllReads } from '../../services/waitForAllReads.js';
 import { DASHBOARD_PROJECTION_ACCESS_WEIGHT, recordGeneralAccessWeight } from '../../services/generalAccess.js';
 import { enqueueDeferredGeneralAccess } from '../../services/deferredGeneralAccess.js';
 import { getBoardAccess } from '../board/index.js';
 import { getGeneralContext } from '../general/index.js';
+import { retryMembershipChange } from '../shared/general.js';
 import { getTurnCommandTable } from '../turns/index.js';
 
 const zRevision = z.string().regex(/^[A-Za-z0-9_-]{22}$/u);
@@ -69,16 +70,11 @@ export const requiresDashboardProjection = (request: DashboardSliceRequest): boo
     );
 };
 
-const createDashboardSliceDelta = async <T>(options: {
-    included: boolean;
-    sourceState: DashboardSourceRevisionState | null;
-    slice: DashboardSourceSlice;
-    knownContent?: string;
-    knownSource?: string;
-    forceSnapshot?: boolean;
-    load: () => Promise<T | undefined>;
-    create: (value: T) => Promise<ReadModelDelta<T>>;
-}): Promise<ReadModelDelta<T> | undefined> => {
+const createDashboardSliceDelta = async <T>(
+    options: DashboardSliceRequest,
+    cache: Pick<ReadModelDeltaRequest<T>, 'store' | 'profile' | 'viewerId' | 'slice'>,
+    load: () => Promise<T | undefined>
+): Promise<ReadModelDelta<T> | undefined> => {
     if (!options.included) {
         return undefined;
     }
@@ -92,11 +88,16 @@ const createDashboardSliceDelta = async <T>(options: {
         };
     }
 
-    const value = await options.load();
+    const value = await load();
     if (value === undefined) {
         return undefined;
     }
-    const delta = await options.create(value);
+    const delta = await createReadModelDelta({
+        ...cache,
+        value,
+        knownRevision: options.knownContent,
+        forceSnapshot: options.forceSnapshot,
+    });
     return sourceRevision ? { ...delta, sourceRevision } : delta;
 };
 
@@ -115,34 +116,41 @@ export const dashboardRouter = router({
         }
 
         const includesProjection = Object.values(input.include).some(Boolean);
-        const sourceState = includesProjection
-            ? await readDashboardSourceRevisionStateForUser(ctx.db, viewerId, authUser, input.compactCommandTargets)
-            : null;
-        let generalId: number | null = sourceState?.identity.generalId ?? null;
-        if (includesProjection) {
-            generalId =
-                generalId ??
-                (
-                    await ctx.db.general.findFirst({
+        const readPlan = async (forceSnapshot = input.forceSnapshot) => {
+            const sourceState = includesProjection
+                ? await readDashboardSourceRevisionStateForUser(ctx.db, viewerId, authUser, input.compactCommandTargets)
+                : null;
+            let actor = sourceState
+                ? { id: sourceState.identity.generalId, nationId: sourceState.identity.nationId }
+                : undefined;
+            if (includesProjection && !actor) {
+                actor =
+                    (await ctx.db.general.findFirst({
                         where: { userId: viewerId },
                         orderBy: { id: 'asc' },
-                        select: { id: true },
-                    })
-                )?.id ??
-                null;
-        }
-        const sliceRequest = (slice: DashboardSourceSlice): DashboardSliceRequest => ({
-            included: input.include[slice] && (slice === 'context' || generalId !== null),
-            sourceState,
-            slice,
-            knownContent: input.known?.[slice],
-            knownSource: input.knownSource?.[slice],
-            forceSnapshot: input.forceSnapshot,
-        });
-        const context = sliceRequest('context');
-        const commandTable = sliceRequest('commandTable');
-        const boardAccess = sliceRequest('boardAccess');
-        const rebuildsPostgresProjection = [context, commandTable, boardAccess].some(requiresDashboardProjection);
+                        select: { id: true, nationId: true },
+                    })) ?? undefined;
+            }
+            const sliceRequest = (slice: DashboardSourceSlice): DashboardSliceRequest => ({
+                included: input.include[slice] && (slice === 'context' || actor !== undefined),
+                sourceState,
+                slice,
+                knownContent: input.known?.[slice],
+                knownSource: input.knownSource?.[slice],
+                forceSnapshot,
+            });
+            return {
+                actor,
+                context: sliceRequest('context'),
+                commandTable: sliceRequest('commandTable'),
+                boardAccess: sliceRequest('boardAccess'),
+            };
+        };
+        const initial = await readPlan();
+        const generalId = initial.actor?.id ?? null;
+        const rebuildsPostgresProjection = [initial.context, initial.commandTable, initial.boardAccess].some(
+            requiresDashboardProjection
+        );
         if (ctx.generalAccessTracking === true) {
             if (rebuildsPostgresProjection && ctx.realtimeAccessGranted !== true && generalId !== null) {
                 try {
@@ -161,62 +169,34 @@ export const dashboardRouter = router({
             }
         }
 
-        const project = () => {
+        // 소속이 바뀌면 같은 실행 자리에서 묶음 전체와 source revision을 다시 읽는다.
+        // 가점과 갱신 증표는 최초 요청에만 적용한다.
+        const project = async (retry: boolean) => {
             signal?.throwIfAborted();
+            const { actor, context, commandTable, boardAccess } = retry ? await readPlan(true) : initial;
+            if ((actor?.id ?? null) !== generalId) {
+                throw new TRPCError({ code: 'FORBIDDEN', message: 'General ownership changed.' });
+            }
+            const cache = { store: ctx.redis, profile: ctx.profile.name, viewerId };
+            const commandSlice = input.compactCommandTargets ? 'main-command-roster' : 'main-command-table';
             return waitForAllReads([
-                createDashboardSliceDelta({
-                    ...context,
-                    load: () => getGeneralContext(ctx, { includeServerId: true }),
-                    create: (value) =>
-                        createReadModelDelta({
-                            store: ctx.redis,
-                            profile: ctx.profile.name,
-                            viewerId,
-                            slice: `main-context:${generalId ?? 'none'}`,
-                            value,
-                            knownRevision: input.known?.context,
-                            forceSnapshot: input.forceSnapshot,
-                        }),
-                }),
-                createDashboardSliceDelta({
-                    ...commandTable,
-                    load: () =>
-                        generalId
-                            ? getTurnCommandTable(ctx, generalId, input.compactCommandTargets)
-                            : Promise.resolve(undefined),
-                    create: (value) =>
-                        createReadModelDelta({
-                            store: ctx.redis,
-                            profile: ctx.profile.name,
-                            viewerId,
-                            slice: input.compactCommandTargets
-                                ? `main-command-roster:${generalId}`
-                                : `main-command-table:${generalId}`,
-                            value,
-                            knownRevision: input.known?.commandTable,
-                            forceSnapshot: input.forceSnapshot,
-                        }),
-                }),
-                createDashboardSliceDelta({
-                    ...boardAccess,
-                    load: () => (generalId ? getBoardAccess(ctx) : Promise.resolve(undefined)),
-                    create: (value) =>
-                        createReadModelDelta({
-                            store: ctx.redis,
-                            profile: ctx.profile.name,
-                            viewerId,
-                            slice: `main-board-access:${generalId}`,
-                            value,
-                            knownRevision: input.known?.boardAccess,
-                            forceSnapshot: input.forceSnapshot,
-                        }),
-                }),
+                createDashboardSliceDelta(context, { ...cache, slice: `main-context:${generalId ?? 'none'}` }, () =>
+                    getGeneralContext(ctx, { includeServerId: true, expected: actor })
+                ),
+                createDashboardSliceDelta(commandTable, { ...cache, slice: `${commandSlice}:${generalId}` }, () =>
+                    actor
+                        ? getTurnCommandTable(ctx, actor.id, input.compactCommandTargets, actor)
+                        : Promise.resolve(undefined)
+                ),
+                createDashboardSliceDelta(boardAccess, { ...cache, slice: `main-board-access:${generalId}` }, () =>
+                    actor ? getBoardAccess(ctx, actor) : Promise.resolve(undefined)
+                ),
             ]);
         };
 
         const [contextDelta, commandTableDelta, boardAccessDelta] = await (rebuildsPostgresProjection
-            ? runDashboardProjection(project)
-            : project());
+            ? runDashboardProjection(() => retryMembershipChange(project))
+            : project(false));
         return {
             context: contextDelta,
             commandTable: commandTableDelta,

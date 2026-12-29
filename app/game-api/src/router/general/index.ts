@@ -35,7 +35,13 @@ import {
     resolveRegionName,
     sanitizeInternalDisplayCode,
 } from '../../services/gameDisplayNames.js';
-import { getAuthenticatedUserId, getMyGeneral } from '../shared/general.js';
+import {
+    getAuthenticatedUserId,
+    getMyGeneral,
+    retryMembershipChange,
+    verifyGeneralMembership,
+    type GeneralMembership,
+} from '../shared/general.js';
 import { loadOnlineStatus } from './online.js';
 import { throwIfCommandRejected } from '../shared/turnDaemon.js';
 import {
@@ -299,7 +305,10 @@ const loadGeneralWorld = async (db: GameApiContext['db']) => {
 const resolveServerId = (serverId: unknown, ctx: GameApiContext) =>
     (typeof serverId === 'string' && serverId.trim()) || ctx.profile?.name || 'game';
 
-export const getGeneralContext = async (ctx: GameApiContext, { includeServerId = false } = {}) => {
+export const getGeneralContext = async (
+    ctx: GameApiContext,
+    { includeServerId = false, expected }: { includeServerId?: boolean; expected?: GeneralMembership } = {}
+) => {
     const userId = ctx.auth?.user.id;
     if (!userId) {
         throw new TRPCError({ code: 'UNAUTHORIZED' });
@@ -561,6 +570,7 @@ export const getGeneralContext = async (ctx: GameApiContext, { includeServerId =
               ? 'present'
               : 'away';
 
+    await verifyGeneralMembership(ctx, general, expected);
     return {
         ...(includeServerId ? { serverId: resolveServerId(worldMeta.serverId, ctx) } : {}),
         general: {
@@ -800,7 +810,7 @@ export const generalRouter = router({
                   };
             return adjustAccountIconForUser(ctx, userId, projection, true, input?.clientRequestId ?? ctx.requestId);
         }),
-    me: authedProcedure.query(({ ctx }) => getGeneralContext(ctx)),
+    me: authedProcedure.query(({ ctx }) => retryMembershipChange(() => getGeneralContext(ctx))),
     ensureDieOnPrestartStatus: accessEngineAuthedProcedure.mutation(async ({ ctx }) => {
         const userId = ctx.auth?.user.id;
         if (!userId) {

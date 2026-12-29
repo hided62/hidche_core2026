@@ -107,6 +107,7 @@ const buildContext = (options: {
             findFirst: vi.fn(async ({ where }: { where: { userId: string } }) =>
                 me.userId === where.userId ? me : null
             ),
+            findUnique: vi.fn(async ({ where }: { where: { id: number } }) => (me.id === where.id ? me : null)),
             findMany: vi.fn(async () => [{ id: me.id, picture: me.picture, imageServer: me.imageServer }]),
         },
         nation: {

@@ -1,7 +1,7 @@
 import { readCommandGenerals, readCommandNationGenerals } from './commandGeneralRows.js';
 import { createCommandGeneralProjection } from './commandTargets.js';
 import type { DatabaseClient, GameApiContext } from '../context.js';
-import { readCommandListRevision } from '../services/dashboardSourceRevision.js';
+import type { CommandListScope } from '../services/dashboardSourceRevision.js';
 import { waitForAllReads } from '../services/waitForAllReads.js';
 
 type QueryContext = Pick<GameApiContext, 'db' | 'profile' | 'auditInput' | 'changeJournal'>;
@@ -47,6 +47,12 @@ const createCommandRead = <T>(read: (db: DatabaseClient, nationId: number) => Pr
     };
 };
 
+const countByNation = (rows: readonly { nationId: number }[]) => {
+    const counts = new Map<number, number>();
+    for (const row of rows) counts.set(row.nationId, (counts.get(row.nationId) ?? 0) + 1);
+    return counts;
+};
+
 const readCommandTargetRows = async (db: DatabaseClient) => {
     const [cities, nations, generals] = await waitForAllReads([
         db.city.findMany({ orderBy: { id: 'asc' } }),
@@ -63,12 +69,22 @@ const readCommandTargetRows = async (db: DatabaseClient) => {
         }),
         readCommandGenerals(db),
     ]);
+    const nationNames = new Map(nations.map((entry) => [entry.id, entry.name]));
     const candidatesForNation = createCommandGeneralProjection({
         generals,
-        nationNames: new Map(nations.map((entry) => [entry.id, entry.name])),
+        nationNames,
         cityNames: new Map(cities.map((entry) => [entry.id, entry.name])),
     });
-    return { cities, nations, generals, candidatesForNation };
+    // 같은 목록을 읽는 장수마다 전체 인원과 도시 수를 다시 세지 않는다.
+    return {
+        cities,
+        nations,
+        nationNames,
+        cityById: new Map(cities.map((entry) => [entry.id, entry])),
+        generalCountByNation: countByNation(generals),
+        cityCountByNation: countByNation(cities),
+        candidatesForNation,
+    };
 };
 
 const loadGlobalRows = createCommandRead(readCommandTargetRows);
@@ -101,15 +117,13 @@ interface CommandLists {
     nations: Map<number, { result: Promise<CommandTableRows>; waiting: number }>;
 }
 
-// 대시보드 대기열에 들어가기 전의 revision은 이미 오래됐을 수 있다.
-// 소유권을 확인한 뒤 같은 DB에서 다시 읽고, 전체 목록을 포괄하는 head가
+// 장수의 소유권과 함께 읽은 버전만 사용한다. 전체 목록을 포괄하는 head가
 // 없거나 coverage를 내린 경우에는 매번 원본 SQL로 돌아간다.
 const latest = new WeakMap<DatabaseClient, CommandLists>();
 
-const currentLists = async (ctx: QueryContext): Promise<CommandLists | undefined> => {
+const currentLists = (ctx: QueryContext, revision: string | undefined): CommandLists | undefined => {
     const { db, profile } = ctx;
     if (ctx.auditInput || ctx.changeJournal) return undefined;
-    const revision = await readCommandListRevision(db);
     if (!revision) {
         latest.delete(db);
         return undefined;
@@ -140,8 +154,8 @@ const readCommandTableRows = async (
     return { nation, targets, candidates };
 };
 
-export const loadCommandTableRows = async (ctx: QueryContext, nationId: number) => {
-    const lists = await currentLists(ctx);
+export const loadCommandTableRows = async (ctx: QueryContext, { nationId, revision }: CommandListScope) => {
+    const lists = currentLists(ctx, revision);
     if (!lists) return readCommandTableRows(ctx, nationId);
     // 같은 head를 직접 확인한 요청끼리만 진행 중인 조회에도 참여한다.
     // 갱신 중에 head가 바뀌어도 이전 결과는 이전 목록에만 쓴다.

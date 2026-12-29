@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 
 import { GamePrisma } from '@sammo-ts/infra';
 
-import type { DatabaseClient } from '../context.js';
+import type { DatabaseClient, WorldStateRow } from '../context.js';
 
 // 모든 쓰기 경로 배포 후 별도로 활성화한다. 마이그레이션의 기본값은 0이다.
 export const DASHBOARD_SOURCE_REVISION_COVERAGE_VERSION = 1;
@@ -139,24 +139,46 @@ const buildSourceRevisions = (
 // 활성화한 트랜잭션을 이전 세대와 구별한다. 브라우저에는 해시만 전달한다.
 const isActivation = (value: unknown): value is string => typeof value === 'string' && /^[1-9]\d*$/u.test(value);
 
-export const readCommandListRevision = async (db: Pick<DatabaseClient, '$queryRaw'>): Promise<string | undefined> => {
-    let rows: { revision: bigint; activation: string }[];
+export interface CommandListScope {
+    nationId: number;
+    revision?: string;
+}
+
+// 실행 자리에 들어온 뒤 소유권과 목록 버전, 명령 계산의 월드를 같은 문장으로 읽는다.
+// 버전이 없어도 본인의 소속은 얻되, 완료된 목록은 재사용하지 않는다.
+export const readCommandTableSource = async (
+    db: Pick<DatabaseClient, '$queryRaw'>,
+    generalId: number,
+    userId: string
+): Promise<{ scope: CommandListScope; worldState: WorldStateRow } | undefined> => {
+    type Row = WorldStateRow & { actorNationId: number; revision: bigint | null; activation: string | null };
+    let rows: Row[];
     try {
         rows = await db.$queryRaw<typeof rows>(GamePrisma.sql`
-            SELECT head."revision", meta.xmin::text AS "activation"
-            FROM "read_model_revision_meta" AS meta
-            JOIN "read_model_revision" AS head
-              ON head."domain" = 'dashboard.global' AND head."entity_id" = 0
-            WHERE meta."id" = 1 AND meta."coverage_version" = ${DASHBOARD_SOURCE_REVISION_COVERAGE_VERSION}
+            SELECT actor."nation_id" AS "actorNationId", head."revision", meta.xmin::text AS "activation",
+                   w."id", w."scenario_code" AS "scenarioCode", w."current_year" AS "currentYear",
+                   w."current_month" AS "currentMonth", w."tick_seconds" AS "tickSeconds",
+                   w."config", w."meta", w."updated_at" AS "updatedAt"
+            FROM "general" AS actor
+            CROSS JOIN "world_state" AS w
+            LEFT JOIN "read_model_revision_meta" AS meta
+              ON meta."id" = 1 AND meta."coverage_version" = ${DASHBOARD_SOURCE_REVISION_COVERAGE_VERSION}
+            LEFT JOIN "read_model_revision" AS head
+              ON meta."id" IS NOT NULL AND head."domain" = 'dashboard.global' AND head."entity_id" = 0
+            WHERE actor."id" = ${generalId} AND actor."user_id" = ${userId}
+            LIMIT 1
         `);
     } catch {
         return undefined;
     }
     const row = Array.isArray(rows) && rows.length === 1 ? rows[0] : undefined;
-    if (!row || typeof row.revision !== 'bigint' || row.revision <= 0n || !isActivation(row.activation)) {
-        return undefined;
+    if (!row || parseNonNegativeInteger(row.actorNationId) === null) return undefined;
+    const { actorNationId: nationId, revision, activation, ...worldState } = row;
+    const scope: CommandListScope = { nationId };
+    if (typeof revision === 'bigint' && revision > 0n && isActivation(activation)) {
+        scope.revision = `${activation}:${revision}`;
     }
-    return `${row.activation}:${row.revision}`;
+    return { scope, worldState };
 };
 
 /**

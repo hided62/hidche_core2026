@@ -2,63 +2,120 @@ import { setImmediate } from 'node:timers/promises';
 import { expect, it, vi } from 'vitest';
 import { ChangeJournal } from '@sammo-ts/common';
 
-import type { DatabaseClient } from '../src/context.js';
+import type { DatabaseClient, GameApiContext } from '../src/context.js';
+import { getOwnedCommandSource } from '../src/router/shared/general.js';
 import { readCommandNationGenerals } from '../src/turns/commandGeneralRows.js';
 import { loadCommandNationRows, loadCommandTableRows, loadCommandTargetRows } from '../src/turns/commandTargetRows.js';
 
-const fixture = (head: () => Promise<unknown[]> = async () => []) => {
+const fixture = (head: () => Promise<object[]> = async () => []) => {
     const city = vi.fn(async (): Promise<{ id: number }[]> => [{ id: 1 }]);
     const nation = vi.fn(async ({ where }: { where: { id: number } }) => ({ id: where.id }));
     const generals = vi.fn(async () => [{ rows: '[]' }]);
     const fallback = vi.fn(async () => [{ id: 9 }]);
+    const owner = vi.fn(async () => ({ userId: 'viewer', nationId: 1 }));
     const db = {
+        worldState: { findFirst: vi.fn(async () => ({ id: 1 })) },
         city: { findMany: city },
         nation: { findUnique: nation, findMany: async () => [] },
-        general: { findMany: fallback },
-        $queryRaw: (query: { sql?: string }) => (query.sql?.includes('read_model_revision') ? head() : generals()),
+        general: { findMany: fallback, findUnique: owner },
+        $queryRaw: (query: { sql?: string }) =>
+            query.sql?.includes('read_model_revision')
+                ? head().then((rows) => rows.map((row) => ({ id: 1, scenarioCode: 'che', ...row })))
+                : generals(),
         diplomacy: { findMany: async () => [] },
         troop: { findMany: async () => [] },
     } as unknown as DatabaseClient;
     const profile = { id: 'che', name: 'che:one', scenario: 'one' };
-    return { ctx: { db, profile }, city, nation, generals, fallback };
+    const auth = { user: { id: 'viewer' } } as GameApiContext['auth'];
+    return { ctx: { db, profile, auth }, city, nation, generals, fallback, owner };
 };
 
+const readTable = async (ctx: Pick<GameApiContext, 'db' | 'profile' | 'auth' | 'changeJournal'>) =>
+    loadCommandTableRows(ctx, (await getOwnedCommandSource(ctx, 7)).scope);
+
 it('reuses completed rows only for the current activation, revision, database and profile', async () => {
-    const version = { revision: 7n, activation: '1' };
+    const version = { actorNationId: 1, revision: 7n, activation: '1' };
     const head = vi.fn(async () => [version]);
-    const { ctx, city, nation } = fixture(head);
+    const { ctx, city, nation, owner } = fixture(head);
     const other = fixture(head);
-    const first = await loadCommandTableRows(ctx, 1);
-    const second = await loadCommandTableRows(ctx, 1);
+    const first = await readTable(ctx);
+    const second = await readTable(ctx);
     expect(second.targets).toBe(first.targets);
     expect(second.nation).toBe(first.nation);
-    const foreign = await loadCommandTableRows(ctx, 2);
+    version.actorNationId = 2;
+    const foreign = await readTable(ctx);
+    version.actorNationId = 1;
     expect(foreign.targets).toBe(first.targets);
     expect(foreign.nation.nation?.id).toBe(2);
     expect(city).toHaveBeenCalledOnce();
     expect(nation).toHaveBeenCalledTimes(2);
     version.revision++;
-    await loadCommandTableRows(ctx, 1);
+    await readTable(ctx);
     version.activation = '2';
-    await loadCommandTableRows(ctx, 1);
-    await loadCommandTableRows({ ...ctx, profile: { ...ctx.profile, name: 'che:other' } }, 1);
-    await loadCommandTableRows(other.ctx, 1);
+    await readTable(ctx);
+    await readTable({ ...ctx, profile: { ...ctx.profile, name: 'che:other' } });
+    await readTable(other.ctx);
     expect(head).toHaveBeenCalledTimes(7);
+    expect(owner).not.toHaveBeenCalled();
+    expect(ctx.db.worldState.findFirst).not.toHaveBeenCalled();
     expect(city).toHaveBeenCalledTimes(4);
     expect(other.city).toHaveBeenCalledOnce();
     expect(nation).toHaveBeenCalledTimes(5);
 });
 
+it('indexes cities and counts members once per target list, including unaffiliated rows', async () => {
+    const { ctx, city, generals } = fixture();
+    const cities = [
+        { id: 3, nationId: 1 },
+        { id: 5, nationId: 0 },
+        { id: 6, nationId: 1 },
+    ];
+    city.mockResolvedValueOnce(cities);
+    const rows = [2, 0, 1, 2].map((nationId, id) => [id + 1, '장수', nationId, 3, 0, 1]);
+    generals.mockResolvedValueOnce([{ rows: JSON.stringify(rows) }]);
+    const targets = await loadCommandTargetRows(ctx);
+    expect(targets.generalCountByNation).toEqual(
+        new Map([
+            [2, 2],
+            [0, 1],
+            [1, 1],
+        ])
+    );
+    expect(targets.cityCountByNation).toEqual(
+        new Map([
+            [1, 2],
+            [0, 1],
+        ])
+    );
+    expect(targets.cityById.get(5)).toBe(cities[1]);
+    const next = await loadCommandTargetRows(ctx);
+    expect(next.generalCountByNation.size).toBe(0);
+    expect(next.cityById.has(5)).toBe(false);
+});
+
+it('checks ownership before reading lists when the combined lookup fails', async () => {
+    const head = vi.fn(async () => [{ actorNationId: 1, revision: 1n, activation: '7' }]);
+    const { ctx, owner, city } = fixture(head);
+    await readTable(ctx);
+    head.mockRejectedValueOnce(new Error('unavailable')).mockResolvedValueOnce([]);
+    owner.mockResolvedValue({ userId: 'other', nationId: 1 });
+    await expect(readTable(ctx)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(readTable(ctx)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(owner).toHaveBeenCalledTimes(2);
+    expect(ctx.db.worldState.findFirst).toHaveBeenCalledTimes(2);
+    expect(city).toHaveBeenCalledOnce();
+});
+
 it('joins a running query only with a matching head and isolates its failure from the next revision', async () => {
     let revision = 7n;
-    const { ctx, city } = fixture(async () => [{ revision, activation: '1' }]);
+    const { ctx, city } = fixture(async () => [{ actorNationId: 1, revision, activation: '1' }]);
     let reject!: (e: Error) => void;
     city.mockReturnValueOnce(
         new Promise((_, fail) => {
             reject = fail;
         })
     );
-    const rows = () => loadCommandTableRows(ctx, 1);
+    const rows = () => readTable(ctx);
     const first = rows();
     await setImmediate();
     const second = rows();
@@ -75,11 +132,11 @@ it('joins a running query only with a matching head and isolates its failure fro
 });
 
 it('bypasses the cache for a missing or failed head, uncommitted data and failed reads', async () => {
-    const head = vi.fn(async () => [{ revision: 8n, activation: '1' }]);
+    const head = vi.fn(async () => [{ actorNationId: 1, revision: 8n, activation: '1' }]);
     const { ctx, city } = fixture(head);
-    const rows = () => loadCommandTableRows(ctx, 1);
+    const rows = () => readTable(ctx);
     await rows();
-    await loadCommandTableRows({ ...ctx, changeJournal: new ChangeJournal() }, 1);
+    await readTable({ ...ctx, changeJournal: new ChangeJournal() });
     await rows();
     expect(city).toHaveBeenCalledTimes(2);
     head.mockResolvedValueOnce([]).mockRejectedValueOnce(new Error('unavailable'));
