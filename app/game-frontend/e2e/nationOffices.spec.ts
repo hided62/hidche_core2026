@@ -799,6 +799,21 @@ test('finance matches the reference 1000px and 500px computed DOM contracts', as
     });
     expect(titleOverlap.headingTop).toBeGreaterThanOrEqual(titleOverlap.barBottom - 32);
     expect(titleOverlap.headingBottom).toBeLessThanOrEqual(titleOverlap.diplomacyTop);
+    // 전쟁·임관 금지 토글 줄이 예산&정책 그리드 아래 경계에 잘리면 안 된다.
+    const toggleClip = () =>
+        page.locator('#finance-container').evaluate((container) => {
+            const grid = container.querySelector<HTMLElement>('.finance-grid')!;
+            const toggles = container.querySelector<HTMLElement>('.policy-toggles')!;
+            return {
+                gridBottom: grid.getBoundingClientRect().bottom,
+                togglesBottom: toggles.getBoundingClientRect().bottom,
+                gridClientHeight: grid.clientHeight,
+                gridScrollHeight: grid.scrollHeight,
+            };
+        });
+    const desktopToggleClip = await toggleClip();
+    expect(desktopToggleClip.togglesBottom).toBeLessThanOrEqual(desktopToggleClip.gridBottom + 0.5);
+    expect(desktopToggleClip.gridScrollHeight).toBeLessThanOrEqual(desktopToggleClip.gridClientHeight + 1);
     expect(
         await page
             .locator('.policy-submit')
@@ -833,6 +848,9 @@ test('finance matches the reference 1000px and 500px computed DOM contracts', as
             .first()
             .evaluate((element) => getComputedStyle(element).gridTemplateColumns)
     ).toBe('130.422px 65.2188px 43.4844px 43.4688px 86.9688px 43.4688px 86.9688px');
+    const mobileToggleClip = await toggleClip();
+    expect(mobileToggleClip.togglesBottom).toBeLessThanOrEqual(mobileToggleClip.gridBottom + 0.5);
+    expect(mobileToggleClip.gridScrollHeight).toBeLessThanOrEqual(mobileToggleClip.gridClientHeight + 1);
     await screenshot(page, 'core-finance-mobile-head.png');
 });
 
