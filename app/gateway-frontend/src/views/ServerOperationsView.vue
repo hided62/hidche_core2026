@@ -1232,8 +1232,10 @@ onBeforeUnmount(() => {
                     <div v-if="mode === 'scenario'" class="grid gap-4 md:grid-cols-2">
                         <label class="text-xs text-zinc-400">
                             시나리오
+                            <!-- 작업 상태 갱신 때 option을 다시 쓰면 모바일 선택기의 미확정 선택이 사라진다. -->
                             <select
                                 v-model.number="form.scenarioId"
+                                v-memo="[scenarios, catalogLoading, form.scenarioId]"
                                 class="mt-1 w-full rounded border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white"
                                 data-testid="scenario-select"
                             >

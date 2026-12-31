@@ -703,6 +703,77 @@ test('keeps bulk target selection and progress readable on a 390px mobile viewpo
     await page.screenshot({ path: testInfo.outputPath('bulk-release-mobile.png'), fullPage: true });
 });
 
+for (const mobile of [false, true]) {
+    test.describe(mobile ? 'mobile' : 'desktop', () => {
+        test.use({
+            isMobile: mobile,
+            hasTouch: mobile,
+            viewport: mobile ? { width: 390, height: 844 } : { width: 1280, height: 800 },
+        });
+
+        test('keeps the scenario picker stable while operation status refreshes', async ({ page }, testInfo) => {
+            const state: FixtureState = {
+                operations: [],
+                gatewayOperations: [],
+                runtimeRunning: false,
+                requestBodies: [],
+            };
+            await installFixture(page, state);
+            await page.goto('admin/servers/che%3Adefault/scenario');
+            const picker = page.getByTestId('scenario-select');
+            await expect(picker).toHaveValue('2');
+            await picker.scrollIntoViewIfNeeded();
+            if (mobile) await picker.tap();
+            else await picker.click();
+            await expect(picker).toBeFocused();
+
+            const observation = await picker.evaluateHandle((element) => {
+                const select = element as HTMLSelectElement;
+                const options = Array.from(select.options);
+                // 네이티브 선택기에서 change가 발생하기 전의 임시 선택을 모사한다.
+                select.value = '5';
+                const mutations: string[] = [];
+                const observer = new MutationObserver((records) => {
+                    for (const record of records) mutations.push(record.attributeName ?? record.type);
+                });
+                observer.observe(select, { attributes: true, childList: true, characterData: true, subtree: true });
+                return { select, options, observer, mutations };
+            });
+            const polls = () =>
+                state.requestBodies.filter((entry) => entry.operation === 'admin.operations.list').length;
+            const initial = polls();
+            await expect.poll(polls, { timeout: 9000 }).toBeGreaterThanOrEqual(initial + 2);
+            const metrics = await observation.evaluate(async ({ select, options, observer, mutations }) => {
+                await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                observer.disconnect();
+                return {
+                    focused: document.activeElement === select,
+                    sameOptions: select.isConnected && options.every((option, i) => select.options[i] === option),
+                    mutations,
+                    value: select.value,
+                    rect: select.getBoundingClientRect().toJSON(),
+                    font: getComputedStyle(select).fontSize,
+                    html: select.outerHTML,
+                };
+            });
+            await writeFile(testInfo.outputPath('picker.json'), JSON.stringify(metrics, null, 2));
+            await page.screenshot({ path: testInfo.outputPath('picker.png') });
+            await page.keyboard.press('Escape');
+            await picker.selectOption('0');
+            await expect(picker).toHaveValue('0');
+            expect(
+                state.requestBodies.filter((entry) => entry.operation === 'admin.profiles.listScenarios')
+            ).toHaveLength(1);
+            expect(metrics).toMatchObject({ focused: true, sameOptions: true, mutations: [], value: '5' });
+            const reload = page.waitForResponse((response) => response.url().includes('admin.profiles.listScenarios'));
+            await page.getByTestId('load-scenarios').click();
+            await reload;
+            await expect(page.getByTestId('load-scenarios')).toBeEnabled();
+            await expect(picker).toHaveValue('0');
+        });
+    });
+}
+
 test('separates branch and commit semantics and submits a reset from the dedicated page', async ({
     page,
 }, testInfo) => {
