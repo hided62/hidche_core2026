@@ -1005,13 +1005,10 @@ export const createReservedTurnHandler = async (options: {
             const worldRef = options.getWorld();
             const worldOverlay = worldRef ? createWorldOverlay(worldRef) : null;
             const worldView = worldOverlay?.view ?? worldRef;
+            // 출병 후 멸망 등용장 판정도 예약 명령 제약과 같은 기수 설정을 사용한다.
+            const worldConfig = worldRef?.getWorldConfig() ?? asRecord(options.scenarioConfig);
             const baseConstraintEnv = {
-                ...resolveConstraintEnv(
-                    context.world,
-                    options.scenarioMeta,
-                    env,
-                    options.getWorld()?.getWorldConfig() ?? asRecord(options.scenarioConfig)
-                ),
+                ...resolveConstraintEnv(context.world, options.scenarioMeta, env, worldConfig),
                 ...(options.map ? { map: options.map } : {}),
                 ...(options.unitSet ? { unitSet: options.unitSet } : {}),
             };
@@ -1372,6 +1369,7 @@ export const createReservedTurnHandler = async (options: {
                     baseContext,
                     {
                         world: context.world,
+                        worldConfig,
                         gameNow: options.now?.() ?? currentGeneral.turnTime,
                         messageSharedIconBaseUrl: options.messageSharedIconBaseUrl,
                         scenarioConfig: options.scenarioConfig,

@@ -73,7 +73,7 @@ const weakCityStats = (city: ReturnType<typeof buildLargeTestCities>[number]) =>
 });
 
 describe('도시 점령 시 국가 멸망 처리', () => {
-    it('마지막 도시를 점령하면 약소국이 삭제되어야 한다', async () => {
+    it.each(['full', 'onlyRandom'])('%s 모드에서 예약 출병으로 약소국의 마지막 도시를 점령한다', async (joinMode) => {
         const cities = buildLargeTestCities().map(maxCityStats);
         const weakCityId = 1;
         const strongFrontCityId = 2;
@@ -225,12 +225,14 @@ describe('도시 점령 시 국가 멸망 처리', () => {
             ],
             initialEvents: [],
             map: LARGE_TEST_MAP as any,
+            worldConfig: { joinMode },
             scenarioConfig: {
                 stat: { total: 300, min: 10, max: 100, npcTotal: 150, npcMax: 50, npcMin: 10, chiefMin: 70 },
                 iconPath: '',
                 map: {},
                 const: {
                     openingPartYear: 3,
+                    joinRuinedNPCProp: 1,
                     develCost: 10,
                     baseGold: 1000,
                     baseRice: 1000,
@@ -249,7 +251,7 @@ describe('도시 점령 시 국가 멸망 처리', () => {
             currentMonth: 1,
             tickSeconds: 600,
             lastTurnTime: mockDate,
-            meta: { seed: 1, initYear: 185, initMonth: 1 },
+            meta: { seed: 1, initYear: 185, initMonth: 1, joinMode: 'full' },
         };
 
         const schedule: TurnSchedule = {
@@ -272,6 +274,7 @@ describe('도시 점령 시 국가 멸망 처리', () => {
             schedule,
             map: LARGE_TEST_MAP,
             worldRef,
+            reservedTurnStoreOptions: { maxGeneralTurns: 13, maxNationTurns: 10 },
             turnProcessorOptions: {
                 tickMinutes: 10,
                 dispatchScenarioEvent: scenarioEventHandler.dispatchTarget,
@@ -299,5 +302,10 @@ describe('도시 점령 시 국가 멸망 처리', () => {
         expect(updatedWeakGeneral?.nationId).toBe(0);
         expect(updatedWeakGeneral?.officerLevel).toBe(0);
         expect(updatedWeakGeneral?.meta.belong).toBe(0);
+
+        const scouts = world.consumeDirtyState().messages.filter((message) => message.option?.action === 'scout');
+        const joins = reservedTurnStore.getGeneralTurns(weakGeneral.id).filter((turn) => turn.action === 'che_임관');
+        expect(scouts.map((message) => message.dest.generalId)).toEqual(joinMode === 'full' ? [weakGeneral.id] : []);
+        expect(joins.map((turn) => turn.args)).toEqual(joinMode === 'full' ? [{ destNationId: 1 }] : []);
     });
 });
