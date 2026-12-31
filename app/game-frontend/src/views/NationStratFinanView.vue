@@ -609,9 +609,8 @@ textarea {
     display: flex;
     flex-wrap: wrap;
     width: 100%;
-    height: 205.88px;
+    min-height: 205.88px;
     margin-bottom: 13.25px;
-    overflow: hidden;
 }
 .budget-column,
 .policy-cell {
@@ -775,7 +774,7 @@ textarea {
         overflow: visible;
     }
     .finance-grid {
-        height: 218.63px;
+        min-height: 218.63px;
         margin-bottom: 15.25px;
     }
 }
